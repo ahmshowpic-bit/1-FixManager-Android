@@ -2,8 +2,8 @@
  * Full-screen shell proof: the phone app has no top banner any more.
  * The navy strip that carried the logo, «FIX MANAGER» and the bell is gone; every screen starts with its own heading
  * right below the status bar, the strip behind the battery/network bar is painted the app's own page colour, nothing
- * scrolls into that strip, the app name survives as a small mark in the top corner that takes no height from the page,
- * and the alert bell floats over the content above the bottom bar instead of sitting in one.
+ * scrolls into that strip, the app name appears once, beside the الرئيسية heading on the home screen (not on the other
+ * screens and not in a band), and the alert bell floats over the content above the bottom bar instead of sitting in one.
  * Also proves the renewal reminder that used to ride in the banner still reaches the owner: in the license's final week
  * it heads the page instead. Writes the owner-facing renders with the strip drawn above the page.
  * Run from the repo root: node scripts-android/full-screen-shell-proof.cjs
@@ -74,27 +74,35 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     };
 
     /** No banner, heading at the top of the screen, strip = page colour, and no content sitting in that strip. */
-    const expectFullScreen = async (page, name, tone, icons, file) => {
+    const expectFullScreen = async (page, name, tone, icons, file, { withMark = false } = {}) => {
       const shape = await page.evaluate(() => {
         const banner = document.querySelector('[data-mobile-header]');
         const main = document.querySelector('main.relative');
         const h1 = main?.querySelector('h1');
         const mark = document.querySelector('[data-app-wordmark]');
-        const mr = mark?.getBoundingClientRect();
+        const mr = mark?.getBoundingClientRect(), hr = h1?.getBoundingClientRect();
         return {
           banner: banner ? Math.round(banner.getBoundingClientRect().height) : 0,
-          h1Top: h1 ? Math.round(h1.getBoundingClientRect().top) : null,
+          h1Top: hr ? Math.round(hr.top) : null,
           mainTop: main ? Math.round(main.getBoundingClientRect().top) : null,
-          mark: mr ? { text: mark.textContent.trim(), top: Math.round(mr.top), bottom: Math.round(mr.bottom), width: Math.round(mr.width), font: parseFloat(getComputedStyle(mark).fontSize), left: Math.round(mr.left) } : null,
+          h1: hr ? { left: Math.round(hr.left), right: Math.round(hr.right), top: Math.round(hr.top), bottom: Math.round(hr.bottom) } : null,
+          mark: mr ? { text: mark.textContent.trim(), top: Math.round(mr.top), bottom: Math.round(mr.bottom), width: Math.round(mr.width), left: Math.round(mr.left), right: Math.round(mr.right), font: parseFloat(getComputedStyle(mark).fontSize), color: getComputedStyle(mark).color } : null,
         };
       });
       const shot = await render(page, file);
       check(`${name}: no top banner`, shape.banner === 0, shape.banner ? `${shape.banner}px banner is back` : '');
       check(`${name}: screen starts at the top`, shape.mainTop !== null && shape.mainTop >= 12 && shape.mainTop <= 20, `scroll area top ${shape.mainTop}px`);
       check(`${name}: its own heading is the first thing on screen`, shape.h1Top !== null && shape.h1Top <= 52, `h1 at ${shape.h1Top}px`);
-      check(`${name}: the app name is a small mark`, !!shape.mark && shape.mark.text === 'FIX MANAGER' && shape.mark.font <= 11 && shape.mark.bottom - shape.mark.top <= 20, JSON.stringify(shape.mark));
-      check(`${name}: the mark sits above the content, taking no height from it`, !!shape.mark && shape.mark.bottom <= shape.h1Top, `mark ends ${shape.mark?.bottom}px, content starts ${shape.h1Top}px`);
-      check(`${name}: the mark is in the corner, not across the screen`, !!shape.mark && shape.mark.width < W * 0.4, `${shape.mark?.width}px wide`);
+      if (withMark) {
+        const m = shape.mark, h = shape.h1;
+        const sameLine = !!m && !!h && m.top < h.bottom && m.bottom > h.top;
+        check(`${name}: the app name sits beside the heading`, !!m && m.text === 'FIX MANAGER' && sameLine, JSON.stringify(m));
+        check(`${name}: the name is on the heading's left, in its empty space`, !!m && !!h && m.right <= h.left + 2 && m.left >= 0, `name ${m?.left}-${m?.right}px, heading starts ${h?.left}px`);
+        check(`${name}: the name is small and in the brand indigo`, !!m && m.font <= 11 && m.bottom - m.top <= 20 && m.color === 'rgb(79, 70, 229)', `${m?.font}px ${m?.color}`);
+        check(`${name}: the name adds no height to the heading`, shape.h1Top !== null && shape.h1Top <= 32, `heading at ${shape.h1Top}px`);
+      } else {
+        check(`${name}: no app name on this screen`, shape.mark === null);
+      }
       check(`${name}: strip colour reported`, near(shot.tone, tone), shot.tone);
       check(`${name}: icon tint`, shot.icons === icons, shot.icons);
       const strays = shot.top.filter((c) => !near(c, tone, 2));
@@ -109,7 +117,7 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     await shell.goto('http://127.0.0.1:5173/#/', { waitUntil: 'load' });
     await shell.waitForSelector('main.relative h1', { timeout: 20000 });
     await new Promise((r) => setTimeout(r, 1500));
-    await expectFullScreen(shell, 'home', PAGE, 'dark', 'fullscreen-home.png');
+    await expectFullScreen(shell, 'home', PAGE, 'dark', 'fullscreen-home.png', { withMark: true });
 
     for (const [route, name, file] of [['/inventory', 'stock', 'fullscreen-stock.png'], ['/repairs', 'repairs', 'fullscreen-repairs.png'], ['/settings', 'settings', 'fullscreen-settings.png']]) {
       await shell.evaluate((r) => { location.hash = '#' + r; }, route);
@@ -183,21 +191,21 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
       const main = document.querySelector('main.relative');
       const mark = document.querySelector('[data-app-wordmark]');
       const h1 = main.querySelector('h1');
-      const mr = mark.getBoundingClientRect();
-      return { markTop: Math.round(mr.top), markBottom: Math.round(mr.bottom), mainTop: Math.round(main.getBoundingClientRect().top), h1Top: Math.round(h1.getBoundingClientRect().top) };
+      const mr = mark.getBoundingClientRect(), hr = h1.getBoundingClientRect();
+      return { markTop: Math.round(mr.top), markBottom: Math.round(mr.bottom), h1Top: Math.round(hr.top), h1Bottom: Math.round(hr.bottom), mainTop: Math.round(main.getBoundingClientRect().top) };
     });
     for (const bar of [24, 36, 48]) {
       const shot = await render(shell, `fullscreen-home-bar${bar}.png`, 6, bar);
       const band = await bandAt();
-      check(`status bar ${bar}dp: the name's band starts at the bar and is one 16px line deep`, band.markTop === 0 && band.markBottom === 16 && band.mainTop === 16, JSON.stringify(band));
-      check(`status bar ${bar}dp: content starts below the name`, band.h1Top > band.markBottom, `${band.markBottom} vs ${band.h1Top}`);
+      check(`status bar ${bar}dp: the page starts one 16px band under the bar`, band.mainTop === 16, JSON.stringify(band));
+      check(`status bar ${bar}dp: the name rides in the heading row`, band.markTop < band.h1Bottom && band.markBottom > band.h1Top, `name ${band.markTop}-${band.markBottom}, heading ${band.h1Top}-${band.h1Bottom}`);
       check(`status bar ${bar}dp: strip is only the app colour`, shot.top.every((c) => near(c, PAGE, 2)), shot.top.filter((c) => !near(c, PAGE, 2)).slice(0, 3).join(' '));
     }
     // A notch the phone reports to the page itself: the band grows by exactly that much instead of a fixed offset.
     await shell.evaluate(() => document.documentElement.style.setProperty('--status-bar-inset', '36px'));
     await new Promise((r) => setTimeout(r, 200));
     const notched = await bandAt();
-    check('phone-reported inset 36px: the band grows by exactly 36px', notched.markTop === 0 && notched.markBottom === 52 && notched.mainTop === 52 && notched.h1Top === 64, JSON.stringify(notched));
+    check('phone-reported inset 36px: the band grows by exactly 36px', notched.mainTop === 52 && notched.h1Top === 64, JSON.stringify(notched));
     await render(shell, 'fullscreen-home-notch36.png', 6, 24);
     await shell.evaluate(() => document.documentElement.style.removeProperty('--status-bar-inset'));
     await new Promise((r) => setTimeout(r, 200));
@@ -267,7 +275,7 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     await renew.close();
 
     if (bad) throw new Error(`${bad} full-screen check(s) failed`);
-    console.log('PASS no top banner on any screen, strip is the app colour with nothing in it, app name a small mark in the corner, bell floating over the content, renewal reminder moved into the page');
+    console.log('PASS no top banner on any screen, strip is the app colour with nothing in it, app name only beside the home heading, bell floating over the content, renewal reminder moved into the page');
   } finally {
     if (browser) await browser.close();
     for (const p of children) try { process.kill(-p.pid, 'SIGTERM'); } catch {}
