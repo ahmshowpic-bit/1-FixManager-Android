@@ -160,13 +160,16 @@ export function OnboardingFlow() {
         <p className={cn('mx-auto mt-2 max-w-[20rem] leading-7 text-white/85', index === LAST ? 'text-[13px]' : 'text-[13.5px]')}>{panel.subtitle}</p>
       </header>
 
-      <div key={panel.key} className={cn('onboarding-body min-h-0 flex-1 overflow-y-auto px-4 pb-3', panel.key === 'activation' ? 'pt-4' : 'pt-5', panel.key === 'welcome' && 'flex flex-col justify-center')}>
-        {panel.key === 'welcome' && (
-          <div className="onboarding-art mb-8 grid place-items-center" aria-hidden="true">
-            <img src={appIcon} alt="" className="h-28 w-28 rounded-[1.9rem]" />
+      <div key={panel.key} className={cn('onboarding-body min-h-0 flex-1 overflow-y-auto px-4 pb-3', panel.key === 'activation' ? 'pt-4' : 'pt-5', panel.key === 'welcome' && 'flex flex-col')}>
+        {panel.key === 'welcome' ? (
+          // auto margins centre the art and the chips when there is room and never clip the top when there is not
+          <div className="my-auto">
+            <div className="onboarding-art mb-8 grid place-items-center" aria-hidden="true">
+              <img src={appIcon} alt="" className="h-28 w-28 rounded-[1.9rem]" />
+            </div>
+            <Chips items={panel.chips ?? []} />
           </div>
-        )}
-        {panel.chips && <Chips items={panel.chips} />}
+        ) : panel.chips && <Chips items={panel.chips} />}
         {panel.cards && <Cards items={panel.cards} />}
         {panel.key === 'activation' && (
           <div data-onboarding-activation className="mx-auto w-full max-w-md"><LicenseCard standalone embedded /></div>
