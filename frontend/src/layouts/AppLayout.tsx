@@ -162,12 +162,12 @@ export function AppLayout() {
           </div>
         )}
       </aside>
-      <main className="relative mt-4 min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
+      <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
       {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       {/* The app name without a banner: a small mark in the corner of the page area, clear of the status bar and of
           the page content, so it costs the screen no height. */}
-      <div data-app-wordmark dir="ltr" className="pointer-events-none absolute end-3 top-0 z-30 flex h-4 select-none items-center text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary md:hidden">FIX MANAGER</div>
+      <div data-app-wordmark dir="ltr" className="pointer-events-none absolute end-3 top-0 z-30 flex h-[calc(var(--status-bar-inset,0px)+1rem)] select-none items-center text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary md:hidden">FIX MANAGER</div>
       <AlertsBell onOpen={() => setAlertsOpen(true)} />
       <MobileNav nav={nav} pathname={pathname} />
       <DialogShell open={alertsOpen} onOpenChange={setAlertsOpen} title="التنبيهات" description="تنبيهات العمل داخل التطبيق">

@@ -45,7 +45,7 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
      * `rows` is how many page rows from the top are checked for content: with the banner gone the strip must stay a
      * clean band of the app colour, so every one of them has to be that colour.
      */
-    const render = async (page, file, rows = 6) => {
+    const render = async (page, file, rows = 6, bar = BAR) => {
       const shot = await page.screenshot({ encoding: 'base64' });
       const result = await page.evaluate(async ({ b64, bar, w, h, rows }) => {
         const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
@@ -68,7 +68,7 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
         for (let i = 0; i < 4; i++) x2.fillRect(w - 56 + i * 4, bar / 2 + 3 - i * 2.5, 3, 4 + i * 2.5);
         x2.drawImage(img, 0, bar);
         return { tone, icons, top, render: o.toDataURL('image/png') };
-      }, { b64: shot, bar: BAR, w: W, h: H, rows });
+      }, { b64: shot, bar, w: W, h: H, rows });
       if (file) fs.writeFileSync(`shots/${file}`, Buffer.from(result.render.split(',')[1], 'base64'));
       return result;
     };
@@ -177,6 +177,30 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     await render(shell, 'fullscreen-alerts.png');
     await shell.keyboard.press('Escape');
     await new Promise((r) => setTimeout(r, 400));
+
+    // ---- The top band follows the status bar the phone reports, so the name keeps the same gap under a taller bar or a notch.
+    const bandAt = () => shell.evaluate(() => {
+      const main = document.querySelector('main.relative');
+      const mark = document.querySelector('[data-app-wordmark]');
+      const h1 = main.querySelector('h1');
+      const mr = mark.getBoundingClientRect();
+      return { markTop: Math.round(mr.top), markBottom: Math.round(mr.bottom), mainTop: Math.round(main.getBoundingClientRect().top), h1Top: Math.round(h1.getBoundingClientRect().top) };
+    });
+    for (const bar of [24, 36, 48]) {
+      const shot = await render(shell, `fullscreen-home-bar${bar}.png`, 6, bar);
+      const band = await bandAt();
+      check(`status bar ${bar}dp: the name's band starts at the bar and is one 16px line deep`, band.markTop === 0 && band.markBottom === 16 && band.mainTop === 16, JSON.stringify(band));
+      check(`status bar ${bar}dp: content starts below the name`, band.h1Top > band.markBottom, `${band.markBottom} vs ${band.h1Top}`);
+      check(`status bar ${bar}dp: strip is only the app colour`, shot.top.every((c) => near(c, PAGE, 2)), shot.top.filter((c) => !near(c, PAGE, 2)).slice(0, 3).join(' '));
+    }
+    // A notch the phone reports to the page itself: the band grows by exactly that much instead of a fixed offset.
+    await shell.evaluate(() => document.documentElement.style.setProperty('--status-bar-inset', '36px'));
+    await new Promise((r) => setTimeout(r, 200));
+    const notched = await bandAt();
+    check('phone-reported inset 36px: the band grows by exactly 36px', notched.markTop === 0 && notched.markBottom === 52 && notched.mainTop === 52 && notched.h1Top === 64, JSON.stringify(notched));
+    await render(shell, 'fullscreen-home-notch36.png', 6, 24);
+    await shell.evaluate(() => document.documentElement.style.removeProperty('--status-bar-inset'));
+    await new Promise((r) => setTimeout(r, 200));
 
     // ---- Narrow phone with large text: the extra bottom-bar slot must not push the bar sideways.
     for (const [w, scale] of [[390, 1], [320, 1.5]]) {

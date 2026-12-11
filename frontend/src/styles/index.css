@@ -27,6 +27,11 @@
   --color-sidebar-hover: #1e293b;
 }
 
+/* The part of the status bar the page itself has to clear. Native pads the WebView by the same inset it reports, so in the
+   app this is 0 and the page already starts under the bar; a notch/cutout the phone reports here grows the page's top band
+   to match, so the app name and the first row never sit in the bar and never leave a gap that depends on the device. */
+:root { --status-bar-inset: env(safe-area-inset-top, 0px); }
+
 html, body, #root { height: 100%; }
 /* A desktop app: only <main> scrolls, never the window itself (stray absolute/sr-only elements must not create a second scrollbar). Print keeps normal flow. */
 @media screen { html, body, #root { overflow: hidden; } }
