@@ -6,7 +6,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import org.json.*;
 
-/** Local per-repair reminders. Stores IDs/timestamps only, never opens encrypted shop DB. */
+/** Local per-repair reminders. Stores IDs/timestamps plus the device's own name line (no customer, money or keys), and never opens the encrypted shop DB. */
 public class ReminderReceiver extends BroadcastReceiver {
  static final String CHANNEL="fixmanager_private_reminders";
  static final String TAG="repair_reminder";
@@ -36,26 +36,32 @@ public class ReminderReceiver extends BroadcastReceiver {
   for(int i=0;i<input.length();i++){
    JSONObject in=input.getJSONObject(i);int id=in.getInt("id");long received=in.getLong("receivedAt");String rev=in.getString("revision");
    if(id<=0||received<=0||rev.length()>80||!seen.add(id))throw new Exception("invalid snapshot");
-   JSONObject r=new JSONObject();r.put("id",id);r.put("receivedAt",received);r.put("revision",rev);
+   JSONObject r=new JSONObject();r.put("id",id);r.put("receivedAt",received);r.put("revision",rev);r.put("title",reminderTitle(in.optString("title","")));
    JSONObject p=previous.remove(id);if(p!=null&&rev.equals(p.optString("revision"))){r.put("muted",p.optBoolean("muted",false));r.put("snoozeUntil",p.optLong("snoozeUntil",0));r.put("lastSentAt",p.optLong("lastSentAt",0));}else cancelNotice(c,id);
    fresh.put(r);
   }
   for(int id:previous.keySet())cancelNotice(c,id);
   prefs(c).edit().putString("repair_rows",fresh.toString()).putBoolean("reminder_snapshot_valid",true).putLong("reminder_synced_at",System.currentTimeMillis()).remove("pending").apply();schedule(c);
  }
+ /** What the shade shows: the device the shop named, never the ticket number. One short line, capped; an older
+  * snapshot without a title still reads as a repair reminder. */
+ static String reminderTitle(String raw){String s=raw==null?"":raw.replaceAll("\\s+"," ").trim();if(s.length()>48)s=s.substring(0,48).trim();return s.isEmpty()?"متابعة صيانة":s;}
  static PendingIntent action(Context c,String action,int id,String revision){return PendingIntent.getBroadcast(c,id,new Intent(c,ReminderReceiver.class).setAction(action).setData(android.net.Uri.parse("fixmanager-reminder://"+action+"/"+id)).putExtra("id",id).putExtra("revision",revision),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
- static NotificationCompat.Builder builder(Context c,String title,String body){
+ static NotificationCompat.Builder builder(Context c,String title,String body){return builder(c,title,body,0);}
+ static NotificationCompat.Builder builder(Context c,String title,String body,long openRepairId){
   NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
   if(Build.VERSION.SDK_INT>=26){NotificationChannel ch=new NotificationChannel(CHANNEL,"تذكيرات الصيانة الخاصة",NotificationManager.IMPORTANCE_DEFAULT);ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);nm.createNotificationChannel(ch);}
-  Intent open=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());open.putExtra("openRepairs",true);
-  PendingIntent pi=PendingIntent.getActivity(c,701,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+  Intent open=c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());open.putExtra("openRepairs",true);if(openRepairId>0)open.putExtra("openRepairId",openRepairId);
+  // One pending intent per repair: they all share one intent shape, so a shared request code would let the newest tap
+  // target overwrite the others and open the wrong device.
+  PendingIntent pi=PendingIntent.getActivity(c,openRepairId>0?(int)(7100L+openRepairId):701,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   Notification publicNotice=new NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("FixManager").setContentText("تذكير صيانة خاص، افتح البرنامج").build();
   return new NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(body)).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicNotice).setContentIntent(pi).setAutoCancel(true);
  }
  public static void show(Context c,String title,String body){try{if(NotificationManagerCompat.from(c).areNotificationsEnabled())((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(701,builder(c,title,body).build());}catch(SecurityException ignored){}}
  static boolean showRepair(Context c,JSONObject r)throws JSONException{
   int id=r.getInt("id");String revision=r.getString("revision");
-  Notification n=builder(c,"متابعة صيانة #"+id,"مرّت ٣ ساعات أو أكثر على الاستلام والجهاز ما زال تحت الصيانة. افتح البرنامج للمراجعة.")
+  Notification n=builder(c,reminderTitle(r.optString("title","")),"مرّت ٣ ساعات أو أكثر على الاستلام والجهاز ما زال تحت الصيانة. افتح البرنامج للمراجعة.",id)
    .addAction(0,"مهلة ٣ ساعات",action(c,"snooze",id,revision)).addAction(0,"كتم حتى تغيير الحالة",action(c,"mute",id,revision)).build();
   try{((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(TAG,id,n);return true;}catch(SecurityException e){return false;}
  }

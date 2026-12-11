@@ -57,5 +57,12 @@ public class MainActivity extends BridgeActivity {
   }catch(Exception ignored){}
  }
  @Override protected void onNewIntent(android.content.Intent intent){super.onNewIntent(intent);setIntent(intent);routeReminder(intent);}
- private void routeReminder(android.content.Intent intent){if(intent!=null&&intent.getBooleanExtra("openRepairs",false)){intent.removeExtra("openRepairs");getBridge().getWebView().postDelayed(()->getBridge().getWebView().evaluateJavascript("window.location.hash='/repairs?status=in_repair'",null),700);}}
+ private void routeReminder(android.content.Intent intent){
+  if(intent==null||!intent.getBooleanExtra("openRepairs",false))return;
+  intent.removeExtra("openRepairs");
+  // A reminder is about one device: open that repair's card, not the whole board.
+  long repair=intent.getLongExtra("openRepairId",0);intent.removeExtra("openRepairId");
+  String hash=repair>0?"/repairs?status=in_repair&open="+repair:"/repairs?status=in_repair";
+  getBridge().getWebView().postDelayed(()->getBridge().getWebView().evaluateJavascript("window.location.hash='"+hash+"'",null),700);
+ }
 }
