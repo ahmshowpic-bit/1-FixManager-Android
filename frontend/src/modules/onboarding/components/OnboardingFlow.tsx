@@ -118,8 +118,12 @@ function Chips({ items }: { items: Feature[] }) {
 function Cards({ items }: { items: Feature[] }) {
   return (
     <div className="ob-cards">
-      {items.map(({ icon: Icon, label, tone, step }) => (
-        <div key={label} data-onboarding-card className="ob-card">
+      {items.map(({ icon: Icon, label, tone, step }, i) => (
+        <div
+          key={label}
+          data-onboarding-card
+          className={cn('ob-card', items.length % 2 === 1 && i === items.length - 1 && 'ob-card-wide')}
+        >
           {step && <span className="ob-step">{step}</span>}
           <span className={cn('ob-tile', TONE[tone])} aria-hidden="true"><Icon strokeWidth={2} /></span>
           <p className="ob-label">{label}</p>

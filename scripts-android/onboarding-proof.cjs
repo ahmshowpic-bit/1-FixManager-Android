@@ -72,6 +72,14 @@ const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [36
         activationCta: card ? [...card.querySelectorAll('button')].some((b) => b.textContent.includes('تفعيل وفتح التطبيق')) : false,
         banned: ['تخطي', 'مدير وفني', 'وضع المدير', 'وضع الفني', 'وضع للمدير', 'وضع للفني'].filter((w) => document.body.innerText.includes(w)),
         mascot: [...document.images].filter((i) => !i.src.includes('app-icon')).length,
+        clipped: [...document.querySelectorAll('[data-onboarding-card]')].filter((c) => {
+          const cr = c.getBoundingClientRect();
+          if (c.scrollHeight > c.clientHeight + 1) return true;
+          return [...c.querySelectorAll('.ob-label, .ob-tile, .ob-step')].some((e) => {
+            const r = e.getBoundingClientRect();
+            return r.bottom > cr.bottom + 1 || r.top < cr.top - 1 || r.right > cr.right + 1 || r.left < cr.left - 1;
+          });
+        }).length,
       };
     });
 
@@ -99,6 +107,7 @@ const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [36
       check(`panel ${i + 1} no skip / no manager-technician copy`, m.banned.length === 0, m.banned.join(', '));
       check(`panel ${i + 1} no mascot art`, m.mascot === 0, String(m.mascot));
       if (CARDS[KEYS[i]]) check(`panel ${i + 1} has ${CARDS[KEYS[i]]} cards`, m.cards === CARDS[KEYS[i]], String(m.cards));
+      if (CARDS[KEYS[i]]) check(`panel ${i + 1} cards not clipped`, m.clipped === 0, String(m.clipped));
       if (i === 0) check('panel 1 has the three guarantee chips', m.chips === 3, String(m.chips));
       if (i < 5) check(`panel ${i + 1} CTA label`, !!m.cta, m.cta ?? '');
       if (i === 5) {
@@ -116,6 +125,8 @@ const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [36
       for (let i = 0; i < 6; i++) {
         const m = await measure();
         check(`${w}x${h}@${scale * 100}% panel ${i + 1} fits without scrolling`, !m.scrolls && m.dotsOnScreen && (i === 5 ? m.contentInside : m.ctaOnScreen), `overflow ${m.overflow}px, zoom ${m.zoom ?? '-'}`);
+        check(`${w}x${h}@${scale * 100}% panel ${i + 1} cards not clipped`, m.clipped === 0, String(m.clipped));
+        if (w === 320 && scale === 1.5 && i >= 3 && i <= 4) await page.screenshot({ path: `shots/onboarding-320-${KEYS[i]}.png` });
         if (i < 5) { await page.click('[data-onboarding-cta]'); await new Promise((r) => setTimeout(r, 400)); }
       }
       if (scale === 1.5) await page.screenshot({ path: `shots/onboarding-${w}x${h}-150-activation.png` });
