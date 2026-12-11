@@ -70,12 +70,13 @@ export function HomePage() {
 
   return (
     <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h1 className="text-2xl font-extrabold">الرئيسية</h1>
-          {/* The app name, once, beside the heading: same line, so it costs the screen no height. */}
-          <span data-app-wordmark dir="ltr" className="select-none text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary">FIX MANAGER</span>
-        </div>
+      <div className="space-y-2">
+      {/* The heading row: الرئيسية on the right, the app name once at the far end of the same line. */}
+      <div className="flex items-baseline justify-between gap-2">
+        <h1 className="text-2xl font-extrabold">الرئيسية</h1>
+        <span data-app-wordmark dir="ltr" className="select-none text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary">FIX MANAGER</span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1 py-1" role="group" aria-label="اختيار الشهر">
             <button type="button" onClick={goBack} disabled={!canGoBack} aria-label="الشهر السابق" className="rounded-md p-1.5 hover:bg-primary-soft/60 disabled:opacity-30"><ChevronRight size={16} /></button>
@@ -84,6 +85,7 @@ export function HomePage() {
           </div>
           <span className="text-sm text-muted">{formatDate(d.generatedAt)}</span>
         </div>
+      </div>
       </div>
 
       {!viewing.isCurrent && (

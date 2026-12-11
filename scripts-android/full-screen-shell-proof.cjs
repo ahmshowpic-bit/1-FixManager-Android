@@ -97,7 +97,7 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
         const m = shape.mark, h = shape.h1;
         const sameLine = !!m && !!h && m.top < h.bottom && m.bottom > h.top;
         check(`${name}: the app name sits beside the heading`, !!m && m.text === 'FIX MANAGER' && sameLine, JSON.stringify(m));
-        check(`${name}: the name is on the heading's left, in its empty space`, !!m && !!h && m.right <= h.left + 2 && m.left >= 0, `name ${m?.left}-${m?.right}px, heading starts ${h?.left}px`);
+        check(`${name}: the name is at the far end of the heading row`, !!m && !!h && m.right <= h.left + 2 && m.left <= 20, `name ${m?.left}-${m?.right}px, heading starts ${h?.left}px`);
         check(`${name}: the name is small and in the brand indigo`, !!m && m.font <= 11 && m.bottom - m.top <= 20 && m.color === 'rgb(79, 70, 229)', `${m?.font}px ${m?.color}`);
         check(`${name}: the name adds no height to the heading`, shape.h1Top !== null && shape.h1Top <= 32, `heading at ${shape.h1Top}px`);
       } else {
