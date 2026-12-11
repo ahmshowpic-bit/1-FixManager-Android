@@ -13,9 +13,9 @@ for(const width of [320,390])for(const scale of [1,1.5]){
  await page.evaluate(scale=>{document.documentElement.style.fontSize=16*scale+'px';},scale);
  const fit=await page.evaluate(()=>{const e=document.querySelector('#lic-device'),r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();return {horizontal:document.documentElement.scrollWidth>innerWidth,codeFits:r.left>=p.left&&r.right<=p.right&&r.bottom<=p.bottom,emptyFacts:!!document.querySelector('dl')};});
  if(fit.horizontal||!fit.codeFits||fit.emptyFacts)throw Error(JSON.stringify({width,scale,...fit}));
- await page.evaluate(()=>(document.querySelector('.onboarding-body')||document.querySelector('main')).scrollTop=0);
+ await page.evaluate(()=>(document.querySelector('.ob-body')||document.querySelector('main')).scrollTop=0);
  await page.screenshot({path:`shots/license-r5-${width}-${scale}.png`});
- await page.evaluate(()=>{const m=document.querySelector('.onboarding-body')||document.querySelector('main');m.scrollTop=m.scrollHeight;});
+ await page.evaluate(()=>{const m=document.querySelector('.ob-body')||document.querySelector('main');m.scrollTop=m.scrollHeight;});
  await page.screenshot({path:`shots/license-r5-${width}-${scale}-bottom.png`});
 }
 console.log('PASS copy full device code, manual WhatsApp exact recipient/code only, 320/390 widths and 150% font without overflow or empty facts');console.log('PASS activation required opens existing activation card without private shell or lock bypass');

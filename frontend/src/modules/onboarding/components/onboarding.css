@@ -1,37 +1,52 @@
-/* First-launch intro. Only gradients, glows and the panel entrance; every colour comes from the app's theme tokens. */
-.onboarding-hero {
+/* First-launch intro. Every size here is in px or vh on purpose: the flow is a designed screen that must
+   fit the phone without scrolling, so it does not inherit the app's rem scale. Colours come from the theme. */
+.ob-hero {
   background-image: linear-gradient(158deg, color-mix(in srgb, var(--color-primary) 58%, #fff) 0%, var(--color-primary) 46%, var(--color-primary-hover) 100%);
+  padding: calc(env(safe-area-inset-top) + clamp(12px, 2.2vh, 22px)) 22px clamp(14px, 2.4vh, 22px);
+  text-align: center;
+  color: #fff;
 }
-.onboarding-mark {
-  display: grid;
-  place-items: center;
-  width: 3.9rem;
-  height: 3.9rem;
-  border-radius: 1.35rem;
+.ob-mark {
+  display: grid; place-items: center; margin: 0 auto clamp(8px, 1.4vh, 14px);
+  width: clamp(38px, 6.4vh, 52px); height: clamp(38px, 6.4vh, 52px);
+  border-radius: 32%;
   background: rgb(255 255 255 / 0.16);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 0 0 6px rgb(255 255 255 / 0.10), 0 0 30px 8px rgb(255 255 255 / 0.30);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 0 0 5px rgb(255 255 255 / 0.10), 0 0 26px 7px rgb(255 255 255 / 0.30);
 }
-.onboarding-mark-lg {
-  width: 5rem;
-  height: 5rem;
-  border-radius: 1.7rem;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 0 0 8px rgb(255 255 255 / 0.10), 0 0 46px 16px rgb(255 255 255 / 0.34);
+.ob-mark img { width: 72%; height: 72%; border-radius: 26%; }
+.ob-title { font-size: clamp(20px, 3.1vh, 25px); line-height: 1.4; font-weight: 800; }
+.ob-sub { margin: 5px auto 0; max-width: 21rem; font-size: 13px; line-height: 1.65; color: rgb(255 255 255 / 0.86); }
+.ob-hero-sm { padding-top: calc(env(safe-area-inset-top) + 10px); padding-bottom: 11px; }
+.ob-hero-sm .ob-title { font-size: clamp(19px, 2.8vh, 23px); }
+.ob-body { min-height: 0; flex: 1 1 auto; overflow: hidden; padding: 12px 14px 6px; display: flex; flex-direction: column; }
+.ob-cards { display: grid; flex: 1 1 auto; grid-template-columns: 1fr 1fr; gap: clamp(7px, 1.3vh, 12px); align-content: center; }
+.ob-card {
+  position: relative; border-radius: 20px; background: var(--color-card); text-align: center;
+  padding: clamp(9px, 1.7vh, 18px) 8px clamp(10px, 1.8vh, 18px);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 10px 22px -14px rgb(15 23 42 / 0.22);
 }
-.onboarding-card {
-  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 10px 24px -14px rgb(15 23 42 / 0.22);
-}
-.onboarding-cta {
+.ob-step { position: absolute; inset-inline-end: 8px; top: 8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: var(--color-surface); font-size: 11px; font-weight: 700; color: var(--color-muted); }
+.ob-tile { display: grid; place-items: center; margin: 0 auto clamp(5px, 1vh, 9px); width: clamp(34px, 5.8vh, 50px); height: clamp(34px, 5.8vh, 50px); border-radius: 14px; }
+.ob-tile svg { width: clamp(18px, 3vh, 25px); height: clamp(18px, 3vh, 25px); }
+.ob-label { font-size: 13px; line-height: 1.35; font-weight: 700; }
+.ob-chips { display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 1.4vh, 12px); }
+.ob-chip { display: flex; align-items: center; gap: 9px; border-radius: 999px; background: var(--color-card); padding: 9px 18px; box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 18px -14px rgb(15 23 42 / 0.28); font-size: 13px; font-weight: 700; }
+.ob-chip svg { color: var(--color-primary); flex-shrink: 0; }
+.ob-art { display: grid; place-items: center; margin-bottom: clamp(12px, 2.4vh, 26px); }
+.ob-art img { width: clamp(64px, 13vh, 104px); height: clamp(64px, 13vh, 104px); border-radius: 26%;
+  box-shadow: 0 0 0 10px rgb(79 70 229 / 0.06), 0 0 40px 14px rgb(79 70 229 / 0.18), 0 14px 30px -12px rgb(15 23 42 / 0.30); }
+.ob-foot { flex-shrink: 0; padding: 4px 14px calc(env(safe-area-inset-bottom) + 12px); background: var(--color-background); }
+.ob-dots { display: flex; align-items: center; justify-content: center; gap: 7px; margin-bottom: 10px; }
+.ob-dot { width: 7px; height: 7px; border-radius: 999px; background: rgb(79 70 229 / 0.20); transition: width 0.3s ease, background-color 0.3s ease; }
+.ob-dot[data-on] { width: 26px; background: var(--color-primary); }
+.ob-cta {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 52px; border-radius: 999px;
+  color: #fff; font-size: 16px; font-weight: 800;
   background-image: linear-gradient(120deg, color-mix(in srgb, var(--color-primary) 82%, #fff), var(--color-primary-hover));
   box-shadow: 0 12px 26px -10px rgb(79 70 229 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.22);
 }
-.onboarding-cta:active { transform: translateY(1px); box-shadow: 0 6px 14px -8px rgb(79 70 229 / 0.6), inset 0 2px 4px rgb(0 0 0 / 0.2); }
-
-@keyframes onboarding-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.onboarding-body > * { animation: onboarding-in 0.28s ease both; }
-@media (prefers-reduced-motion: reduce) { .onboarding-body > * { animation: none; } }
-
-/* Panel 1: the app icon, large, with the soft glow that replaces the mascot art. */
-.onboarding-art img {
-  box-shadow: 0 0 0 10px rgb(79 70 229 / 0.06), 0 0 44px 16px rgb(79 70 229 / 0.20), 0 14px 30px -12px rgb(15 23 42 / 0.30);
-}
-.onboarding-mark-sm { width: 3.1rem; height: 3.1rem; border-radius: 1.1rem; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 0 0 5px rgb(255 255 255 / 0.10), 0 0 24px 6px rgb(255 255 255 / 0.28); }
+.ob-cta:active { transform: translateY(1px); box-shadow: 0 6px 14px -8px rgb(79 70 229 / 0.6), inset 0 2px 4px rgb(0 0 0 / 0.2); }
+.ob-activation { margin: 0 auto; width: 100%; max-width: 28rem; transform-origin: top center; }
+@keyframes ob-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.ob-body > * { animation: ob-in 0.26s ease both; }
+@media (prefers-reduced-motion: reduce) { .ob-body > * { animation: none; } .ob-dot { transition: none; } }

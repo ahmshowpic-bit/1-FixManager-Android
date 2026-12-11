@@ -1,10 +1,10 @@
 import appIcon from '@/assets/app-icon.png';
 import {
   AlertTriangle, ArrowLeft, Bell, Camera, CloudUpload, FileText, Globe, Lock, MessageCircle,
-  Package, PackageCheck, Share2, ShieldCheck, TrendingUp, Truck, UserCog, Users, Wallet, WifiOff, Wrench,
+  Package, PackageCheck, Share2, ShieldCheck, TrendingUp, Truck, Users, Wallet, WifiOff, Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { useLicense } from '@/modules/license/hooks/useLicense';
 import { cn } from '@/lib/cn';
@@ -77,12 +77,11 @@ const PANELS: Panel[] = [
   {
     key: 'safety',
     title: 'بياناتك في أمان',
-    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، وقفل برمز، ووضع للمدير ووضع للفني.',
+    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، وقفل برمز.',
     cta: 'التالي',
     cards: [
       { icon: CloudUpload, label: 'نسخة احتياطية', tone: 'primary' },
       { icon: Lock, label: 'قفل بالرمز', tone: 'info' },
-      { icon: UserCog, label: 'مدير وفني', tone: 'success' },
       { icon: WifiOff, label: 'بدون إنترنت', tone: 'warning' },
     ],
   },
@@ -97,19 +96,19 @@ const LAST = PANELS.length - 1;
 
 function Dots({ index }: { index: number }) {
   return (
-    <div data-onboarding-dots className="mb-4 flex items-center justify-center gap-2" aria-hidden="true">
-      {PANELS.map((p, i) => <span key={p.key} className={cn('h-2 rounded-full transition-all duration-300', i === index ? 'w-8 bg-primary' : 'w-2 bg-primary/20')} />)}
+    <div data-onboarding-dots className="ob-dots" aria-hidden="true">
+      {PANELS.map((p, i) => <span key={p.key} className="ob-dot" data-on={i === index ? '' : undefined} />)}
     </div>
   );
 }
 
 function Chips({ items }: { items: Feature[] }) {
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="ob-chips">
       {items.map(({ icon: Icon, label }) => (
-        <div key={label} data-onboarding-chip className="flex items-center gap-2.5 rounded-full bg-card px-5 py-3 shadow-sm">
-          <span className="text-sm font-bold leading-6">{label}</span>
-          <Icon size={18} strokeWidth={2.2} className="shrink-0 text-primary" aria-hidden="true" />
+        <div key={label} data-onboarding-chip className="ob-chip">
+          <span>{label}</span>
+          <Icon size={17} strokeWidth={2.2} aria-hidden="true" />
         </div>
       ))}
     </div>
@@ -118,27 +117,62 @@ function Chips({ items }: { items: Feature[] }) {
 
 function Cards({ items }: { items: Feature[] }) {
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <div className="ob-cards">
       {items.map(({ icon: Icon, label, tone, step }) => (
-        <div key={label} data-onboarding-card className="onboarding-card relative rounded-3xl bg-card px-3 pb-5 pt-6 text-center">
-          {step && <span className="absolute end-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-surface text-[12px] font-bold text-muted">{step}</span>}
-          <span className={cn('mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl', TONE[tone])} aria-hidden="true"><Icon size={26} strokeWidth={2} /></span>
-          <p className="text-[15px] font-bold leading-6">{label}</p>
+        <div key={label} data-onboarding-card className="ob-card">
+          {step && <span className="ob-step">{step}</span>}
+          <span className={cn('ob-tile', TONE[tone])} aria-hidden="true"><Icon strokeWidth={2} /></span>
+          <p className="ob-label">{label}</p>
         </div>
       ))}
     </div>
   );
 }
 
+/** Keeps the reused activation card inside the panel: scales it down (never below 0.45) when the phone is short
+ *  or the text setting is large, so its button and the dots stay on screen with no scrolling. */
+function useFitZoom(ref: React.RefObject<HTMLDivElement | null>, key: string) {
+  const [zoom, setZoom] = useState(1);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const fit = () => {
+      const avail = parent.clientHeight - 26;   // leave a small cushion so the card never nudges the panel
+      if (avail <= 0) return;
+      // zoom changes the card's layout width, so text rewraps: measure what is actually rendered and iterate.
+      const applied = el.style.zoom;
+      let z = 1;
+      for (let i = 0; i < 5; i++) {
+        el.style.zoom = String(z);
+        const h = el.getBoundingClientRect().height;
+        if (h <= avail || z <= 0.451) break;
+        z = Math.max(0.45, z * (avail / h) * 0.995);
+      }
+      el.style.zoom = applied;   // leave React's applied value in place, so a no-op fit cannot strip it
+      setZoom((prev) => (Math.abs(prev - z) > 0.005 ? z : prev));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(parent);
+    ro.observe(el);          // the card grows when the device code arrives
+    return () => ro.disconnect();
+  }, [ref, key]);
+  return zoom;
+}
+
 /**
  * First-launch intro, shown in place of the activation screen while the device is not activated yet.
  * The last panel IS the real activation step (the existing LicenseCard), so its own button is the final CTA.
+ * Every panel is sized to fit the phone without scrolling: dots and the pill CTA are always on screen.
  */
 export function OnboardingFlow() {
   const [seen] = useState(onboardingSeen);
   const [index, setIndex] = useState(0);
   const license = useLicense();
+  const cardRef = useRef<HTMLDivElement>(null);
   const panel = PANELS[index] ?? PANELS[0]!;
+  const zoom = useFitZoom(cardRef, `${panel.key}:${license.data ? 'ready' : 'loading'}`);
 
   // An activated device never sees the intro again, even if storage was cleared.
   useEffect(() => { if (license.data?.state === 'active') markOnboardingSeen(); }, [license.data?.state]);
@@ -149,44 +183,39 @@ export function OnboardingFlow() {
 
   return (
     <main data-onboarding data-onboarding-panel={panel.key} className="flex h-full flex-col overflow-hidden bg-background" aria-label="جولة تعريفية">
-      <header className={cn('onboarding-hero relative shrink-0 rounded-b-[2.25rem] px-6 text-center text-white',
-        index === 0 ? 'pb-8 pt-[calc(env(safe-area-inset-top)+30px)]' : index === LAST ? 'pb-4 pt-[calc(env(safe-area-inset-top)+8px)]' : 'pb-7 pt-[calc(env(safe-area-inset-top)+22px)]')}>
-        {index !== 0 && (
-          <div className={cn('onboarding-mark mx-auto mb-4', index === LAST && 'onboarding-mark-sm')} aria-hidden="true">
-            <img src={appIcon} alt="" className={index === LAST ? 'h-9 w-9 rounded-lg' : 'h-11 w-11 rounded-xl'} />
-          </div>
+      <header className={cn('ob-hero shrink-0 rounded-b-[2rem]', panel.key === 'activation' && 'ob-hero-sm')}>
+        {panel.key !== 'welcome' && panel.key !== 'activation' && (
+          <div className="ob-mark" aria-hidden="true"><img src={appIcon} alt="" /></div>
         )}
-        <h1 className={cn('font-extrabold leading-9', index === LAST ? 'text-[23px]' : 'text-[26px]')}>{panel.title}</h1>
-        <p className={cn('mx-auto mt-2 max-w-[20rem] leading-7 text-white/85', index === LAST ? 'text-[13px]' : 'text-[13.5px]')}>{panel.subtitle}</p>
+        <h1 className="ob-title">{panel.title}</h1>
+        <p className="ob-sub">{panel.subtitle}</p>
       </header>
 
-      <div key={panel.key} className={cn('onboarding-body min-h-0 flex-1 overflow-y-auto px-4 pb-3', panel.key === 'activation' ? 'pt-4' : 'pt-5', panel.key === 'welcome' && 'flex flex-col')}>
+      <div key={panel.key} className="ob-body">
         {panel.key === 'welcome' ? (
           // auto margins centre the art and the chips when there is room and never clip the top when there is not
           <div className="my-auto">
-            <div className="onboarding-art mb-8 grid place-items-center" aria-hidden="true">
-              <img src={appIcon} alt="" className="h-28 w-28 rounded-[1.9rem]" />
-            </div>
+            <div className="ob-art" aria-hidden="true"><img src={appIcon} alt="" /></div>
             <Chips items={panel.chips ?? []} />
           </div>
-        ) : panel.chips && <Chips items={panel.chips} />}
-        {panel.cards && <Cards items={panel.cards} />}
-        {panel.key === 'activation' && (
-          <div data-onboarding-activation className="mx-auto w-full max-w-md"><LicenseCard standalone embedded /></div>
+        ) : panel.key === 'activation' ? (
+          <div ref={cardRef} data-onboarding-activation className="ob-activation" style={zoom < 1 ? { zoom } : undefined}>
+            <LicenseCard standalone embedded />
+          </div>
+        ) : (
+          <Cards items={panel.cards ?? []} />
         )}
         <span className="sr-only" role="status">الخطوة {index + 1} من {PANELS.length}</span>
-        {!panel.cta && <div className="pt-4 pb-[calc(env(safe-area-inset-bottom)+6px)]"><Dots index={index} /></div>}
       </div>
 
-      {panel.cta && (
-        <footer className="relative shrink-0 bg-background px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-2">
-          <Dots index={index} />
-          <button type="button" data-onboarding-cta onClick={() => setIndex((i) => Math.min(i + 1, LAST))}
-            className="onboarding-cta flex h-14 w-full items-center justify-center gap-2 rounded-full text-lg font-extrabold text-white">
-            <span>{panel.cta}</span><ArrowLeft size={22} strokeWidth={2.4} aria-hidden="true" />
+      <footer className="ob-foot">
+        <Dots index={index} />
+        {panel.cta ? (
+          <button type="button" data-onboarding-cta onClick={() => setIndex((i) => Math.min(i + 1, LAST))} className="ob-cta">
+            <span>{panel.cta}</span><ArrowLeft size={20} strokeWidth={2.4} aria-hidden="true" />
           </button>
-        </footer>
-      )}
+        ) : null}
+      </footer>
     </main>
   );
 }
