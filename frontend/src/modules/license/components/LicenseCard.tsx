@@ -14,8 +14,9 @@ import { stateLabel } from '../lib/licenseNotice';
 
 const TONE = { ok: 'bg-success-soft text-success', warn: 'bg-warning-soft text-warning', bad: 'bg-danger-soft text-danger' } as const;
 
-/** Settings → license: who it belongs to, when it ends, this PC's device code, and a box to paste a renewal code. */
-export function LicenseCard({ standalone = false }: { standalone?: boolean }) {
+/** Settings → license: who it belongs to, when it ends, this PC's device code, and a box to paste a renewal code.
+ *  `standalone` is the activation screen; `embedded` drops its own title header when the first-launch intro already shows one. */
+export function LicenseCard({ standalone = false, embedded = false }: { standalone?: boolean; embedded?: boolean }) {
   const q = useLicense();
   const activate = useActivate();
   const [code, setCode] = useState('');
@@ -38,13 +39,13 @@ export function LicenseCard({ standalone = false }: { standalone?: boolean }) {
 
   if (standalone) return (
     <section className="overflow-hidden rounded-3xl border border-border bg-card shadow-lg" aria-label="تفعيل FixManager">
-      <header className="border-b border-border bg-primary-soft/50 px-5 py-6 text-center">
+      {!embedded && <header className="border-b border-border bg-primary-soft/50 px-5 py-6 text-center">
         <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-white"><ShieldCheck size={26} aria-hidden="true" /></div>
         <p className="mb-1 text-sm font-semibold text-primary" dir="ltr">FixManager</p>
         <h1 className="text-xl font-extrabold">تفعيل التطبيق</h1>
         <p className="mt-2 text-sm leading-6 text-muted" data-activation-sub>خطوتان لبدء استخدام برنامجك بأمان</p>
-      </header>
-      <div className="space-y-6 p-5">
+      </header>}
+      <div className={cn('space-y-6 p-5', embedded && 'space-y-5 p-4')}>
         {q.isError ? <div role="alert" className="space-y-3"><p className="text-sm text-danger">تعذّر تحميل كود الجهاز. أعد المحاولة.</p><Button variant="outline" className="min-h-12 w-full whitespace-normal" onClick={() => void q.refetch()}>إعادة المحاولة</Button></div>
         : !s ? <p role="status" className="text-sm text-muted">جارٍ تحميل كود الجهاز…</p> : <>
           <div className="space-y-3">

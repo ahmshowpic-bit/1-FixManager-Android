@@ -12,7 +12,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { settingsApi } from '@/api/settings';
 import { reportsApi } from '@/api/reports';
 import { ApiError } from '@/api/client';
-import { LicenseCard } from '@/modules/license/components/LicenseCard';
+import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
 import { onSessionLost } from '@/api/client';
 import { AppLink } from '@/components/AppLink';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
@@ -123,7 +123,7 @@ export function AppLayout() {
   if (!startupSettled.current && !shop.data && !shop.isError) return <StartupSplash />;
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
   if (shop.data && !(shop.data.pinEnabled ?? false) && !bootReady) return <StartupSplash />;
-  if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <main className="h-full overflow-y-auto bg-background px-3 py-5"><div className="mx-auto w-full max-w-md"><LicenseCard standalone /></div></main>;
+  if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
   if (!shop.data) return <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center"><p role="alert">تعذّر التحقق من حالة قفل البرنامج. لن تُعرض البيانات حتى يكتمل التحقق.</p><p className="font-mono text-xs" dir="ltr">{shop.error instanceof ApiError && ['BRIDGE_UNAVAILABLE','NETWORK_ERROR','LICENSE_EXPIRED','INTERNAL_ERROR'].includes(shop.error.code) ? `START-${shop.error.code}` : 'START-UNKNOWN'}</p><Button onClick={() => void shop.refetch()}>إعادة المحاولة</Button></div>;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
   const current: Role = role ?? 'manager';

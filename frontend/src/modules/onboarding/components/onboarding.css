@@ -1,0 +1,37 @@
+/* First-launch intro. Only gradients, glows and the panel entrance; every colour comes from the app's theme tokens. */
+.onboarding-hero {
+  background-image: linear-gradient(158deg, color-mix(in srgb, var(--color-primary) 58%, #fff) 0%, var(--color-primary) 46%, var(--color-primary-hover) 100%);
+}
+.onboarding-mark {
+  display: grid;
+  place-items: center;
+  width: 3.9rem;
+  height: 3.9rem;
+  border-radius: 1.35rem;
+  background: rgb(255 255 255 / 0.16);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 0 0 6px rgb(255 255 255 / 0.10), 0 0 30px 8px rgb(255 255 255 / 0.30);
+}
+.onboarding-mark-lg {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 1.7rem;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 0 0 8px rgb(255 255 255 / 0.10), 0 0 46px 16px rgb(255 255 255 / 0.34);
+}
+.onboarding-card {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05), 0 10px 24px -14px rgb(15 23 42 / 0.22);
+}
+.onboarding-cta {
+  background-image: linear-gradient(120deg, color-mix(in srgb, var(--color-primary) 82%, #fff), var(--color-primary-hover));
+  box-shadow: 0 12px 26px -10px rgb(79 70 229 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+.onboarding-cta:active { transform: translateY(1px); box-shadow: 0 6px 14px -8px rgb(79 70 229 / 0.6), inset 0 2px 4px rgb(0 0 0 / 0.2); }
+
+@keyframes onboarding-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.onboarding-body > * { animation: onboarding-in 0.28s ease both; }
+@media (prefers-reduced-motion: reduce) { .onboarding-body > * { animation: none; } }
+
+/* Panel 1: the app icon, large, with the soft glow that replaces the mascot art. */
+.onboarding-art img {
+  box-shadow: 0 0 0 10px rgb(79 70 229 / 0.06), 0 0 44px 16px rgb(79 70 229 / 0.20), 0 14px 30px -12px rgb(15 23 42 / 0.30);
+}
+.onboarding-mark-sm { width: 3.1rem; height: 3.1rem; border-radius: 1.1rem; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 0 0 5px rgb(255 255 255 / 0.10), 0 0 24px 6px rgb(255 255 255 / 0.28); }
