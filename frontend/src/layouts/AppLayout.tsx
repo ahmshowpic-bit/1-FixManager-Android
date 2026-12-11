@@ -1,6 +1,4 @@
-import { shopNamePreview } from '@shared/shopName';
 import { CacheFreshness } from '@/components/CacheFreshness';
-import appIcon from '@/assets/app-icon.png';
 import { StartupSplash } from '@/components/StartupSplash';
 import { DialogShell } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -25,9 +23,6 @@ import { useIdleLock } from '@/modules/auth/useIdleLock';
 import { AlertsBell } from '@/modules/notifications/components/AlertsBell';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
-import { LicenseHeaderChip } from '@/modules/license/components/LicenseHeaderChip';
-import { useLicense } from '@/modules/license/hooks/useLicense';
-import { licenseExpiringSoon } from '@/modules/license/lib/licenseNotice';
 import { UpdateNotice } from '@/modules/updates/components/UpdateNotice';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
 import { DriveJobBar } from '@/components/DriveJobBar';
@@ -79,18 +74,6 @@ export function AppLayout() {
   const startupSettled = useRef(false);
   if (shop.data || shop.isError) startupSettled.current = true;
   const shopName = shop.data?.shopName || (PERSONAL_ANDROID ? '' : DEFAULT_SHOP_NAME);
-  const headerShopName = PERSONAL_ANDROID ? shopNamePreview(shopName) : shopName;
-  // Final week before the license ends: the header shows the renewal chip instead of the shop name (display only; the stored name is untouched).
-  const licenseData = useLicense().data;
-  const expiringSoon = licenseExpiringSoon(licenseData);
-  const mobileHeader = useRef<HTMLDivElement>(null);
-  const [headerHeight, setHeaderHeight] = useState(88);
-  useEffect(() => {
-    const node = mobileHeader.current; if (!node) return;
-    const measure = () => setHeaderHeight(node.getBoundingClientRect().height);
-    const observer = new ResizeObserver(measure); observer.observe(node); measure();
-    return () => observer.disconnect();
-  }, [shop.data, shopName]);
   const pinEnabled = shop.data?.pinEnabled ?? false;
   // role for this session: null = locked. 'manager' enters with the PIN, 'technician' enters without it (restricted).
   // While the lock is off everyone is a manager, so turning it on in Settings does not lock you out mid-work.
@@ -121,8 +104,9 @@ export function AppLayout() {
   useEffect(() => { if (!shop.data || photosSwept.current || !(PERSONAL_ANDROID || isAndroidApp())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);
   useEffect(() => { document.title = shopName || 'FIX MANAGER'; }, [shopName]);        // Electron shows the page title in the window's title bar
 
-  // The strip behind the status bar follows the screen: the navy header in the shell, the light surface on the
-  // splash and the start-up error screen. The first-run intro owns the strip itself (OnboardingFlow), so it gets null.
+  // The strip behind the status bar follows the screen: the app's own page surface in the shell (the banner is gone, so
+  // the top of every screen is the page background), and the light surface on the splash and the start-up error screen.
+  // The first-run intro owns the strip itself (OnboardingFlow), so it gets null.
   const splashScreen = (!startupSettled.current && !shop.data && !shop.isError) || (!!shop.data && !(shop.data.pinEnabled ?? false) && !bootReady);
   const barTone = splashScreen ? TONE_LIGHT
     : !shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED' ? null
@@ -145,7 +129,7 @@ export function AppLayout() {
     <RoleContext.Provider value={current}>
     <ActorContext.Provider value={actor ?? MANAGER_ACTOR}>
     <QuickActionsProvider>
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <aside className="hidden w-44 shrink-0 flex-col overflow-hidden bg-sidebar text-white md:flex" aria-label="التنقل الرئيسي">
         <div className="flex items-center gap-2.5 px-4 py-5 text-base font-extrabold whitespace-nowrap"><Wrench size={20} className="shrink-0" /><span className="truncate" dir="auto" title={shopName}>{shopName}</span></div>
         <div className="mx-3 mb-3">
@@ -178,31 +162,13 @@ export function AppLayout() {
           </div>
         )}
       </aside>
-      <main style={{'--mobile-header-space': `${headerHeight + 12}px`,scrollPaddingTop:`${headerHeight + 12}px`} as React.CSSProperties} className="relative min-w-0 flex-1 overflow-y-auto p-3 pb-24 pt-[var(--mobile-header-space)] md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
-      {/* Mobile top bar (the sidebar is hidden below md): shop name + current mode + lock. */}
-      <div ref={mobileHeader} data-mobile-header className="fixed inset-x-0 top-0 z-40 flex items-center justify-between min-h-[68px] gap-2 border-b border-white/10 bg-sidebar px-3 py-2 text-white md:hidden">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <img src={appIcon} width={36} height={36} alt="" className="h-9 w-9 shrink-0 rounded-xl" />
-          <div className="min-w-0 flex-1">
-            {shopName ? <>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"><div dir="ltr" className="w-fit shrink-0 text-[12px] font-extrabold leading-5 tracking-[0.08em] text-white">FIX MANAGER</div><LicenseHeaderChip /></div>
-              {!expiringSoon && <div data-licensed-shop dir="auto" title={shopName} aria-label={shopName} className="truncate text-[12px] font-semibold leading-5 text-indigo-200">{headerShopName}</div>}
-            </> : <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"><div dir="ltr" data-licensed-shop className="w-fit shrink-0 text-sm font-extrabold tracking-[0.08em]">FIX MANAGER</div><LicenseHeaderChip /></div>}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <AlertsBell onClick={() => setAlertsOpen(true)} />
-          {!PERSONAL_ANDROID && <span className={cn('flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold', current === 'manager' ? 'bg-primary/25 text-white' : 'bg-warning/25 text-amber-200')}>
-            {current === 'manager' ? <ShieldCheck size={13} /> : <UserRound size={13} />}{modeLabel}
-          </span>}
-          {!PERSONAL_ANDROID && pinEnabled && (
-            <button type="button" onClick={requestLock} aria-label={current === 'technician' ? 'تبديل المستخدم' : 'قفل البرنامج'} className="rounded-lg p-1.5 text-white/80 hover:bg-sidebar-hover hover:text-white">
-              {current === 'technician' ? <LogIn size={18} /> : <Lock size={18} />}
-            </button>
-          )}
-        </div>
-      </div>
-      {/* Mobile bottom navigation: 4 primary sections + «المزيد» sheet with the rest. */}
+      <main className="relative mt-4 min-w-0 flex-1 overflow-y-auto p-3 pb-32 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
+      {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
+          carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
+      {/* The app name without a banner: a small mark in the corner of the page area, clear of the status bar and of
+          the page content, so it costs the screen no height. */}
+      <div data-app-wordmark dir="ltr" className="pointer-events-none absolute end-3 top-0 z-30 flex h-4 select-none items-center text-[10px] font-extrabold leading-none tracking-[0.18em] text-muted opacity-70 md:hidden">FIX MANAGER</div>
+      <AlertsBell onOpen={() => setAlertsOpen(true)} />
       <MobileNav nav={nav} pathname={pathname} />
       <DialogShell open={alertsOpen} onOpenChange={setAlertsOpen} title="التنبيهات" description="تنبيهات العمل داخل التطبيق">
         <div className="rounded-xl bg-sidebar pb-3 text-white"><SmartAlertsPanel compact onNavigate={() => setAlertsOpen(false)} /></div>
@@ -241,8 +207,7 @@ function MobileNav({ nav, pathname }: { nav: typeof NAV; pathname: string }) {
         <button type="button" onClick={() => setMoreOpen(true)} aria-expanded={moreOpen}
           className={cn('flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-bold', moreOpen || rest.some((n) => isActive(n.to)) ? 'text-primary' : 'text-muted')}>
           <Menu size={21} />المزيد
-        </button>
-      </nav>
+        </button>      </nav>
       {moreOpen && (
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="المزيد من الأقسام">
           <div className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />

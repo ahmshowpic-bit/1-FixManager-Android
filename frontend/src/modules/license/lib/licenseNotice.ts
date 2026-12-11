@@ -2,7 +2,7 @@ import type { LicenseStatus } from '@shared/types/license';
 
 export const EXPIRY_WARNING_DAYS = 7;
 
-/** Final week before expiry: a small chip beside the app name in the header (not a banner). */
+/** Final week before expiry: a renewal warning, shown at the top of the page like the other license notices. */
 export function licenseExpiringSoon(s: LicenseStatus | undefined): boolean {
   return !!s && s.state === 'active' && s.daysLeft !== null && s.daysLeft <= EXPIRY_WARNING_DAYS;
 }
@@ -25,6 +25,8 @@ export function licenseNotice(s: LicenseStatus | undefined): LicenseNotice | nul
   if (!s) return null;
   if (s.state === 'expired') return { level: 'danger', text: 'انتهى ترخيص البرنامج: البرنامج في وضع العرض فقط. أدخل كود التجديد من الإعدادات.' };
   if (s.state === 'clock') return { level: 'danger', text: 'تاريخ الجهاز غير صحيح: صحّح التاريخ والوقت في إعدادات الجهاز. البرنامج في وضع العرض فقط.' };
+  // The final week used to ride in the app's top banner, which is gone; the renewal reminder now heads the page instead.
+  if (licenseExpiringSoon(s) && s.daysLeft !== null) return { level: 'warning', text: expiryChipText(s.daysLeft) };
   return null;
 }
 

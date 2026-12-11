@@ -12,7 +12,7 @@ const puppeteer = require('puppeteer-core');
 
 const BAR = 24;               // status bar height on the reference phone (390x844 dp)
 const W = 390, H = 844;
-const NAVY = '#0F172A', SURFACE = '#F4F6FA', INTRO = '#6F68EA';
+const SURFACE = '#F4F6FA', PAGE = '#FAFBFE', INTRO = '#6F68EA';
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const near = (a, b, tol = 3) => { const x = rgb(a), y = rgb(b); return Math.max(...x.map((v, i) => Math.abs(v - y[i]))) <= tol; };
@@ -129,13 +129,13 @@ const activationOnly = (request) => {
     await expect('start-up splash', splash, SURFACE, 'dark', 'statusbar-splash.png', 8);
     await splash.close();
 
-    // ---- The app shell keeps its navy header, so the strip stays navy with white icons.
+    // ---- The app shell has no top banner: the strip is the app's own page colour, with dark icons.
     const shell = await browser.newPage();
     await shell.setViewport({ width: W, height: H, isMobile: true, hasTouch: true });
     await shell.goto('http://127.0.0.1:5173/#/', { waitUntil: 'load' });
-    await shell.waitForSelector('[data-mobile-header]', { timeout: 20000 });
+    await shell.waitForSelector('main.relative h1', { timeout: 20000 });
     await new Promise((r) => setTimeout(r, 800));
-    await expect('app shell', shell, NAVY, 'light', 'statusbar-shell.png');
+    await expect('app shell', shell, PAGE, 'dark', 'statusbar-shell.png');
 
     check('no page errors on the intro', errors.length === 0, errors.join(' | '));
     if (bad) throw new Error(`${bad} status bar check(s) failed`);

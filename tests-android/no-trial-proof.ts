@@ -40,7 +40,7 @@ const t0 = new Date(2026, 11, 5, 10, 0, 0).getTime();
   }
   {
     const src = ['backend/src/core/license/licenseService.web.ts', 'backend/src/core/middleware/licenseGuard.ts', 'backend/src/bridge/licenseGuardAsync.ts',
-      'frontend/src/modules/license/lib/licenseNotice.ts', 'frontend/src/modules/license/components/LicenseHeaderChip.tsx',
+      'frontend/src/modules/license/lib/licenseNotice.ts', 'frontend/src/modules/license/components/LicenseBanner.tsx',
       'frontend/src/modules/license/components/LicenseCard.tsx', 'frontend/src/layouts/AppLayout.tsx', 'frontend/src/bridge/runtime.ts'];
     const hits = src.filter((p) => /trial|تجرب/i.test(fs.readFileSync(p, 'utf8')));
     check('no trial code left in the license path', hits.length === 0, hits.join(', '));

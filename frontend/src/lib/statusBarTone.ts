@@ -9,7 +9,7 @@ export type StatusBarTone = { color: string; darkIcons: boolean };
  * window background itself. Native keeps it in step with the colour the current screen paints at its very top, so the
  * app runs into the bar instead of sitting under a band of another colour.
  */
-export const TONE_SHELL: StatusBarTone = { color: '#0F172A', darkIcons: false };   // navy app header
+export const TONE_SHELL: StatusBarTone = { color: '#FAFBFE', darkIcons: true };   // the app's own page surface (top of body gradient)
 export const TONE_LIGHT: StatusBarTone = { color: '#F4F6FA', darkIcons: true };    // splash, activation, error screens
 export const TONE_INTRO: StatusBarTone = { color: '#6F68EA', darkIcons: false };   // first-run intro: top of its indigo header
 
