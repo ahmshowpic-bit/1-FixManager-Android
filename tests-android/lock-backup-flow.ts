@@ -13,6 +13,7 @@ import { MiniRouter, dispatch } from '../backend/src/bridge/miniexpress';
 import { createAndroidBackupRouter } from '../frontend/src/bridge/backupRouter';
 import { CapacitorADb } from '../frontend/src/bridge/capacitorDb';
 import { AndroidBackupService } from '../frontend/src/bridge/backupAndroid';
+import { DEVICE_BOUND_SETTING_KEYS, PHONE_LOCK_SETTING_KEYS } from '../backend/src/modules/settings/backupCopy';
 import { createErrorHandler } from '../backend/src/core/errors/errorHandler';
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'lock-backup-'));
 (globalThis as any).testFsRoot=root;
@@ -87,11 +88,24 @@ try{
  const emptyVerify=await emptySvc.verify(emptySaved.name,'0123');
  assert(emptyVerify.counts?.find(r=>r.table==='items')?.backup===0&&emptyVerify.counts?.find(r=>r.table==='repairs')?.backup===0,'empty backup counts remain true zero');
  await targetSvc.restore(saved.name,'0123');
+ // The licence and the phone's own app lock are never taken from a backup (a restore must not swap this device's PIN or
+ // activation for another device's), so those settings rows are the one deliberate difference: this device's survive, the
+ // backup's are dropped. Everything else has to match the source row for row.
+ const keptKeys=[...DEVICE_BOUND_SETTING_KEYS,...PHONE_LOCK_SETTING_KEYS];
  for(const table of tableNames){
-  const cols=table==='schema_migrations'?'version,name,checksum':'*'; const expected=(await db.all(`SELECT ${cols} FROM "${table}"`)).map(r=>JSON.stringify(r)).sort();
-  const actual=(await targetDb.all(`SELECT ${cols} FROM "${table}"`)).map(r=>JSON.stringify(r)).sort();
+  const cols=table==='schema_migrations'?'version,name,checksum':'*';
+  const skip=table==='settings'?` WHERE key NOT IN (${keptKeys.map(()=>'?').join(',')})`:'';
+  const args=table==='settings'?keptKeys:[];
+  const expected=(await db.all(`SELECT ${cols} FROM "${table}"${skip}`,...args)).map(r=>JSON.stringify(r)).sort();
+  const actual=(await targetDb.all(`SELECT ${cols} FROM "${table}"${skip}`,...args)).map(r=>JSON.stringify(r)).sort();
   assert(JSON.stringify(actual)===JSON.stringify(expected),'fresh independent-key target exact rows '+table);
  }
+ // …and the kept rows behave exactly as documented: the source still has its own PIN, the fresh target still has none.
+ const sourcePin=(await db.all<{key:string;value:string}>("SELECT key,value FROM settings WHERE key IN ('pin_hash','pin_recovery_hash') ORDER BY key"));
+ const targetPin=(await targetDb.all<{key:string}>("SELECT key FROM settings WHERE key IN ('pin_hash','pin_recovery_hash')"));
+ assert(sourcePin.length===2&&targetPin.length===0,'restore keeps this device\'s app lock and never adopts the backup\'s');
+ const keptTarget=(await targetDb.all<{key:string}>('SELECT key FROM settings WHERE key IN ('+keptKeys.map(()=>'?').join(',')+')',...keptKeys));
+ assert(keptTarget.length===0,'a fresh target adopts none of the backup\'s device-bound or lock rows');
  targetRaw.close();
  const reopened=openDatabase({path:targetPath,key:targetKey});
  assert(!!reopened.db.prepare("SELECT name FROM categories WHERE name='backup fixture WAL'").get(),'restored fresh target keeps populated rows after close/reopen');
