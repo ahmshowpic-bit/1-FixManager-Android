@@ -1,9 +1,8 @@
-const {spawn}=require('node:child_process'),fs=require('node:fs'),puppeteer=require('puppeteer-core');
-(async()=>{let browser;const children=[];try{
-const dir=fs.mkdtempSync('/tmp/invoice-label-');for(const [cmd,args,extra] of [['node',['--import','tsx','backend/src/dev/dev-server.ts'],{DEV_DATA_DIR:dir,SEED:'demo'}],['npm',['--prefix','frontend','run','dev','--','--host','127.0.0.1'],{VITE_ANDROID_PERSONAL:'true'}]]){const p=spawn(cmd,args,{env:{...process.env,...extra},detached:true,stdio:['ignore','pipe','pipe']});children.push(p);p.stdout.on('data',()=>{});p.stderr.on('data',()=>{});}
-for(let i=0;i<40;i++){try{if((await fetch('http://127.0.0.1:5173')).ok&&(await fetch('http://127.0.0.1:4000/api/suppliers',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok)break;}catch{}await new Promise(r=>setTimeout(r,500));}
+const fs=require('node:fs'),{boot,chrome}=require('./lib/harness.cjs');
+(async()=>{let browser,app;try{
+app=await boot({prefix:'backup-pin',ready:async api=>(await fetch(api+'/api/suppliers',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok});
 await fetch('http://127.0.0.1:4000/api/suppliers',{method:'POST',headers:{authorization:'Bearer dev-session-token-0123456789','content-type':'application/json'},body:JSON.stringify({name:'مورد تجريبي'})});
-browser=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});let createCount=0, submitted=null;
+browser=await chrome();const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});let createCount=0, submitted=null;
 await page.setRequestInterception(true);page.on('request',r=>{
  if(r.method()==='OPTIONS')return r.continue();
  if(r.url().endsWith('/license/status'))return r.respond({headers:{'access-control-allow-origin':'http://127.0.0.1:5173'},status:200,contentType:'application/json',body:JSON.stringify({success:true,data:{state:'active',deviceId:'A1B2-C3D4-E5F6-7890-ABCD',owner:'تجربة',expiresAt:'2027-11-24',daysLeft:365,activations:1,message:'تجربة'}})});
@@ -23,4 +22,4 @@ await page.evaluate(()=>Array.from(document.querySelectorAll('[role="dialog"] bu
 for(let i=0;i<20&&!createCount;i++)await new Promise(r=>setTimeout(r,100));
 if(createCount!==1||submitted.password!=='0123')throw Error('wrong normalized request');
 console.log('PASS Arabic/Persian digits + leading zero, confirmation autofocus, delete/refill, Enter does not create, explicit create sends exactly normalized four digits; request intercepted, no backup saved.');
-}finally{if(browser)await browser.close();for(const p of children)try{process.kill(-p.pid,'SIGTERM');}catch{}}})().catch(e=>{console.error(e);process.exitCode=1;});
+}finally{if(browser)await browser.close();app?.stop();}})().catch(e=>{console.error(e);process.exitCode=1;});

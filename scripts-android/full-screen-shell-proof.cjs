@@ -8,9 +8,8 @@
  * it heads the page instead. Writes the owner-facing renders with the strip drawn above the page.
  * Run from the repo root: node scripts-android/full-screen-shell-proof.cjs
  */
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const puppeteer = require('puppeteer-core');
+const { boot, chrome } = require('./lib/harness.cjs');
 
 const BAR = 24;                      // status bar height on the reference phone (390x844 dp); native applies the real one
 const W = 390, H = 844;
@@ -21,20 +20,10 @@ const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(...x.map((v, i) => Math.abs(v - y[i]))) <= tol; };
 
 (async () => {
-  let browser; const children = [];
+  let browser; let app;
   try {
-    const dir = fs.mkdtempSync('/tmp/fullscreen-');
-    for (const [cmd, args, extra] of [
-      ['node', ['--import', 'tsx', 'backend/src/dev/dev-server.ts'], { DEV_DATA_DIR: dir, SEED: 'demo' }],
-      ['npm', ['--prefix', 'frontend', 'run', 'dev', '--', '--host', '127.0.0.1'], { VITE_ANDROID_PERSONAL: 'true' }],
-    ]) {
-      const p = spawn(cmd, args, { env: { ...process.env, ...extra }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      p.stdout.on('data', () => {}); p.stderr.on('data', () => {});
-      children.push(p);
-    }
-    for (let i = 0; i < 60; i++) { try { if ((await fetch('http://127.0.0.1:5173')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
-
-    browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    app = await boot({ prefix: 'fullscreen' });
+    browser = await chrome();
     fs.mkdirSync('shots', { recursive: true });
 
     let bad = 0;
@@ -278,6 +267,6 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     console.log('PASS no top banner on any screen, strip is the app colour with nothing in it, app name only beside the home heading, bell floating over the content, renewal reminder moved into the page');
   } finally {
     if (browser) await browser.close();
-    for (const p of children) try { process.kill(-p.pid, 'SIGTERM'); } catch {}
+    app?.stop();
   }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

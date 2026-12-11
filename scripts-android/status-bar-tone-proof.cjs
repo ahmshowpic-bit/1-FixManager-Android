@@ -6,9 +6,8 @@
  * It also writes the owner-facing renders with the strip drawn above the page, the way the phone shows it.
  * Run from the repo root: node scripts-android/status-bar-tone-proof.cjs
  */
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const puppeteer = require('puppeteer-core');
+const { boot, chrome } = require('./lib/harness.cjs');
 
 const BAR = 24;               // status bar height on the reference phone (390x844 dp)
 const W = 390, H = 844;
@@ -28,20 +27,10 @@ const activationOnly = (request) => {
 };
 
 (async () => {
-  let browser; const children = [];
+  let browser; let app;
   try {
-    const dir = fs.mkdtempSync('/tmp/statusbar-');
-    for (const [cmd, args, extra] of [
-      ['node', ['--import', 'tsx', 'backend/src/dev/dev-server.ts'], { DEV_DATA_DIR: dir, SEED: 'demo' }],
-      ['npm', ['--prefix', 'frontend', 'run', 'dev', '--', '--host', '127.0.0.1'], { VITE_ANDROID_PERSONAL: 'true' }],
-    ]) {
-      const p = spawn(cmd, args, { env: { ...process.env, ...extra }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      p.stdout.on('data', () => {}); p.stderr.on('data', () => {});
-      children.push(p);
-    }
-    for (let i = 0; i < 60; i++) { try { if ((await fetch('http://127.0.0.1:5173')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
-
-    browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    app = await boot({ prefix: 'statusbar' });
+    browser = await chrome();
     fs.mkdirSync('shots', { recursive: true });
 
     let bad = 0;
@@ -142,6 +131,6 @@ const activationOnly = (request) => {
     console.log('PASS status bar strip matches the top of every screen (intro, activation, splash, shell)');
   } finally {
     if (browser) await browser.close();
-    for (const p of children) try { process.kill(-p.pid, 'SIGTERM'); } catch {}
+    app?.stop();
   }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

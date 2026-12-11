@@ -4,9 +4,8 @@
  * 150% text, the last panel is the real activation card, and the stored flag keeps a returning device out.
  * Run from the repo root: node scripts-android/onboarding-proof.cjs
  */
-const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const puppeteer = require('puppeteer-core');
+const { boot, chrome } = require('./lib/harness.cjs');
 
 const TITLES = ['أهلاً بيك في فيكس مانجر', 'من الاستلام للتسليم', 'بلّغ عميلك على واتساب', 'قطعتك وفلوسك تحت عينك', 'بياناتك في أمان', 'فعّل التطبيق'];
 const KEYS = ['welcome', 'workflow', 'whatsapp', 'stock', 'safety', 'activation'];
@@ -14,19 +13,10 @@ const CARDS = { workflow: 4, whatsapp: 4, stock: 6, safety: 3 };
 const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [360, 800, 1.5], [320, 640, 1.5]];
 
 (async () => {
-  let browser; const children = [];
+  let browser; let app;
   try {
-    const dir = fs.mkdtempSync('/tmp/onboarding-');
-    for (const [cmd, args, extra] of [
-      ['node', ['--import', 'tsx', 'backend/src/dev/dev-server.ts'], { DEV_DATA_DIR: dir, SEED: 'demo' }],
-      ['npm', ['--prefix', 'frontend', 'run', 'dev', '--', '--host', '127.0.0.1'], { VITE_ANDROID_PERSONAL: 'true' }],
-    ]) {
-      const p = spawn(cmd, args, { env: { ...process.env, ...extra }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      children.push(p);
-    }
-    for (let i = 0; i < 60; i++) { try { if ((await fetch('http://127.0.0.1:5173')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
-
-    browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    app = await boot({ prefix: 'onboarding' });
+    browser = await chrome();
     const page = await browser.newPage();
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await page.setRequestInterception(true);
@@ -147,6 +137,6 @@ const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [36
     process.exitCode = bad ? 1 : 0;
   } finally {
     if (browser) await browser.close();
-    for (const p of children) try { process.kill(-p.pid, 'SIGTERM'); } catch {}
+    app?.stop();
   }
 })().catch((e) => { console.error(e); process.exitCode = 1; });
