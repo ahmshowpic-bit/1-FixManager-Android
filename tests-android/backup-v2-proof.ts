@@ -41,6 +41,7 @@ const live = new NodeADb(liveRaw.db);
 liveRaw.db.prepare("INSERT INTO categories (name) VALUES ('قطع غيار')").run();
 liveRaw.db.prepare("INSERT INTO items (name, name_norm, category_id, sell_price, quantity, search_text) VALUES ('شاشة سامسونج A52', 'شاشة سامسونج a52', 1, 900, 4, 'شاشة سامسونج a52 سامسونج')").run();
 liveRaw.db.prepare("UPDATE settings SET value = ? WHERE key = 'shop_name'").run('"محل التست"');
+liveRaw.db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('license_text', 'OLD-INSTALL-LICENSE', '2026-01-01T00:00:00Z'), ('license_last_seen_ms', '111', '2026-01-01T00:00:00Z')").run();
 const ftsCount = (d: Database.Database, q: string) => (d.prepare('SELECT count(*) AS n FROM items_fts WHERE items_fts MATCH ?').get(q) as { n: number }).n;
 
 // 2) EXPORT — mirror of AndroidBackupService.exportDbKeyed: ATTACH a fresh file with the
@@ -69,6 +70,13 @@ const { bytes } = packBackupV2({ encryptedDbBytes: new Uint8Array(fs.readFileSyn
 check('header reads as v2', readBackupHeaderAny(bytes).header.v === 2);
 const chk = checkBackupV2(bytes);
 check('checkBackupV2 passes (size + sha256)', chk.header.v === 2 && chk.dbBytes.length === chk.header.dbBytes);
+// R33 header labels: new files say who made them and which schema; an old-style header (no such fields) still reads.
+const withMeta = packBackupV2({ encryptedDbBytes: new Uint8Array([1, 2, 3]), password, kdf, schemaVersion: 17 });
+const hm = readBackupHeaderAny(withMeta.bytes).header as { platform?: string; schemaVersion?: number };
+check('R33 header carries platform=android and schemaVersion', hm.platform === 'android' && hm.schemaVersion === 17);
+const oldHdr = JSON.stringify({ v: 2, createdAt: '2026-01-01T00:00:00.000Z', kdf, dbBytes: 3, dbSha256: 'x' });
+const oldBytes = new Uint8Array([...new TextEncoder().encode('MSBAK001'), 0, 0, 0, oldHdr.length, ...new TextEncoder().encode(oldHdr), 1, 2, 3]);
+check('old v2 header (no platform/schemaVersion) still reads', readBackupHeaderAny(oldBytes).header.v === 2);
 const tampered = new Uint8Array(bytes); tampered[tampered.length - 100] ^= 1;
 let tamperRejected = false; try { checkBackupV2(tampered); } catch { tamperRejected = true; }
 check('tampered image rejected', tamperRejected);
@@ -89,11 +97,28 @@ migrate({ db: live2Raw.db, dir: path.join(process.cwd(), 'src/migrations'), capa
 const live2 = new NodeADb(live2Raw.db);
 live2Raw.db.prepare("INSERT INTO categories (name) VALUES ('قديم')").run();
 live2Raw.db.prepare("INSERT INTO items (name, name_norm, category_id, sell_price, quantity) VALUES ('بطارية قديمة', 'بطارية قديمة', 1, 100, 1)").run();
+live2Raw.db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('license_text', 'THIS-DEVICE-LICENSE', '2026-11-24T00:00:00Z'), ('license_last_seen_ms', '999', '2026-11-24T00:00:00Z')").run();
 await live2.exec(`ATTACH DATABASE '${probePath}' AS msbak_restore KEY "x'${deriveKeyHex(password, chk.header.kdf)}'"`);
 const imageTables = await userTables(live2, 'msbak_restore');
 await replaceMainFrom(live2, 'msbak_restore', imageTables);
 await live2.exec('DETACH DATABASE msbak_restore');
 const after = live2Raw.db.prepare('SELECT name FROM items').all() as { name: string }[];
+const setting = (k: string) => (live2Raw.db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as { value: string } | undefined)?.value;
+check('restore keeps THIS device license (backup license is not copied in)', setting('license_text') === 'THIS-DEVICE-LICENSE' && setting('license_last_seen_ms') === '999');
+check('restore still restores other settings from the backup', setting('shop_name') === '"محل التست"');
+
+// 5b) Current device has NO license rows while the image has them: restore must not import them.
+const live5Path = path.join(tmp, 'live5.db');
+const live5Raw = openDatabase({ path: live5Path, key: crypto.randomBytes(32) });
+migrate({ db: live5Raw.db, dir: path.join(process.cwd(), 'src/migrations'), capabilities: live5Raw.capabilities });
+const live5 = new NodeADb(live5Raw.db);
+const hasLic = () => (live5Raw.db.prepare("SELECT count(*) AS n FROM settings WHERE key IN ('license_text','license_last_seen_ms')").get() as { n: number }).n;
+live5Raw.db.prepare("DELETE FROM settings WHERE key IN ('license_text','license_last_seen_ms')").run();
+await live5.exec(`ATTACH DATABASE '${probePath}' AS msbak_restore KEY "x'${deriveKeyHex(password, chk.header.kdf)}'"`);
+await replaceMainFrom(live5, 'msbak_restore', await userTables(live5, 'msbak_restore'));
+await live5.exec('DETACH DATABASE msbak_restore');
+check('restore never imports backup license when this device has none', hasLic() === 0);
+check('absent-license restore still restores business settings', (live5Raw.db.prepare("SELECT value FROM settings WHERE key = 'shop_name'").get() as { value: string } | undefined)?.value === '"محل التست"');
 check('restore replaces live content with the backup image', after.length === 1 && after[0].name.includes('A52'));
 check('restored live db reopens with ITS OWN device key (key unchanged)', (() => {
   live2Raw.db.close();

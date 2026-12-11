@@ -1,0 +1,37 @@
+import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { LicenseCard } from '@/modules/license/components/LicenseCard';
+import { DriveBackupCard } from '../components/DriveBackupCard';
+import { isAndroidApp } from '@/lib/isAndroid';
+import { BackupCard } from '../components/BackupCard';
+import { LockOptionsCard } from '../components/LockOptionsCard';
+import { PinCard } from '../components/PinCard';
+import { StaffCard } from '../components/StaffCard';
+import { ShopInfoCard } from '../components/ShopInfoCard';
+import { useSettings } from '../hooks/useSettings';
+
+/**
+ * One screen, two columns, no scrolling at the normal window size:
+ * right = license + app lock, left = shop details + backups. (On a very small window the page just scrolls.)
+ */
+export function SettingsPage() {
+  const q = useSettings();
+  const loading = q.isError
+    ? <p role="alert" className="rounded-xl border border-border bg-card p-6 text-center text-sm text-danger">تعذّر تحميل الإعدادات: {q.error.message}</p>
+    : <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted">جارٍ التحميل…</p>;
+  return (
+    <div className="space-y-3">
+      <h1 className="text-xl font-extrabold">الإعدادات</h1>
+      <div className="grid items-start gap-3 md:grid-cols-2">
+        <div className="min-w-0 space-y-3">
+          <LicenseCard />
+          {q.data ? <><PinCard settings={q.data} />{!PERSONAL_ANDROID && <LockOptionsCard settings={q.data} />}{!PERSONAL_ANDROID && <StaffCard settings={q.data} />}</> : null}
+        </div>
+        <div className="min-w-0 space-y-3">
+          {q.data
+            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} />{(PERSONAL_ANDROID || isAndroidApp()) && <DriveBackupCard />}</>
+            : loading}
+        </div>
+      </div>
+    </div>
+  );
+}

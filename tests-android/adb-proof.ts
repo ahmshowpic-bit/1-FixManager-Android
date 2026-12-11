@@ -29,7 +29,7 @@ async function main() {
   try { raw.exec("CREATE VIRTUAL TABLE temp.p USING fts5(x, tokenize='trigram'); DROP TABLE temp.p;"); } catch { probe.fts5 = false; probe.fts5Trigram = false; }
   const mig = migrate({ db: raw, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: probe } as any);
   const fileCount = fs.readdirSync(path.join(process.cwd(), 'backend/src/migrations')).filter((f) => /^\d{3,}_.*\.sql$/.test(f)).length;
-  check('migrations applied', mig.applied.length === fileCount && mig.currentVersion === 16, `files=${fileCount} applied=${mig.applied.length} skipped=${mig.skipped.length} v=${mig.currentVersion}`);
+  check('migrations applied', mig.applied.length === fileCount && mig.currentVersion === 18, `files=${fileCount} applied=${mig.applied.length} skipped=${mig.skipped.length} v=${mig.currentVersion}`);
 
   const db = new NodeADb(raw);
   const tx = new AsyncTxManager(db);

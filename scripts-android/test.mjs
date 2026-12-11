@@ -9,11 +9,20 @@ function run(file, cwd = root) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${file} failed with status ${result.status}`);
 }
-for (const test of ['backup-router-proof', 'backup-format-proof', 'license-interop', 'license-web-proof', 'adb-proof']) run(`tests-android/${test}.ts`);
+for (const test of ['drawer-protection-proof', 'capital-setting-proof', 'inventory-pagination-proof', 'license-startup-proof', 'no-trial-proof', 'repair-reminder-snapshot', 'backup-xfer-regression', 'lifecycle-diagnostics-proof', 'backup-diagnostics-proof', 'crypto-web-proof', 'sql-boundary-proof', 'backup-router-proof', 'backup-format-proof', 'license-interop', 'license-web-proof', 'adb-proof']) run(`tests-android/${test}.ts`);
 run('../tests-android/backup-v2-proof.ts', root + 'backend');
+run('../tests-android/shift-summary-proof.ts', root + 'backend');
+run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';
 const original = fs.readFileSync(factory);
 try {
   fs.copyFileSync(root + 'backend/src/core/http/routerFactory.mini.ts', factory);
   run('../tests-android/bridge-smoke.ts', root + 'backend');
 } finally { fs.writeFileSync(factory, original); }
+
+{ const r=spawnSync(process.execPath,['scripts-android/lock-backup-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('lock/backup flow failed'); }
+{ const r=spawnSync(process.execPath,['scripts-android/drive-platform-check.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('drive platform guard failed'); }
+
+{ const r=spawnSync(process.execPath,['scripts-android/share-lifecycle-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('share lifecycle failed'); }
+
+{ const r=spawnSync(process.execPath,['scripts-android/drawer-bridge-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('drawer bridge regression failed'); }

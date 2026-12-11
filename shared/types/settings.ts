@@ -11,4 +11,7 @@ export interface SettingsData {
   backup: { available: boolean; canRestore: boolean; dir: string | null; lastBackupAt: IsoDateTime | null };
 }
 export interface ShopInfoBody { shopName?: string; shopPhone?: string; shopAddress?: string; autoLockMinutes?: number; lockTeaser?: boolean }
-export interface BackupInfo { name: string; size: number; createdAt: IsoDateTime }
+export interface BackupInfo { name: string; size: number; createdAt: IsoDateTime; /** Which app made the file (older files: v2 = phone, v1 = computer). */ platform?: 'android' | 'pc'; schemaVersion?: number }
+
+export interface BackupRecordCount { table: string; label: string; backup: number | null; current: number | null }
+export interface BackupVerification { createdAt: string; dbBytes: number; counts?: BackupRecordCount[] }

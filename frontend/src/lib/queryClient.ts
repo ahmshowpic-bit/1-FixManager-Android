@@ -1,0 +1,37 @@
+import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { ApiError, onWriteSuccess, onSessionLost } from '@/api/client';
+import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { affectedCacheRoots, isPrivateCache } from './cachePolicy';
+
+/**
+ * The app talks only to its own local server (127.0.0.1), never to the internet, so "no internet" must change nothing.
+ * React Query's default `networkMode: 'online'` PAUSES every query and every save while the browser engine says it is offline
+ * (no Wi-Fi, a cable out, a router without internet): nothing is requested, no error is shown, the screen just waits forever.
+ * `'always'` turns that off: requests go out regardless, and a real failure still shows its real error.
+ */
+export function createQueryClient(): QueryClient {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        networkMode: 'always',
+        // never retry a request the server understood and refused (4xx); one retry for a hiccup
+        retry: (n, e) => !(e instanceof ApiError && e.status >= 400 && e.status < 500) && n < 1,
+        refetchOnWindowFocus: false, staleTime: PERSONAL_ANDROID ? 60_000 : 5_000,
+        gcTime: PERSONAL_ANDROID ? 30 * 60_000 : 5 * 60_000,
+      },
+      mutations: { networkMode: 'always' },
+    },
+    // one place shows every failed write (server messages are already Arabic and specific)
+    mutationCache: new MutationCache({ onError: (e) => toast.error(e instanceof Error ? e.message : 'حدث خطأ غير متوقع') }),
+  });
+  if (PERSONAL_ANDROID) {
+    const forgetPrivate = () => { void client.cancelQueries({predicate: q => isPrivateCache(q.queryKey)}); client.removeQueries({predicate: q => isPrivateCache(q.queryKey)}); };
+    onSessionLost(forgetPrivate);
+    onWriteSuccess((_method, url) => {
+      if (/^\/settings\/auth\/(login|logout|guest)$/.test(url) || /\/restore$/.test(url)) forgetPrivate();
+      for (const root of affectedCacheRoots(url)) void client.invalidateQueries({queryKey:[root]});
+    });
+  }
+  return client;
+}

@@ -1,0 +1,25 @@
+const {spawn}=require('node:child_process');const fs=require('node:fs');const puppeteer=require('puppeteer-core');
+(async()=>{const children=[];let browser;try{
+const dir=fs.mkdtempSync('/tmp/fixmanager-ux-');
+const start=(cmd,args,env={})=>{const p=spawn(cmd,args,{detached:true,env:{...process.env,...env},stdio:['ignore','pipe','pipe']});children.push(p);p.stdout.on('data',()=>{});p.stderr.on('data',d=>console.error(String(d).slice(0,200)));return p;};
+start('node',['--import','tsx','backend/src/dev/dev-server.ts'],{DEV_DATA_DIR:dir,SEED:'demo'});start('npm',['--prefix','frontend','run','dev','--','--host','127.0.0.1']);
+for(let n=0;n<40;n++){try{if((await fetch('http://127.0.0.1:5173')).ok&&(await fetch('http://127.0.0.1:4000/api/settings',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok)break;}catch{}await new Promise(r=>setTimeout(r,500));}
+browser=await puppeteer.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage'],headless:true});const page=await browser.newPage();page.on('pageerror',e=>console.error('PAGE',e.message));await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.setRequestInterception(true);page.on('request',r=>{if(r.url().endsWith('/settings/backups'))r.respond({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:[]})});else r.continue();});await page.goto('http://127.0.0.1:5173/#/settings',{waitUntil:'networkidle0'});
+const click=async(text)=>{const ok=await page.evaluate(t=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);if(b){b.click();return true;}return false;},text);if(!ok)throw Error('button missing '+text);};
+const wait=()=>new Promise(r=>setTimeout(r,900));
+await page.waitForFunction(()=>document.body.innerText.includes('تفعيل القفل'),{timeout:20000}).catch(async e=>{console.log(await page.evaluate(()=>document.body.innerText));throw e;});await click('تفعيل القفل');await page.waitForSelector('#pin-new');
+await page.type('#pin-new','١٢٣٤');await page.type('#pin-conf','1234');
+if(await page.$eval('#pin-new',e=>e.value)!=='1234')throw Error('Arabic digit input failed');
+await page.$eval('#pin-new',e=>e.scrollIntoView({block:'center'}));await page.screenshot({path:'shots/ux-manager-form.png'});await click('حفظ الرمز');await wait();
+if(!(await page.evaluate(()=>document.body.innerText.includes('احفظ مفتاح الاسترجاع الآن'))))throw Error('manager PIN save failed');
+await page.type('input[aria-label="اسم الفني"]','فني تجربة');await page.type('input[aria-label="رمز الفني (4 أرقام)"]','٥٦٧٨');await click('إضافة');await wait();
+if(!(await page.evaluate(()=>document.body.innerText.includes('فني تجربة'))))throw Error('technician save failed');
+await page.$eval('input[aria-label="اسم الفني"]',e=>e.scrollIntoView({block:'center'}));await page.screenshot({path:'shots/ux-technician-form.png'});
+for(const width of [320,360,390]){await page.setViewport({width,height:844,isMobile:true,hasTouch:true});for(const route of ['/settings','/inventory','/repairs','/customers']){await page.goto('http://127.0.0.1:5173/#'+route,{waitUntil:'networkidle0'});const bad=await page.evaluate(()=>{const m=document.querySelector('main');return m.scrollWidth>m.clientWidth+2;});if(bad){console.log(await page.evaluate(()=>[...document.querySelector('main').querySelectorAll('*')].filter(x=>x.getBoundingClientRect().width>innerWidth-20).map(x=>({tag:x.tagName,cls:x.className,w:x.getBoundingClientRect().width})).slice(0,20)));throw Error('page overflow '+route+' at '+width);}}}
+await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.goto('http://127.0.0.1:5173/#/inventory',{waitUntil:'networkidle0'});await page.screenshot({path:'shots/ux-inventory-cards.png'});
+const api=async(path,body)=>{const r=await fetch('http://127.0.0.1:4000/api'+path,{method:'POST',headers:{authorization:'Bearer dev-session-token-0123456789','content-type':'application/json'},body:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
+const manager=await api('/settings/auth/login',{who:'manager',pin:'1234'});if(manager.status!==200)throw Error('manager login failed');
+const people=await fetch('http://127.0.0.1:4000/api/settings/auth/people',{headers:{authorization:'Bearer dev-session-token-0123456789'}}).then(r=>r.json());const tech=await api('/settings/auth/login',{who:people.data.technicians[0].id,pin:'5678'});if(tech.status!==200)throw Error('tech login failed');
+const denied=await fetch('http://127.0.0.1:4000/api/reports/summary',{headers:{authorization:'Bearer dev-session-token-0123456789','x-actor':tech.data.data.token}});if(denied.status!==403)throw Error('technician restriction changed');
+console.log('PASS mobile manager/technician PIN save, Arabic digits, login, role restriction, no page overflow at 320/360/390');
+}finally{if(browser)await browser.close();for(const p of children){try{process.kill(-p.pid,'SIGTERM');}catch{}}}})().catch(e=>{console.error(e);process.exitCode=1;});

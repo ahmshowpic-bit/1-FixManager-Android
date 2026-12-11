@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { DialogShell } from '@/components/ui/dialog';
+import { DriveBackup, driveErrorMessage } from '@/lib/driveBackup';
+import { afterLinkDismissed, afterNever, afterWeekly, daysAgo, decideNudge, loadNudge, saveNudge } from '@/lib/driveNudge';
+
+/**
+ * Runs once each time the app is opened (after unlock): the Drive link suggestion, the weekly
+ * «last backup» reminder, and (only if the owner turned it on) the automatic backup.
+ * Everything is best effort: a failure here never blocks the app and never touches the data.
+ */
+export function DriveNudge() {
+  const navigate = useNavigate();
+  const ran = useRef(false);
+  const [mode, setMode] = useState<null | { kind: 'link' } | { kind: 'weekly'; days: number | null }>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (ran.current) return; ran.current = true;
+    void (async () => {
+      try {
+        const now = Date.now();
+        const s = loadNudge();
+        const { connected } = await DriveBackup.status();
+        let last: number | null = null;
+        if (connected) {
+          try { const f = (await DriveBackup.list()).files[0]; last = f ? Date.parse(f.createdTime) : null; } catch { return; } // offline / expired: stay quiet
+        }
+        const n = decideNudge(s, now, connected, last);
+        if (n === 'link') setMode({ kind: 'link' });
+        else if (n === 'weekly') setMode({ kind: 'weekly', days: last === null ? null : daysAgo(last, now) });
+      } catch { /* never block the app */ }
+    })();
+  }, []);
+
+  const close = (next: (s: ReturnType<typeof loadNudge>) => ReturnType<typeof loadNudge>) => { saveNudge(next(loadNudge())); setMode(null); };
+
+  const linkNow = async () => {
+    setBusy(true);
+    try {
+      const r = await DriveBackup.connect();
+      if (r.connected) { toast.success('تم ربط حساب Google'); setMode(null); } else toast('لم يتم ربط الحساب. هنذكّرك بعد فترة.');
+    } catch (e) { toast.error(driveErrorMessage(e)); }
+    finally { setBusy(false); if (!(await DriveBackup.status().catch(() => ({ connected: false }))).connected) close((s) => afterLinkDismissed(s, Date.now())); }
+  };
+
+  if (!mode) return null;
+  if (mode.kind === 'link') {
+    return (
+      <DialogShell open onOpenChange={(o) => { if (!o && !busy) close((s) => afterLinkDismissed(s, Date.now())); }} size="md" title="احفظ بياناتك على Google Drive"
+        description="لو التليفون ضاع أو اتمسح، بياناتك تفضل محفوظة"
+        footer={<>
+          <Button disabled={busy} onClick={() => void linkNow()}>{busy ? 'جارٍ الفتح…' : 'ربط حساب Google'}</Button>
+          <Button variant="outline" disabled={busy} onClick={() => close((s) => afterLinkDismissed(s, Date.now()))}>لاحقًا</Button>
+        </>}>
+        <div className="space-y-3 text-sm leading-7">
+          <p>ربط حساب Google يحفظ نسخة مشفّرة من بيانات المحل في مساحة التطبيق الخاصة على Drive، وتقدر ترجّعها لو غيّرت التليفون أو حذفت التطبيق.</p>
+          <p className="text-muted">الخطوة اختيارية، ولن يطّلع أحد على بياناتك.</p>
+          <button type="button" className="text-xs font-semibold text-muted underline" disabled={busy} onClick={() => close(afterNever)}>لا تذكرني مرة أخرى</button>
+        </div>
+      </DialogShell>
+    );
+  }
+  return (
+    <DialogShell open onOpenChange={(o) => { if (!o) close((s) => afterWeekly(s, Date.now())); }} size="md" title="وقت نسخة احتياطية"
+      footer={<>
+        <Button onClick={() => { close((s) => afterWeekly(s, Date.now())); navigate('/settings'); }}>احفظ نسخة الآن</Button>
+        <Button variant="outline" onClick={() => close((s) => afterWeekly(s, Date.now()))}>لاحقًا</Button>
+      </>}>
+      <p className="text-sm leading-7">{mode.days === null ? 'لم تحفظ نسخة على Google Drive حتى الآن.' : mode.days === 0 ? 'آخر نسخة على Google Drive كانت اليوم.' : `آخر نسخة على Google Drive كانت من ${mode.days} يوم.`} احفظ نسخة جديدة عشان بياناتك تكون محمية.</p>
+    </DialogShell>
+  );
+}

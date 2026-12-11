@@ -1,0 +1,186 @@
+import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { itemLabel } from '@/lib/itemName';
+import { PERIOD_LABEL, type PeriodKind, PERIOD_KINDS } from '@shared/types/reports';
+import { Download, FileText, MessageCircle, Printer } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { AppLink as Link } from '@/components/AppLink';
+import { useSearchParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/cn';
+import { formatEgp } from '@/lib/money';
+import { ChoiceChips } from '@/modules/inventory/components/ChoiceChips';
+import { useSettings } from '@/modules/settings/hooks/useSettings';
+import { DailyChart } from '../components/DailyChart';
+import { ForecastView } from '../components/ForecastView';
+import { SendReportDialog } from '../components/SendReportDialog';
+import { useReport } from '../hooks/useReport';
+import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
+import { saveReportPdf } from '../lib/reportPdf';
+import { isAndroidApp } from '@/lib/isAndroid';
+
+const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
+
+function Stat({ title, value, hint, tone }: { title: string; value: string; hint: string; tone?: string }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+      <span className="text-xs font-semibold text-muted">{title}</span><span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      <span className="text-[11px] leading-snug text-muted/80">{hint}</span>
+    </div>
+  );
+}
+function Panel({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return <Card className={cn('overflow-hidden break-inside-avoid', className)}><h2 className="border-b border-border px-4 py-3 font-bold">{title}</h2>{children}</Card>;
+}
+const Empty = ({ text }: { text: string }) => <p className="p-6 text-center text-sm text-muted">{text}</p>;
+
+type View = 'report' | 'forecast';
+function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => void }) {
+  return <ChoiceChips label="العرض" value={view} onChange={(v) => v && onChange(v)} options={[{ value: 'report', label: 'تقرير الفترة' }, { value: 'forecast', label: 'التوقعات ومقارنة الشهور' }]} />;
+}
+
+/** Period in the URL (?period=month|today|… &from=&to= for custom). Everything below is for THAT period, except stock / debts which are "now". */
+export function ReportsPage() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('period');
+  const period = (PERIOD_KINDS as readonly string[]).includes(raw ?? '') ? (raw as PeriodKind) : 'month';
+  const from = isDay(params.get('from')) ? params.get('from') : null;
+  const to = isDay(params.get('to')) ? params.get('to') : null;
+  const set = (changes: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(changes)) (v ? n.set(k, v) : n.delete(k)); return n; }, { replace: true });
+
+  const q = useReport(period, from, to);
+  const s = q.data;
+  const customIncomplete = period === 'custom' && (!from || !to || to < from);
+  const settings = useSettings();
+  const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '', address: settings.data?.shopAddress ?? '' };
+  const [sending, setSending] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportPdf = async () => {
+    if (!s || exporting || q.isFetching || customIncomplete) return;
+    setExporting(true);
+    try {
+      const saved = await saveReportPdf(s, shop);
+      if (saved) toast.success(`اتحفظ التقرير: ${saved}`, { duration: 8000 });else if(isAndroidApp())toast('تم إلغاء الحفظ؛ لم يُحفظ ملف خارجي');
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر إنشاء ملف PDF'); }
+    finally { setExporting(false); }
+  };
+
+  const view: View = params.get('view') === 'forecast' ? 'forecast' : 'report';
+  const setView = (v: View) => set({ view: v === 'forecast' ? 'forecast' : null });
+  if (view === 'forecast') {
+    return (
+      <div className="space-y-5">
+        <h1 className="text-2xl font-extrabold">التقارير</h1>
+        <ViewSwitch view={view} onChange={setView} />
+        <ForecastView />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-extrabold">التقارير</h1>
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <Button disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : isAndroidApp()?'حفظ PDF في الملفات':'تصدير PDF'}</Button>
+          <Button variant="outline" disabled={!s || q.isFetching || customIncomplete} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>)}
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => { if (isAndroidApp()) { void exportPdf(); } else window.print(); }}><Printer size={16} />طباعة</Button>)}
+        </div>
+      </div>
+
+      {PERSONAL_ANDROID&&!shop.name.trim()&&<p role="alert" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">اكتب اسم محلك في <Link to="/settings" className="underline">الإعدادات</Link> أولًا ليظهر على التقرير</p>}
+      <div className="print:hidden"><ViewSwitch view={view} onChange={setView} /></div>
+
+      <Card className="space-y-3 p-4 print:hidden">
+        <ChoiceChips label="الفترة" value={period} onChange={(v) => v && set({ period: v === 'month' ? null : v })} options={PERIOD_KINDS.map((k) => ({ value: k, label: PERIOD_LABEL[k] }))} />
+        {period === 'custom' && (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-xs text-muted">من تاريخ<Input type="date" aria-label="من تاريخ" className="mt-1 w-44" value={from ?? ''} onChange={(e) => set({ from: e.target.value || null })} /></label>
+            <label className="text-xs text-muted">إلى تاريخ<Input type="date" aria-label="إلى تاريخ" className="mt-1 w-44" value={to ?? ''} onChange={(e) => set({ to: e.target.value || null })} /></label>
+            {customIncomplete && <span className="text-sm text-warning">اختر تاريخ بداية ونهاية صحيحين</span>}
+          </div>
+        )}
+      </Card>
+
+      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التقرير: {q.error.message}</p>
+        : !s ? <p className="p-10 text-center text-muted">{customIncomplete ? 'اختر الفترة لعرض التقرير' : 'جارٍ التحميل…'}</p>
+        : (
+          <>
+            <p className="hidden text-sm text-muted print:block">{PERIOD_LABEL[s.period.kind]}</p>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="اتفتحت في الفترة دي" />
+              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="اتسلّمت للعملاء في الفترة دي" />
+              <Stat title="قيمة الفواتير" value={formatEgp(s.repairs.sales)} hint="إجمالي فواتير العمليات المستلمة في الفترة" />
+              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لسه ما اتحصّلتش" tone="text-success" />
+              <Stat title="اتحصّل فعلاً" value={formatEgp(s.repairs.collected)} hint="كل الفلوس اللي دخلت في الفترة، حتى من عمليات قديمة" />
+              <Stat title="الربح اللي دخل الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="اللي زاد عن تكلفة القطع من الفلوس المحصّلة فعلاً" tone="text-success" />
+            </div>
+            <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm print:hidden">
+              <summary className="cursor-pointer font-bold text-primary">ليه «الربح المتوقع» غير «الربح اللي دخل الأرباح»؟</summary>
+              <div className="mt-2 space-y-2 leading-relaxed text-muted">
+                <p><b className="text-foreground">الربح المتوقع</b> بيتحسب على الفاتورة كلها أول ما العملية تتفتح: سعر الفاتورة ناقص تكلفة القطع.</p>
+                <p><b className="text-foreground">الربح اللي دخل الأرباح</b> بيدخل بس لما العميل يدفع. أول فلوس بتتدفع بترجّع تمن القطعة، وبعدها كل جنيه ربح.</p>
+                <p>مثال: فاتورة 500 والقطعة بـ 200. الربح المتوقع 300. لو العميل دفع 150 بس، الربح اللي دخل صفر، ولو دفع 350 يبقى الربح 150، ولو دفع الـ 500 كلهم يبقى الربح 300.</p>
+                <p>عشان كده الرقمين بيختلفوا لو في فواتير لسه ما اتحصّلتش، أو لو اتحصّلت فلوس من عمليات قديمة في الفترة دي.</p>
+              </div>
+            </details>
+
+            <Panel title="يوم بيوم">{s.daily.length === 0 ? <Empty text="لا توجد أيام" /> : <div className="p-4"><DailyChart daily={s.daily} /></div>}</Panel>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <Panel title="حركة الدرج">
+                <dl className="divide-y divide-border text-sm">
+                  <div className="flex justify-between px-4 py-2.5"><dt>إيداعات</dt><dd className="font-bold text-success">{formatEgp(s.treasury.capital.deposits)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>سحوبات</dt><dd className="font-bold">{formatEgp(s.treasury.capital.withdrawals)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>مشتريات ودفعات موردين</dt><dd className="font-bold">{formatEgp(s.treasury.capital.stockSpend)}</dd></div>
+                </dl>
+              </Panel>
+              <Panel title="حركة الأرباح">
+                <dl className="divide-y divide-border text-sm">
+                  <div className="flex justify-between px-4 py-2.5"><dt>أرباح محصَّلة</dt><dd className="font-bold text-success">{formatEgp(s.treasury.profit.earned)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>سحوبات أرباح</dt><dd className="font-bold">{formatEgp(s.treasury.profit.withdrawn)}</dd></div>
+                  <div className="flex justify-between px-4 py-2.5"><dt>محوَّل للدرج</dt><dd className="font-bold">{formatEgp(s.treasury.profit.transferred)}</dd></div>
+                </dl>
+              </Panel>
+            </div>
+
+            <Panel title="أكثر القطع استخداماً في الصيانة">
+              {s.topItems.length === 0 ? <Empty text="لم تُستخدم قطع في هذه الفترة" /> : (
+                <div className="overflow-x-auto">
+                  <table className="mobile-record-table w-full min-w-[480px] text-sm">
+                    <thead className="border-b border-border bg-background/70"><tr><th className={th}>القطعة</th><th className={th}>الكمية</th><th className={th}>المبيعات</th><th className={th}>الربح</th></tr></thead>
+                    <tbody className="divide-y divide-border">
+                      {s.topItems.map((i) => <tr key={i.itemId}><td data-label="القطعة" className="px-3 py-2.5 font-semibold">{itemLabel(i.name, i.brand)}</td><td data-label="الكمية" className="px-3 py-2.5">{i.quantity}</td><td data-label="المبيعات" className="px-3 py-2.5">{formatEgp(i.revenue)}</td><td data-label="الربح" className="px-3 py-2.5 font-bold text-success">{formatEgp(i.profit)}</td></tr>)}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+
+            <p className="text-xs text-muted">الأقسام التالية حالتها «الآن» وليست خاصة بالفترة.</p>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <Panel title="عملاء عليهم مبالغ">
+                {s.debtors.length === 0 ? <Empty text="لا توجد مبالغ متبقية" /> : <ul className="divide-y divide-border text-sm">{s.debtors.map((c) => <li key={c.customerId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{c.name}</span><span className="font-bold text-warning">{formatEgp(c.outstanding)}</span></li>)}</ul>}
+              </Panel>
+              <Panel title="مستحقات الموردين">
+                {s.supplierDebts.length === 0 ? <Empty text="لا توجد مستحقات" /> : <ul className="divide-y divide-border text-sm">{s.supplierDebts.map((x) => <li key={x.supplierId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{x.name}</span><span className="font-bold text-warning">{formatEgp(x.outstanding)}</span></li>)}</ul>}
+              </Panel>
+              <Panel title={`نواقص المخزون (${s.stock.outOfStock} نافد · ${s.stock.lowStock} منخفض)`}>
+                {s.lowStock.length === 0 ? <Empty text="لا توجد نواقص" /> : (
+                  <ul className="divide-y divide-border text-sm">
+                    {s.lowStock.slice(0, 12).map((a) => <li key={a.itemId} className="flex justify-between px-4 py-2.5"><span className="font-semibold">{itemLabel(a.name, a.brand)}</span><span className={cn('font-bold', a.stockStatus === 'out' ? 'text-danger' : 'text-warning')}>{a.stockStatus === 'out' ? 'نافد' : `باقي ${a.quantity}`}</span></li>)}
+                  </ul>
+                )}
+                {s.lowStock.length > 12 && <Link to="/inventory?status=low" className="block border-t border-border px-4 py-2.5 text-sm font-semibold text-primary print:hidden">عرض كل النواقص في المخزون</Link>}
+              </Panel>
+            </div>
+          </>
+        )}
+      {s && <SendReportDialog open={sending} onOpenChange={setSending} report={s} shop={shop} />}
+    </div>
+  );
+}

@@ -1,0 +1,194 @@
+/**
+ * Android bridge runtime (@bridge/runtime). Runs the REAL backend container in-process inside the WebView:
+ * mini-Express dispatch over the async services/repositories, backed by the Capacitor SQLCipher adapter.
+ * No HTTP server, no localhost port — the UI calls handleApi() directly (see api/transport.bridge.ts).
+ *
+ * Platform pieces are injected (platform.ts in the Android bundle) so this file stays testable in Node:
+ *   openDb        - Capacitor SQLCipher adapter returning an ADb with encryption already keyed
+ *   migrate       - async migrations runner (mirrors core/database/migrator.ts)
+ *   fts5Trigram   - result of the runtime FTS5 trigram probe on the device
+ *   deviceId      - stable app-scoped device code (SSAID via @capacitor/device, hashed like desktop)
+ *   licenseStore  - license text + last-seen marker persistence (settings table or Preferences)
+ *   backupIO      - export/import of the backup file via the Android share sheet / file picker
+ */
+import { repairReminderSnapshot, type RepairReminderRow } from './repairReminders';
+import { buildContainer, type Container } from '../../../backend/src/container';
+import { MiniRouter, dispatch } from '../../../backend/src/bridge/miniexpress';
+import { sessionTokenGuard } from '../../../backend/src/core/middleware/auth';
+import { createErrorHandler, notFoundHandler } from '../../../backend/src/core/errors/errorHandler';
+import { createLicenseRouter } from '../../../backend/src/modules/license/license.routes';
+import { licenseGuardAsync } from '../../../backend/src/bridge/licenseGuardAsync';
+import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/src/core/license/licenseService.web';
+import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
+import type { ADb } from '../../../backend/src/core/database/adb';
+import { AndroidBackupService } from './backupAndroid';
+import { createAndroidBackupRouter } from './backupRouter';
+import type { LicenseService } from '../../../backend/src/core/license/licenseService';
+
+export interface BridgePlatform {
+  openDb(): Promise<ADb>;
+  syncRepairReminders?(repairs:RepairReminderRow[]):Promise<void>;
+  invalidateReminders?():Promise<void>;
+  migrate(db: ADb): Promise<void>;
+  probeFts5Trigram(db: ADb): Promise<boolean>;
+  deviceId(): Promise<string>;
+  nowIso(): string;
+  /** Absolute filesystem path of the app cache dir (no file:// prefix): scratch space for backup ATTACH. */
+  cacheDirPath(): Promise<string>;
+}
+
+export interface BridgeReply { status: number; body: unknown; headers: Record<string, string> }
+export interface BridgeDownloadReply { status: number; bytes: Uint8Array; body?: unknown; headers: Record<string, string> }
+
+export class BridgeError extends Error {
+  constructor(public readonly status: number, public readonly body: unknown) {
+    super(typeof body === 'object' && body !== null && 'error' in body
+      ? String((body as { error: { message?: unknown } }).error?.message ?? 'bridge error')
+      : 'bridge error');
+    this.name = 'BridgeError';
+  }
+}
+export const bridgeError = (status: number, body: unknown): BridgeError => new BridgeError(status, body);
+
+let bootStage = 'START';
+let platform: BridgePlatform | null = null;
+let initPromise: Promise<{ app: MiniRouter; container: Container }> | null = null;
+
+/** Called once by the Android shell entry before the UI loads. */
+export function configureBridge(p: BridgePlatform): void {
+  platform = p;
+}
+
+async function init(): Promise<{ app: MiniRouter; container: Container }> {
+  if (!platform) throw new Error('bridge not configured');
+  bootStage = 'DB_OPEN';
+  const db = await platform.openDb();
+  bootStage = 'MIGRATIONS';
+  await platform.migrate(db);
+  bootStage = 'FTS_PROBE';
+  const fts5Trigram = await platform.probeFts5Trigram(db);
+  const container = buildContainer({ db, androidShopName: true, strictDrawer: true, capabilities: { fts5Trigram } });
+
+  // The session token is in-process only: it never crosses a socket on Android, but the same
+  // guard code runs so behavior matches the desktop (a random value per launch).
+  const tokenBytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(tokenBytes);
+  const token = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+  bootStage = 'LICENSE';
+  const licenseService = await buildLicenseService(platform, db);
+  bootStage = 'CACHE';
+  const app = new MiniRouter();
+  const api = new MiniRouter();
+  api.use(sessionTokenGuard(token) as never);
+  api.use(licenseGuardAsync(licenseService as unknown as AsyncLicenseService) as never);
+  api.use('/license', createLicenseRouter(licenseService) as never);
+  // Android backup endpoints shadow the container's file-based ones (mounted first; unmatched
+  // /settings paths fall through to the container router unchanged).
+  const backupService = new AndroidBackupService(db, await platform.cacheDirPath());
+  const settingsRouter = container.routers['/settings'] as unknown as MiniRouter;
+  api.use('/settings', container.staffGuard as never);
+  api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter) as never);
+  for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
+  api.use(notFoundHandler as never);
+  app.use('/api', api);
+  app.use(createErrorHandler({ error: (o, m) => console.error('[bridge]', m, o) }) as never);
+
+  // handleApi injects the token itself; stash it where the dispatcher path can reach it.
+  bridgeDb = db;
+  bridgeToken = token;
+  return { app, container };
+}
+
+let bridgeToken = '';
+let bridgeDb:ADb|null=null;
+async function syncRepairState():Promise<void>{if(platform?.syncRepairReminders&&bridgeDb){try{await platform.syncRepairReminders(await repairReminderSnapshot(bridgeDb));}catch{await platform.invalidateReminders?.().catch(()=>{});}}}
+
+async function ready(): Promise<{ app: MiniRouter }> {
+  if (!initPromise) initPromise = init();
+  try {
+    const { app } = await initPromise;
+    return { app };
+  } catch (e) {
+    // A failed boot (e.g. native SQLCipher plugin unavailable) must not poison every later
+    // request: reset so the next one retries, and surface the REAL reason, not a network error.
+    initPromise = null;
+    console.error('[bridge] init failed', e);
+    const substage = e && typeof e === 'object' && 'bootCode' in e && typeof e.bootCode === 'string' && /^[A-Z_]+$/.test(e.bootCode) ? `/${e.bootCode}` : ''; 
+    throw new BridgeError(503, { success: false, error: { code: 'BRIDGE_UNAVAILABLE', message: `تعذّر بدء التطبيق (${bootStage}${substage}). بياناتك لم تُمسح. احتفظ بصورة الرسالة وتواصل معنا، ولا تمسح بيانات التطبيق.` } });
+  }
+}
+
+// One request at a time: everything runs on a single SQLite connection (like the desktop), so
+// concurrent dispatches would interleave statements inside open transactions. The UI never waits
+// on more than a queued request.
+let requestChain: Promise<unknown> = Promise.resolve();
+function serialized<T>(op: () => Promise<T>): Promise<T> {
+  const p = requestChain.then(op);
+  requestChain = p.catch(() => undefined);
+  return p;
+}
+
+export async function handleApi(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<BridgeReply> {
+  const { app } = await ready();
+  if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الموبايل' } } };
+  if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الموبايل شخصية، دخول الفنيين غير متاح' } } };
+  return serialized(async () => {
+    const changesRepairs=method!=='GET'&&(/^\/repairs(?:\/|$)/.test(path)||/\/backups\/.*\/restore/.test(path));
+    if(changesRepairs)await platform?.invalidateReminders?.().catch(()=>{});
+    try{return await dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });}
+    finally{if(changesRepairs||method==='GET')await syncRepairState();}
+  });
+}
+
+/** Backup export: dispatcher writes the file bytes out through the platform layer (share sheet). */
+export async function handleApiDownload(path: string, headers: Record<string, string>): Promise<BridgeDownloadReply> {
+  const r = await handleApi('GET', path, undefined, headers);
+  if (r.status >= 400) return { status: r.status, bytes: new Uint8Array(), body: r.body, headers: r.headers };
+  // The settings module's file endpoint streams from disk on desktop; on Android the backup adapter
+  // answers with { fileBase64 } through the platform layer instead (wired in the backup adapter step).
+  const b64 = (r.body as { fileBase64?: string } | undefined)?.fileBase64;
+  if (!b64) return { status: 501, bytes: new Uint8Array(), body: { success: false, error: { code: 'NOT_IMPLEMENTED', message: 'تنزيل النسخة الاحتياطية غير جاهز بعد على أندرويد' } }, headers: r.headers };
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { status: 200, bytes, headers: r.headers };
+}
+
+/** Backup import: raw file bytes into the dispatcher (restore flow, wired in the backup adapter step). */
+export async function handleApiUpload(path: string, bytes: Uint8Array, headers: Record<string, string>): Promise<BridgeReply> {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return handleApi('POST', path, { fileBase64: btoa(bin) }, headers);
+}
+
+/** License state lives in the (encrypted) settings table: survives restarts, rides along with backups. */
+const LICENSE_KEY = 'license_text';
+const LAST_SEEN_KEY = 'license_last_seen_ms';
+
+function licenseStorage(db: ADb): AsyncLicenseStorage {
+  return {
+    readLicense: async () => ((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LICENSE_KEY))?.value) ?? null,
+    writeLicense: async (text) => {
+      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LICENSE_KEY, text, new Date().toISOString());
+    },
+    readLastSeen: async () => {
+      const v = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LAST_SEEN_KEY))?.value;
+      const n = v ? Number(v) : NaN;
+      return Number.isFinite(n) ? n : null;
+    },
+    writeLastSeen: async (ms) => {
+      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LAST_SEEN_KEY, String(ms), new Date().toISOString());
+    },
+  };
+}
+
+/** The license router expects the synchronous desktop service TYPE, but its handlers await every call,
+ *  so the async WebCrypto service drops in at runtime (the cast documents the intentional substitution). */
+async function buildLicenseService(p: BridgePlatform, db: ADb): Promise<LicenseService> {
+  const deviceId = await p.deviceId();
+  const svc = await AsyncLicenseService.open({ deviceId, storage: licenseStorage(db), pub: LICENSE_PUBLIC_KEY });
+  return svc as unknown as LicenseService;
+}

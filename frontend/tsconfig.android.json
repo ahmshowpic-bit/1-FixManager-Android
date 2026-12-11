@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@shared/*": ["../shared/*"],
+      "@bridge/*": ["./src/bridge/*"],
+      "../backend/src/core/http/routerFactory": ["../backend/src/core/http/routerFactory.mini.ts"],
+      "./transport": ["./src/api/transport.bridge.ts"]
+    }
+  },
+  "exclude": []
+}

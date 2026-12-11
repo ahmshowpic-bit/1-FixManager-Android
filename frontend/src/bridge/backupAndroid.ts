@@ -1,0 +1,283 @@
+import { sharedAttempts } from './backupGuard';
+import { backupRecordCounts } from './backupCounts';
+import type { BackupRecordCount, BackupVerification } from '../../../shared/types/settings';
+import { isBackupPin } from '../../../shared/backupPin';
+/**
+ * Android backup service over the Capacitor Filesystem plugin + the live SQLCipher connection.
+ *
+ * SECURITY DESIGN (reviewed): the device's database key NEVER leaves the plugin's native secret
+ * store and is never persisted to the settings table (that would leak it into every .msbak),
+ * an API response, or a plain file. Android-created backups are therefore v2: the database image
+ * is copied (plain-SQL ATTACH) into a NEW file keyed by scrypt(backup password) — the password alone
+ * restores it, on any Android device. Desktop (v1) backups are restored by unwrapping their key
+ * from the password and ATTACHing with it. Android-created v2 files need a v2-aware reader to
+ * open on desktop (additive desktop change, not assumed here).
+ */
+import { lifecycleCode, type DiagnosticState } from './lifecycleDiagnostics';
+import { copyFailureId } from './backupDiagnostics';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { AppError } from '../../../backend/src/core/errors';
+import {
+  packBackupV2, checkBackupV2, readBackupHeaderAny, deriveKeyHex, extractBackupBytes, makeV2Kdf,
+} from '../../../backend/src/modules/settings/backupFormat.async';
+import type { ADb } from '../../../backend/src/core/database/adb';
+import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom } from '../../../backend/src/modules/settings/backupCopy';
+
+const DIR = 'backups';
+export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
+
+
+export interface BackupInfo { name: string; size: number; createdAt: string; platform?: 'android' | 'pc'; schemaVersion?: number }
+
+/** Small side file so the list can label each backup without reading every (large) .msbak. Losing it only costs one re-read. */
+const INDEX = `${DIR}/index.json`;
+type Meta = { platform: 'android' | 'pc'; schemaVersion?: number };
+async function readIndex(): Promise<Record<string, Meta>> {
+  try { const r = await Filesystem.readFile({ path: INDEX, directory: Directory.Data, encoding: Encoding.UTF8 }); const j = JSON.parse(typeof r.data === 'string' ? r.data : await (r.data as Blob).text()) as unknown; return j && typeof j === 'object' ? j as Record<string, Meta> : {}; } catch { return {}; }
+}
+async function writeIndex(i: Record<string, Meta>): Promise<void> {
+  try { await Filesystem.writeFile({ path: INDEX, directory: Directory.Data, encoding: Encoding.UTF8, data: JSON.stringify(i) }); } catch { /* label only: never blocks a backup */ }
+}
+const metaOf = (h: { v: number; platform?: 'android' | 'pc'; schemaVersion?: number }): Meta => ({ platform: h.platform ?? (h.v === 1 ? 'pc' : 'android'), ...(h.schemaVersion !== undefined ? { schemaVersion: h.schemaVersion } : {}) });
+
+const b64 = (b: Uint8Array): string => { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]!); return btoa(s); };
+const unb64 = (s: string): Uint8Array => { const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
+
+
+async function ensureDir(): Promise<void> {
+  try { await Filesystem.mkdir({ path: DIR, directory: Directory.Data, recursive: true }); }
+  catch {
+    // Only accept an existing readable directory, not a permission/disk failure.
+    await Filesystem.readdir({ path: DIR, directory: Directory.Data });
+  }
+}
+
+async function readBackupFile(name: string): Promise<Uint8Array> {
+  if (!BACKUP_NAME.test(name)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404);
+  try {
+    const r = await Filesystem.readFile({ path: `${DIR}/${name}`, directory: Directory.Data });
+    return unb64(typeof r.data === 'string' ? r.data : await (r.data as Blob).text());
+  } catch { throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404); }
+}
+
+export class AndroidBackupService {
+  constructor(private readonly db: ADb, private readonly cachePath: string) {}
+
+  private async diagnosticState(): Promise<DiagnosticState> {
+    const db = this.db as ADb & {backupDiagnosticState?: () => Promise<DiagnosticState>};
+    try { return db.backupDiagnosticState ? await db.backupDiagnosticState() : {transaction:null,exportAttached:null}; }
+    catch { return {transaction:null,exportAttached:null}; }
+  }
+
+  private async step<T>(code: string, label: string, work: () => Promise<T> | T): Promise<T> {
+    try { return await work(); }
+    catch(error) {
+      // Keep an already-classified inner diagnostic. Never display the raw exception message.
+      if (error instanceof AppError && /^تعذر إنشاء النسخة:.*\(D2-/s.test(error.message)) throw error;
+      const id = lifecycleCode(code, error, await this.diagnosticState());
+      throw new AppError('INTERNAL_ERROR', `تعذر إنشاء النسخة: ${label} (${id}). بياناتك الحالية لم تُحذف. أرسل الكود فقط.`, 500);
+    }
+  }
+
+  /** Restore-side twin of step(): real app errors pass through untouched; a raw native error becomes a fixed stage code (no native text, no paths, no keys). */
+  private async restoreStep<T>(code: string, label: string, work: () => Promise<T> | T): Promise<T> {
+    try { return await work(); }
+    catch (error) {
+      if (error instanceof AppError) throw error;
+      const id = lifecycleCode(code, error, await this.diagnosticState());
+      throw new AppError('INTERNAL_ERROR', `تعذر استرجاع النسخة: ${label} (${id}). بياناتك الحالية لم تتغير. أرسل الكود فقط.`, 500);
+    }
+  }
+
+  async list(): Promise<BackupInfo[]> {
+    await ensureDir();
+    let names: string[] = [];
+    try { names = (await Filesystem.readdir({ path: DIR, directory: Directory.Data })).files.map((f) => f.name).filter((n) => BACKUP_NAME.test(n)); } catch { return []; }
+    const out: BackupInfo[] = [];
+    const index = await readIndex(); let dirty = false;
+    for (const name of names) {
+      try {
+        const st = await Filesystem.stat({ path: `${DIR}/${name}`, directory: Directory.Data });
+        let m = index[name];
+        if (!m) { try { m = metaOf(readBackupHeaderAny(await readBackupFile(name)).header); index[name] = m; dirty = true; } catch { /* unreadable header: listed without a label */ } }
+        out.push({ name, size: st.size, createdAt: new Date(st.mtime).toISOString(), ...(m ?? {}) });
+      } catch { /* vanished between readdir and stat */ }
+    }
+    if (dirty) await writeIndex(index);
+    return out.sort((a, b) => b.name.localeCompare(a.name));
+  }
+
+  /**
+   * Consistent image of the live db in a NEW SQLCipher file keyed by `keyHex`, built with plain SQL
+   * only (no sqlcipher_export — absent from some SQLCipher builds): ATTACH the target, replay the
+   * user-table CREATE statements into it (name-prefixed), copy rows table by table in one transaction.
+   * FTS5 shadow tables (_data/_idx/_content/_docsize/_config) are skipped: inserting into the FTS5
+   * virtual table rebuilds them. Indexes/triggers/views are not needed in a data-transport image.
+   */
+  private async exportDbKeyed(keyHex: string): Promise<Uint8Array> {
+    const tmpName = `msbak-export-${Date.now()}.db`;
+    // Read through the live connection, not the main database file. Committed WAL rows are visible
+    // without forcing a checkpoint (which can fail with a busy/active native cursor).
+    try {
+      await this.step('BK_ATTACH', 'فتح ملف النسخة المشفّر', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_export KEY "x'${keyHex}'"`));
+      let copied = false;
+      try {
+        // Final image is one file; a separate target WAL must never be needed.
+        await this.step('BK_IMAGE_JOURNAL', 'تجهيز ملف مستقل', async () => {
+          const rows = await this.db.all<Record<string, unknown>>('PRAGMA msbak_export.journal_mode = DELETE');
+          if (String(Object.values(rows[0] ?? {})[0]).toLowerCase() !== 'delete') throw new Error('standalone journal mode unavailable');
+        });
+        const tables = await this.step('BK_SCHEMA_READ', 'قراءة بنية البيانات', () => userTables(this.db));
+        for (const t of tables) await this.step('BK_SCHEMA_CREATE', 'تجهيز جداول النسخة', () => this.db.exec(prefixCreate(t.sql, 'msbak_export')));
+        await this.step('BK_COPY', 'نسخ السجلات', () => copyTablesInto(this.db, 'msbak_export', tables, async (operation, table, error) => { const id=lifecycleCode('BK_COPY',error,await this.diagnosticState()); throw new AppError('INTERNAL_ERROR', `تعذر إنشاء النسخة: نسخ السجلات (${id} / ${copyFailureId(operation,table,error)}). بياناتك الحالية لم تُحذف. أرسل الكود فقط.`, 500); }));
+        await this.step('BK_OBJECTS', 'فهارس ومحفزات الملف', () => copyIndexesAndTriggersInto(this.db, 'msbak_export'));
+        copied = true;
+      } finally {
+        if (copied) await this.step('BK_DETACH', 'إغلاق ملف النسخة', () => this.db.exec('DETACH DATABASE msbak_export'));
+        else await this.db.exec('DETACH DATABASE msbak_export').catch(() => undefined);
+      }
+      const r = await this.step('BK_IMAGE_READ', 'قراءة ملف النسخة', () => Filesystem.readFile({ path: tmpName, directory: Directory.Cache }));
+      return unb64(typeof r.data === 'string' ? r.data : await (r.data as Blob).text());
+    } finally {
+      await this.db.exec('DETACH DATABASE msbak_export').catch(() => undefined);
+      const attached = await this.db.all<{name: string}>('PRAGMA database_list').catch(() => null);
+      if (attached && !attached.some(x => x.name === 'msbak_export'))
+        await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
+    }
+  }
+
+  /** ATTACH a database image with `keyHex` and prove it opens (wrong password -> not a database). */
+  private async probeOpen(dbBytes: Uint8Array, keyHex: string, includeCounts = false): Promise<BackupRecordCount[] | undefined> {
+    const tmpName = `msbak-probe-${Date.now()}.db`;
+    await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) });
+    try {
+      await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_probe KEY "x'${keyHex}'"`);
+      try {
+        await this.db.all(`SELECT count(*) AS n FROM msbak_probe.sqlite_master`);
+        const checks = await this.db.all<Record<string, unknown>>('PRAGMA msbak_probe.quick_check');
+        if (checks.length !== 1 || Object.values(checks[0] ?? {})[0] !== 'ok') throw new Error('integrity check failed');
+        if ((await this.db.all('PRAGMA msbak_probe.foreign_key_check')).length) throw new Error('relationship check failed');
+        if(includeCounts)return await backupRecordCounts(this.db,'msbak_probe');
+      }
+      finally { await this.db.exec(`DETACH DATABASE msbak_probe`).catch(() => undefined); }
+    } catch {
+      throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422);
+    } finally {
+      await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Replace the live database content with the image's, table by table in ONE transaction
+   * (delete + reinsert from the attached image; a failure rolls back to the pre-restore state).
+   */
+  private async importIntoLive(dbBytes: Uint8Array, keyHex: string, keepPhoneLock = false): Promise<void> {
+    const tmpName = `msbak-restore-${Date.now()}.db`;
+    await this.restoreStep('BK_RESTORE_WRITE', 'كتابة ملف النسخة المؤقت', () => Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) }));
+    try {
+      await this.restoreStep('BK_RESTORE_ATTACH', 'فتح ملف النسخة بالمفتاح', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_restore KEY "x'${keyHex}'"`));
+      try {
+        const tables = await userTables(this.db, 'msbak_restore');
+        await replaceMainFrom(this.db, 'msbak_restore', tables, { keepPhoneLock });
+      } catch (e) {
+        if (e instanceof AppError) throw e;
+        throw new AppError('VALIDATION_ERROR', 'تعذر الاستيراد: النسخة من إصدار غير متوافق أو تالفة، ولم تتغير بياناتك', 422);
+      } finally { await this.db.exec(`DETACH DATABASE msbak_restore`).catch(() => undefined); }
+    } finally {
+      await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
+    }
+  }
+
+  async create(password: string, now: Date = new Date()): Promise<BackupInfo> {
+    if (!isBackupPin(password)) throw new AppError('VALIDATION_ERROR', 'أدخل ٤ أرقام بالضبط للنسخة الجديدة', 422);
+    const name = `backup-${now.toISOString().slice(0, 19).replace(/:/g, '-')}.msbak`;
+    await this.step('BK_DIRECTORY', 'الوصول لمجلد النسخ', ensureDir);
+    if ((await this.list()).some((b) => b.name === name)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);
+    const kdf = await this.step('BK_RANDOM', 'تجهيز التشفير', makeV2Kdf);
+    const keyHex = await this.step('BK_KEY', 'اشتقاق مفتاح النسخة', () => deriveKeyHex(password, kdf));
+    const image = await this.exportDbKeyed(keyHex);
+    const schemaVersion = (await this.db.all<{ v: number }>('SELECT COALESCE(MAX(version),0) AS v FROM main.schema_migrations').catch(() => []))[0]?.v;
+    const { bytes, header } = await this.step('BK_PACK', 'تجهيز الملف النهائي', () => packBackupV2({ encryptedDbBytes: image, password, kdf, now, ...(schemaVersion !== undefined ? { schemaVersion } : {}) }));
+    try {
+      await this.step('BK_WRITE', 'حفظ ملف النسخة', () => Filesystem.writeFile({ path: `${DIR}/${name}`, directory: Directory.Data, data: b64(bytes) }));
+      await this.step('BK_READBACK', 'قراءة النسخة المحفوظة', async () => {
+        try {
+          const stored = await readBackupFile(name);
+          const { dbBytes } = checkBackupV2(stored);
+          await this.probeOpen(dbBytes, keyHex);
+        } catch { throw new Error('saved image verification failed'); }
+      });
+    } catch (error) {
+      // Never leave a file presented as a successful backup if read-back verification failed.
+      await Filesystem.deleteFile({ path: `${DIR}/${name}`, directory: Directory.Data }).catch(() => undefined);
+      throw error;
+    }
+    await readIndex().then((i) => { i[name] = metaOf(header); return writeIndex(i); });
+    return { name, size: bytes.length, createdAt: header.createdAt, ...metaOf(header) };
+  }
+
+  /** Proves the file is intact and the password right, without touching the live database. */
+  private readonly attempts = sharedAttempts;
+
+  async verify(name: string, password: string): Promise<BackupVerification> {
+    return this.attempts.run(() => this.verifyNow(name, password));
+  }
+
+  private async verifyNow(name: string, password: string): Promise<BackupVerification> {
+    const bytes = await readBackupFile(name);
+    const { header } = readBackupHeaderAny(bytes);
+    if (header.v === 2) {
+      const { dbBytes } = checkBackupV2(bytes);
+      const counts=await this.probeOpen(dbBytes, deriveKeyHex(password, header.kdf), true);
+      return { createdAt: header.createdAt, dbBytes: header.dbBytes, counts };
+    }
+    const x = await extractBackupBytes(bytes, password);
+    const counts=await this.probeOpen(x.dbBytes,[...x.key].map(b=>b.toString(16).padStart(2,'0')).join(''),true);
+    return { createdAt: x.header.createdAt, dbBytes: x.header.dbBytes, counts };
+  }
+
+  async remove(name: string): Promise<void> {
+    if (!BACKUP_NAME.test(name)) throw new AppError('NOT_FOUND', 'النسخة غير موجودة', 404);
+    await Filesystem.deleteFile({ path: `${DIR}/${name}`, directory: Directory.Data });
+    await readIndex().then((i) => { delete i[name]; return writeIndex(i); });
+  }
+
+  /** Base64 of the .msbak for the share sheet (the runtime's download handler unwraps it). */
+  async fileBase64(name: string): Promise<string> {
+    return b64(await readBackupFile(name));
+  }
+
+  /** Import a .msbak copied from another device (v1 desktop or v2 Android). */
+  async importBytes(bytes: Uint8Array): Promise<BackupInfo> {
+    const { header, dataOffset } = readBackupHeaderAny(bytes); // throws if it is not a .msbak
+    if (bytes.length !== dataOffset + header.dbBytes) throw new AppError('VALIDATION_ERROR', 'الملف ناقص أو تالف', 422);
+    const name = `backup-${header.createdAt.slice(0, 19).replace(/:/g, '-')}.msbak`;
+    if (!BACKUP_NAME.test(name)) throw new AppError('VALIDATION_ERROR', 'تاريخ النسخة غير صالح', 422);
+    await ensureDir();
+    if ((await this.list()).some((b) => b.name === name)) throw new AppError('CONFLICT', 'هذه النسخة موجودة بالفعل', 409);
+    await Filesystem.writeFile({ path: `${DIR}/${name}`, directory: Directory.Data, data: b64(bytes) });
+    await readIndex().then((i) => { i[name] = metaOf(header); return writeIndex(i); });
+    return { name, size: bytes.length, createdAt: header.createdAt, ...metaOf(header) };
+  }
+
+  /** Restore v1 (desktop, unwrap key from password) or v2 (Android, derived key) into the live db. */
+  async restore(name: string, password: string): Promise<{ staged: true; name: string }> {
+    return this.attempts.run(() => this.restoreNow(name, password));
+  }
+
+  private async restoreNow(name: string, password: string): Promise<{ staged: true; name: string }> {
+    const bytes = await readBackupFile(name);
+    const { header } = readBackupHeaderAny(bytes);
+    if (header.v === 2) {
+      const { dbBytes } = checkBackupV2(bytes);
+      const keyHex = deriveKeyHex(password, header.kdf);
+      await this.probeOpen(dbBytes, keyHex); // wrong password -> 422 before anything changes
+      await this.importIntoLive(dbBytes, keyHex);
+    } else {
+      const x = await this.restoreStep('BK_RESTORE_UNWRAP', 'فك مفتاح النسخة', () => extractBackupBytes(bytes, password));
+      const keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
+      await this.importIntoLive(x.dbBytes, keyHex, true); // v1 = written by the PC: keep this phone's app lock
+    }
+    return { staged: true, name };
+  }
+}

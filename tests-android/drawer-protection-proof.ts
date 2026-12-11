@@ -1,0 +1,24 @@
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import assert from 'node:assert/strict';
+import {openDatabase} from '../backend/src/core/database/connection';import {migrate} from '../backend/src/core/database/migrator';import {NodeADb} from '../backend/src/core/database/adb-node';import {buildContainer} from '../backend/src/container';
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'drawer-regression-'));const raw=openDatabase({path:path.join(dir,'shop.db'),key:crypto.randomBytes(32)});
+try{migrate({db:raw.db,dir:path.resolve('backend/src/migrations'),capabilities:raw.capabilities});const db=new NodeADb(raw.db),c=buildContainer({db,strictDrawer:true,capabilities:raw.capabilities});const cat=(await db.get<any>('SELECT id FROM categories LIMIT 1')).id;
+const item=await c.services.inventory.create({name:'Synthetic part',categoryId:cat,purchasePrice:45000,sellPrice:60000});
+const count=()=>JSON.stringify(['items','stock_movements','supplier_purchases','supplier_payments','supplier_payment_allocations','capital_transactions','profit_transactions'].map(t=>raw.db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()));
+const reject=async(fn:()=>Promise<unknown>,label:string)=>{const before=count();await assert.rejects(fn,(e:any)=>e.code==='INSUFFICIENT_BALANCE');assert.equal(count(),before);console.log('PASS',label,'no stock/payment/ledger mutation');};
+await c.services.treasury.deposit({amount:500000});
+await reject(()=>c.services.treasury.withdraw({amount:600000}),'withdraw6000 with5000');
+await reject(()=>c.services.inventory.purchaseFromCapital(item.id,{quantity:15,unitCost:45000,updatePurchasePrice:true}),'purchase6750 with5000');
+await c.services.inventory.purchaseFromCapital(item.id,{quantity:10,unitCost:50000,updatePurchasePrice:false});assert.equal((await c.services.treasury.balances()).capital,0);assert.equal((await c.services.inventory.getItem(item.id)).quantity,10);console.log('PASS exact-funded stock purchase leaves zero');
+await reject(()=>c.services.inventory.purchaseFromCapital(item.id,{quantity:1,unitCost:45000,updatePurchasePrice:false}),'repeated purchase after spent balance');
+await c.services.inventory.purchaseFromCapital(item.id,{quantity:1,unitCost:45000,updatePurchasePrice:false,fundFrom:'external'});assert.equal((await c.services.treasury.balances()).capital,0);console.log('PASS explicitly chosen external funding records deposit and spend');
+const supplier=await c.services.suppliers.create({name:'Synthetic supplier'});
+await c.services.suppliers.addInvoice(supplier.id,{lines:[{itemId:item.id,quantity:2,unitCost:45000}],paidNow:0});assert.equal((await c.services.treasury.balances()).capital,0);console.log('PASS credit invoice increases stock/debt without drawer spend');
+await reject(()=>c.services.suppliers.pay(supplier.id,{amount:90000}),'unfunded supplier payment');
+await reject(()=>c.services.suppliers.addInvoice(supplier.id,{lines:[{newItem:{name:'Must rollback',categoryId:cat,sellPrice:70000},quantity:2,unitCost:45000}],paidNow:90000}),'unfunded paid new-item supplier invoice');
+await c.services.treasury.deposit({amount:90000});await c.services.suppliers.pay(supplier.id,{amount:90000});assert.equal((await c.services.treasury.balances()).capital,0);console.log('PASS exact supplier payment leaves zero');
+await c.services.suppliers.addInvoice(supplier.id,{lines:[{itemId:item.id,quantity:2,unitCost:45000}],paidNow:0});await reject(()=>c.services.suppliers.pay(supplier.id,{amount:90000,fundFrom:'profit'}),'insufficient profit funding rollback');
+await c.services.treasury.adjustProfit({newBalance:90000});await c.services.suppliers.pay(supplier.id,{amount:90000,fundFrom:'profit'});assert.deepEqual(await c.services.treasury.balances(),{capital:0,profit:0});console.log('PASS explicit profit funding moves only required amount');
+await c.services.treasury.deposit({amount:500000});await c.services.treasury.withdraw({amount:400000});await reject(()=>c.services.treasury.withdraw({amount:400000}),'stale repeated withdrawal rechecks live balance');await c.services.treasury.withdraw({amount:100000});assert.equal((await c.services.treasury.balances()).capital,0);console.log('PASS exact withdrawal remains permitted');
+assert.equal((await db.all('PRAGMA foreign_key_check')).length,0);assert.equal((await db.all('SELECT id FROM items WHERE quantity<0')).length,0);console.log('PASS relational integrity and nonnegative stock');
+assert.match(fs.readFileSync('frontend/src/bridge/runtime.ts','utf8'),/buildContainer\(\{ db, androidShopName: true, strictDrawer: true/);console.log('PASS actual Android production wiring enables drawer guard');
+}finally{raw.close();fs.rmSync(dir,{recursive:true,force:true});}

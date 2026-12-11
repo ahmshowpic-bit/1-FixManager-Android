@@ -1,0 +1,11 @@
+{
+	"appId": "com.shop.maintenance",
+	"appName": "FixManager",
+	"webDir": "frontend/dist-android",
+	"plugins": {
+		"SystemBars": {
+			"insetsHandling": "disable",
+			"style": "DARK"
+		}
+	}
+}

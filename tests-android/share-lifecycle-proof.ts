@@ -1,0 +1,4 @@
+import { saveBlob } from '../frontend/src/lib/saveBlob.android';
+const state={saved:true,error:false,received:null as any};(globalThis as any).fixture=state;
+for(const saved of [true,false]){state.saved=saved;const r=await saveBlob(new Blob(['encrypted fixture']),'backup-2026-11-24T00-00-00.msbak');if(r!==saved)throw Error('save/cancel mismatch');if(state.received.filename!=='backup-2026-11-24T00-00-00.msbak'||atob(state.received.base64)!=='encrypted fixture')throw Error('bytes/name changed');console.log('PASS document save result='+saved+' preserves encrypted bytes/name');}
+state.error=true;let failed=false;try{await saveBlob(new Blob(['x']),'backup.msbak');}catch{failed=true;}if(!failed)throw Error('write error presented as success');console.log('PASS write/readback failure propagates, not saved');

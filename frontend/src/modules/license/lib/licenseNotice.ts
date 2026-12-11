@@ -1,0 +1,38 @@
+import type { LicenseStatus } from '@shared/types/license';
+
+export const EXPIRY_WARNING_DAYS = 7;
+
+/** Final week before expiry: a small chip beside the app name in the header (not a banner). */
+export function licenseExpiringSoon(s: LicenseStatus | undefined): boolean {
+  return !!s && s.state === 'active' && s.daysLeft !== null && s.daysLeft <= EXPIRY_WARNING_DAYS;
+}
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const arNum = (n: number) => String(n).replace(/\d/g, (d) => AR_DIGITS.charAt(Number(d)));
+/** The license stops at the device's local midnight that starts the expiry date, so with daysLeft = N the remaining time is
+ *  more than N-1 full days and at most N days. The chip counts only the full days (N-1), so it never overstates;
+ *  on the last day (N = 1) it says the license ends tonight. */
+export function expiryChipText(daysLeft: number): string {
+  const full = daysLeft - 1;
+  if (full <= 0) return 'اشتراكك ينتهي الليلة، جدّد الآن';
+  if (full === 1) return 'باقي يوم واحد على انتهاء اشتراكك، جدّد الآن';
+  if (full === 2) return 'باقي يومين على انتهاء اشتراكك، جدّد الآن';
+  return `باقي ${arNum(full)} أيام على انتهاء اشتراكك، جدّد الآن`;
+}
+export interface LicenseNotice { level: 'danger' | 'warning'; text: string }
+
+/** The banner shown at the top of every page; null = nothing to say. */
+export function licenseNotice(s: LicenseStatus | undefined): LicenseNotice | null {
+  if (!s) return null;
+  if (s.state === 'expired') return { level: 'danger', text: 'انتهى ترخيص البرنامج: البرنامج في وضع العرض فقط. أدخل كود التجديد من الإعدادات.' };
+  if (s.state === 'clock') return { level: 'danger', text: 'تاريخ الجهاز غير صحيح: صحّح التاريخ والوقت في إعدادات الجهاز. البرنامج في وضع العرض فقط.' };
+  return null;
+}
+
+export const stateLabel: Record<LicenseStatus['state'], { text: string; tone: 'ok' | 'warn' | 'bad' }> = {
+  active: { text: 'ساري', tone: 'ok' },
+  expired: { text: 'منتهي', tone: 'bad' },
+  clock: { text: 'تاريخ الجهاز غير صحيح', tone: 'bad' },
+  none: { text: 'غير مفعّل', tone: 'bad' },
+  invalid: { text: 'كود غير صالح', tone: 'bad' },
+  mismatch: { text: 'لجهاز آخر', tone: 'bad' },
+};

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Flat app background for the launch window: the frame Android draws before the app paints anything.
+     Same colour as the app's own background, so opening never flashes black or dark navy. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F4F6FA" />
+</shape>

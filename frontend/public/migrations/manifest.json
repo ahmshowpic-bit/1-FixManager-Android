@@ -1,0 +1,19 @@
+{
+  "files": [
+    "001_core.sql",
+    "002_inventory.sql",
+    "003_parties.sql",
+    "004_devices.sql",
+    "005_treasury.sql",
+    "006_views.sql",
+    "007_search_fts.sql",
+    "011_quick_repairs.sql",
+    "012_customer_pin.sql",
+    "013_perf_indexes.sql",
+    "014_warranty.sql",
+    "015_staff.sql",
+    "016_activity_kind.sql",
+    "017_activity_repair.sql",
+    "018_repair_photos.sql"
+  ]
+}

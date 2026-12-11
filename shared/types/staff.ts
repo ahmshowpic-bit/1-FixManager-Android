@@ -13,10 +13,13 @@ export interface LoginResult {
 export interface LockInfo { shopName: string; teaser: boolean; ready: number; late: number }
 
 export interface TechnicianInfo { id: number; name: string; active: boolean; createdAt: IsoDateTime; opsToday: number; lastActionAt: IsoDateTime | null }
-export interface ActivityRow { at: IsoDateTime; actorName: string; action: string }
+/** One logged change. When it was about a device, its code / model / customer are filled so the log can name it. */
+export interface ActivityRow { at: IsoDateTime; actorName: string; action: string; deviceCode: string | null; deviceModel: string | null; customerName: string | null }
 
 /** What one person did today. «غير مسجّل» (unrecorded) holds what the log cannot attribute (before technicians existed, lock off). */
-export interface TeamRow { name: string; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
+/** One device a person touched today: its code + model and what they did to it. */
+export interface DeviceJob { repairId: number; deviceCode: string; deviceModel: string | null; customerName: string | null; action: 'received' | 'ready' | 'delivered' }
+export interface TeamRow { name: string; jobs: DeviceJob[]; received: number; ready: number; delivered: number; collected: number | null; ops: number; unrecorded?: boolean }
 export interface ShiftSummary {
   date: string; role: StaffRole; name: string;
   /** The whole shop today (counts only). */

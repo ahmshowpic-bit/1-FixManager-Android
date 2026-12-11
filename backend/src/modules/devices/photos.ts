@@ -1,0 +1,67 @@
+import { z } from 'zod';
+import type { ADb } from '../../core/database/adb';
+import { AppError } from '../../core/errors';
+import { ok } from '../../core/http/response';
+import { newRouter, type AppRouter } from '../../core/http/routerFactory';
+import { asyncHandler as h } from '../../core/middleware/asyncHandler';
+import { valid, validate } from '../../core/middleware/validate';
+
+export const MAX_PHOTOS = 4;
+/** Photos are deleted this many days after the device is delivered. */
+export const PHOTO_KEEP_DAYS = 30;
+/** File names are made by the app and checked here, so nothing else can ever be read or deleted through this API. */
+export const PHOTO_NAME = /^p-\d{1,9}-\d{10,14}-\d\.jpg$/;
+export interface PhotoRow { id: number; repairId: number; fileName: string; createdAt: string }
+
+const id = z.coerce.number({ error: 'معرّف غير صالح' }).int().positive();
+const S = {
+  repair: { params: z.strictObject({ id }) },
+  add: { params: z.strictObject({ id }), body: z.strictObject({ fileName: z.string().regex(PHOTO_NAME, 'اسم الصورة غير صالح') }) },
+  one: { params: z.strictObject({ photoId: id }) },
+};
+
+/** Index of the device photos (files themselves are handled on the phone). */
+export class PhotosService {
+  constructor(private readonly db: ADb) {}
+  private static map = (r: { id: number; repair_id: number; file_name: string; created_at: string }): PhotoRow => ({ id: r.id, repairId: r.repair_id, fileName: r.file_name, createdAt: r.created_at });
+
+  async list(repairId: number): Promise<PhotoRow[]> {
+    return ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos WHERE repair_id = ? ORDER BY id', repairId)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+  }
+  async add(repairId: number, fileName: string): Promise<PhotoRow> {
+    const repair = await this.db.get('SELECT id FROM repairs WHERE id = ? AND deleted_at IS NULL', repairId);
+    if (!repair) throw new AppError('NOT_FOUND', 'العملية غير موجودة', 404);
+    const n = ((await this.db.get('SELECT count(*) AS n FROM repair_photos WHERE repair_id = ?', repairId)) as { n: number }).n;
+    if (n >= MAX_PHOTOS) throw new AppError('VALIDATION_ERROR', `الحد الأقصى ${MAX_PHOTOS} صور للجهاز`, 422);
+    try { await this.db.run('INSERT INTO repair_photos (repair_id, file_name) VALUES (?, ?)', repairId, fileName); }
+    catch { throw new AppError('CONFLICT', 'الصورة مسجلة بالفعل', 409); }
+    return (await this.list(repairId)).find((p) => p.fileName === fileName)!;
+  }
+  async remove(photoId: number): Promise<PhotoRow | null> {
+    const row = ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos WHERE id = ?', photoId)) as Array<Parameters<typeof PhotosService.map>[0]>)[0];
+    if (!row) return null;
+    await this.db.run('DELETE FROM repair_photos WHERE id = ?', photoId);
+    return PhotosService.map(row);
+  }
+  async all(): Promise<PhotoRow[]> {
+    return ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos ORDER BY id')) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+  }
+  /** Rows whose device was delivered more than 30 days ago, or whose device no longer exists (deleted, or a restore brought a different data set). */
+  async expired(now: Date = new Date()): Promise<PhotoRow[]> {
+    const cutoff = new Date(now.getTime() - PHOTO_KEEP_DAYS * 86_400_000).toISOString();
+    return ((await this.db.all(
+      `SELECT p.id, p.repair_id, p.file_name, p.created_at FROM repair_photos p
+       LEFT JOIN repairs r ON r.id = p.repair_id
+       WHERE r.id IS NULL OR r.deleted_at IS NOT NULL OR (r.status = 'delivered' AND r.delivered_at IS NOT NULL AND r.delivered_at < ?)`, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+  }
+}
+
+/** Mounted under /api/repairs BEFORE the "/:id" routes. */
+export function addPhotoRoutes(r: AppRouter, svc: PhotosService): void {
+  r.get('/photos/all', h(async (_q, res) => { ok(res, await svc.all()); }));
+  r.get('/photos/expired', h(async (_q, res) => { ok(res, await svc.expired()); }));
+  r.delete('/photos/:photoId', validate(S.one), h(async (_q, res) => { ok(res, await svc.remove(valid<typeof S.one>(res).params.photoId)); }));
+  r.get('/:id/photos', validate(S.repair), h(async (_q, res) => { ok(res, await svc.list(valid<typeof S.repair>(res).params.id)); }));
+  r.post('/:id/photos', validate(S.add), h(async (_q, res) => { const v = valid<typeof S.add>(res); ok(res, await svc.add(v.params.id, v.body.fileName)); }));
+}
+export const photosRouterFor = (db: ADb): AppRouter => { const r = newRouter(); addPhotoRoutes(r, new PhotosService(db)); return r; };
