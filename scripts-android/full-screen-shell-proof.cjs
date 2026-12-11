@@ -118,7 +118,22 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
       await expectFullScreen(shell, name, PAGE, 'dark', file);
     }
 
-    // Scrolled: content must not slide into the strip. The top rows stay the app colour and the list is clipped below them.
+    /** Scrolled to the end of the page: the last row must sit clear of the floating bell, so nothing stays hidden under it. */
+    const clearsBell = async (page, name) => {
+      const fit = await page.evaluate(() => {
+        const main = document.querySelector('main.relative');
+        const bell = document.querySelector('[data-alert-bell]');
+        main.scrollTop = main.scrollHeight;
+        const items = [...main.children].filter((e) => e.getBoundingClientRect().height > 0);
+        const last = items[items.length - 1];
+        const br = bell.getBoundingClientRect();
+        return { lastBottom: Math.round(last.getBoundingClientRect().bottom), bellTop: Math.round(br.top), scrollable: main.scrollHeight > main.clientHeight + 1 };
+      });
+      check(`${name}: the list can scroll clear of the bell`, fit.lastBottom <= fit.bellTop - 4, `last row ends ${fit.lastBottom}px, bell starts ${fit.bellTop}px`);
+      return fit;
+    };
+
+    // Scrolled: content must not slide into the strip, and the end of the list must clear the floating bell.
     await shell.evaluate(() => { location.hash = '#/inventory'; });
     await new Promise((r) => setTimeout(r, 900));
     await shell.evaluate(() => { const m = document.querySelector('main.relative'); m.scrollTop = 700; });
@@ -126,6 +141,14 @@ const near = (a, b, tol = 0) => { const x = rgb(a), y = rgb(b); return Math.max(
     const scrolled = await render(shell, 'fullscreen-stock-scrolled.png', 8);
     check('scrolled list: strip still only the app colour', scrolled.top.every((c) => near(c, PAGE, 2)), scrolled.top.filter((c) => !near(c, PAGE, 2)).slice(0, 4).join(' '));
     check('scrolled list: the list really moved', await shell.evaluate(() => document.querySelector('main.relative').scrollTop > 400));
+    await clearsBell(shell, 'stock');
+    await render(shell, 'fullscreen-stock-end.png', 8);
+    await shell.evaluate(() => { document.querySelector('main.relative').scrollTop = 0; });
+
+    // Same on the home screen, whose last row sits at the bell's height.
+    await shell.evaluate(() => { location.hash = '#/'; });
+    await new Promise((r) => setTimeout(r, 1200));
+    await clearsBell(shell, 'home');
     await shell.evaluate(() => { document.querySelector('main.relative').scrollTop = 0; });
 
     // ---- The bell: same alert state as before, now floating over the content instead of sitting in a bar.

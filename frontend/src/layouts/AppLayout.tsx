@@ -162,7 +162,7 @@ export function AppLayout() {
           </div>
         )}
       </aside>
-      <main className="relative mt-4 min-w-0 flex-1 overflow-y-auto p-3 pb-32 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
+      <main className="relative mt-4 min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
       {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       {/* The app name without a banner: a small mark in the corner of the page area, clear of the status bar and of
