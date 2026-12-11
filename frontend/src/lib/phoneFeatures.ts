@@ -5,4 +5,5 @@ export const PhoneFeatures = registerPlugin<{
  haptic(args:{kind:'notice'|'error'}):Promise<{performed:boolean}>;setHaptics(args:{enabled:boolean}):Promise<void>;
  enroll(args: {pin:string}): Promise<void>; unlock(): Promise<{pin:string}>; disable(): Promise<void>;
  requestNotificationsOnce():Promise<void>;enableNotifications(): Promise<void>; disableNotifications(): Promise<void>; invalidateReminders():Promise<void>; syncRepairReminders(args:{repairs:Array<{id:number;receivedAt:number;revision:string}>}): Promise<void>;
+ setStatusBarTone(args:{color:string;darkIcons:boolean}):Promise<void>;
 }>('PhoneFeatures');

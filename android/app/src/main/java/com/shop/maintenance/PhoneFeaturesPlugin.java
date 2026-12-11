@@ -12,6 +12,7 @@ import android.util.Base64;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.*;
 import java.security.KeyStore;
@@ -26,6 +27,33 @@ public class PhoneFeaturesPlugin extends Plugin {
     @PluginMethod public void status(PluginCall call){
         JSObject r=new JSObject();r.put("available",BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS);
         r.put("haptics",prefs().getBoolean("haptics",true));r.put("reminderSyncedAt",prefs().getLong("reminder_synced_at",0));r.put("reminderValid",prefs().getBoolean("reminder_snapshot_valid",false));r.put("enabled",prefs().contains("cipher"));r.put("notifications",prefs().getBoolean("notifications",false)&&androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());call.resolve(r);
+    }
+    /**
+     * The strip behind the status bar is the window's own background: Android draws the app edge to edge and ignores
+     * statusBarColor, so whatever sits behind the icons is the decor/content colour. The page therefore reports the
+     * colour it paints at the very top of the current screen, and the strip and its icon tint follow it, so the app
+     * runs into the battery/network bar instead of sitting under a band of another colour.
+     */
+    @PluginMethod public void setStatusBarTone(PluginCall call){
+        int fill;
+        try{fill=android.graphics.Color.parseColor(call.getString("color","#0F172A"));}
+        catch(Exception e){fill=0xFF0F172A;}
+        final boolean darkIcons=call.getBoolean("darkIcons",false);
+        final int color=fill;
+        getActivity().runOnUiThread(()->{
+            try{
+                android.view.Window window=getActivity().getWindow();
+                android.view.View decor=window.getDecorView();
+                decor.setBackgroundColor(color);
+                android.view.View content=getActivity().findViewById(android.R.id.content);
+                if(content!=null)content.setBackgroundColor(color);
+                window.setStatusBarColor(color);          // older Androids still paint the bar from this
+                window.setNavigationBarColor(color);
+                WindowCompat.getInsetsController(window,decor).setAppearanceLightStatusBars(darkIcons);
+                WindowCompat.getInsetsController(window,decor).setAppearanceLightNavigationBars(darkIcons);
+                call.resolve();
+            }catch(Exception e){call.reject("تعذّر تلوين شريط الحالة");}
+        });
     }
     private long lastHaptic=0;
     @PluginMethod public void setHaptics(PluginCall call){prefs().edit().putBoolean("haptics",call.getBoolean("enabled",true)).apply();call.resolve();}

@@ -22,17 +22,20 @@ public class MainActivity extends BridgeActivity {
   com.getcapacitor.Bridge bridge=getBridge();
   if(bridge!=null&&bridge.getWebView()!=null)bridge.getWebView().setBackgroundColor(0xFFF4F6FA);
   getWindow().getDecorView().setLayoutDirection(android.view.View.LAYOUT_DIRECTION_RTL);
-  final int header=Color.rgb(15,23,42);
+  final int surface=Color.rgb(0xF4,0xF6,0xFA);
   WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
   getWindow().setStatusBarColor(Color.TRANSPARENT);
   getWindow().setNavigationBarColor(Color.TRANSPARENT);
   if(Build.VERSION.SDK_INT>=29){getWindow().setStatusBarContrastEnforced(false);getWindow().setNavigationBarContrastEnforced(false);}
-  getWindow().getDecorView().setBackgroundColor(header);
-  WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightStatusBars(false);
-  WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(false);
-  android.view.View root=findViewById(android.R.id.content);root.setBackgroundColor(header);
+  // The strip behind the status bar is this window background. It opens in the app's light surface, because the
+  // launch window and the splash are light; the page then colours it to match the top of the current screen
+  // (PhoneFeatures.setStatusBarTone), so the shell keeps its navy header and the intro runs into the light surface.
+  getWindow().getDecorView().setBackgroundColor(surface);
+  WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightStatusBars(true);
+  WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
+  android.view.View root=findViewById(android.R.id.content);root.setBackgroundColor(surface);
   // Single inset owner: SystemBars automatic handling is disabled in Capacitor config.
-  // Dark root fills the transparent status bar; web content starts below icons/cutouts.
+  // The window background fills the transparent status bar; web content starts below icons/cutouts.
   ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(),(v,insets)->{
    androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
    androidx.core.graphics.Insets ime=insets.getInsets(WindowInsetsCompat.Type.ime());

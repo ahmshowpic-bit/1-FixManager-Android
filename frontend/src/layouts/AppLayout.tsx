@@ -32,6 +32,7 @@ import { UpdateNotice } from '@/modules/updates/components/UpdateNotice';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
 import { DriveJobBar } from '@/components/DriveJobBar';
 import { isAndroidApp } from '@/lib/isAndroid';
+import { TONE_LIGHT, TONE_SHELL, useStatusBarTone } from '@/lib/statusBarTone';
 import { recompressOldPhotos, sweepExpiredPhotos } from '@/lib/devicePhotos';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
@@ -119,6 +120,15 @@ export function AppLayout() {
   const photosSwept = useRef(false);
   useEffect(() => { if (!shop.data || photosSwept.current || !(PERSONAL_ANDROID || isAndroidApp())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);
   useEffect(() => { document.title = shopName || 'FIX MANAGER'; }, [shopName]);        // Electron shows the page title in the window's title bar
+
+  // The strip behind the status bar follows the screen: the navy header in the shell, the light surface on the
+  // splash and the start-up error screen. The first-run intro owns the strip itself (OnboardingFlow), so it gets null.
+  const splashScreen = (!startupSettled.current && !shop.data && !shop.isError) || (!!shop.data && !(shop.data.pinEnabled ?? false) && !bootReady);
+  const barTone = splashScreen ? TONE_LIGHT
+    : !shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED' ? null
+    : !shop.data ? TONE_LIGHT
+    : TONE_SHELL;
+  useStatusBarTone('app', barTone);
 
   if (!startupSettled.current && !shop.data && !shop.isError) return <StartupSplash />;
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.

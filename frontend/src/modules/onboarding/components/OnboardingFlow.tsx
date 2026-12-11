@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { useLicense } from '@/modules/license/hooks/useLicense';
 import { cn } from '@/lib/cn';
+import { TONE_INTRO, TONE_LIGHT, useStatusBarTone } from '@/lib/statusBarTone';
 import { markOnboardingSeen, onboardingSeen } from '../lib/onboardingPref';
 import './onboarding.css';
 
@@ -177,6 +178,9 @@ export function OnboardingFlow() {
   const cardRef = useRef<HTMLDivElement>(null);
   const panel = PANELS[index] ?? PANELS[0]!;
   const zoom = useFitZoom(cardRef, `${panel.key}:${license.data ? 'ready' : 'loading'}`);
+  // The intro header is what sits at the top of the screen, so the status bar strip takes its indigo and white icons.
+  // The plain activation card (returning device) is a light page and takes the light surface with dark icons.
+  useStatusBarTone('onboarding', seen ? TONE_LIGHT : TONE_INTRO);
 
   // An activated device never sees the intro again, even if storage was cleared.
   useEffect(() => { if (license.data?.state === 'active') markOnboardingSeen(); }, [license.data?.state]);
