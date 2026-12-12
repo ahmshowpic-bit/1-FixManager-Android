@@ -1,6 +1,5 @@
 import type { SettingsData } from '@shared/types/settings';
-import { PERSONAL_ANDROID } from '@/lib/personalEdition';
-import { isAndroidApp } from '@/lib/isAndroid';
+import { isPhoneBuild } from '@/lib/personalEdition';
 import { Copy, Download, FolderInput, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -19,7 +18,7 @@ const VISIBLE = 2;
 
 export function BackupCard({ settings }: { settings: SettingsData }) {
   const qc = useQueryClient();
-  const android = PERSONAL_ANDROID || isAndroidApp();
+  const android = isPhoneBuild();
   const backups = useBackups();
   const [action, setAction] = useState<BackupAction | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);

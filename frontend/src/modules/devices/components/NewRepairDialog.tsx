@@ -6,8 +6,7 @@ import { customersApi } from '@/api/customers';
 import { Button } from '@/components/ui/button';
 import { WizardShell, type WizardStep } from '@/components/WizardShell';
 import { compressImage, MAX_PHOTOS, savePhotos } from '@/lib/devicePhotos';
-import { isAndroidApp } from '@/lib/isAndroid';
-import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { isPhoneBuild } from '@/lib/personalEdition';
 import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { pasteText } from '@/lib/clipboard';
@@ -47,7 +46,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
   const [savingPhotos, setSavingPhotos] = useState(false);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
-  const photosOn = PERSONAL_ANDROID || isAndroidApp();
+  const photosOn = isPhoneBuild();
 
   const create = useCreateRepair((d) => {
     toast.success(`تم تسجيل استلام الجهاز ${d.repair.deviceCode}`);

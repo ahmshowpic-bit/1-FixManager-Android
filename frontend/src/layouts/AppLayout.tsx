@@ -10,7 +10,7 @@ import { reportsApi } from '@/api/reports';
 import { ApiError } from '@/api/client';
 import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
-import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { PERSONAL_ANDROID, isPhoneBuild } from '@/lib/personalEdition';
 import { SecurityAlert } from '@/modules/auth/components/SecurityAlert';
 import { ShiftSummaryDialog } from '@/modules/auth/components/ShiftSummaryDialog';
 import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
@@ -19,7 +19,6 @@ import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlerts
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
 import { DriveJobBar } from '@/components/DriveJobBar';
-import { isAndroidApp } from '@/lib/isAndroid';
 import { TONE_LIGHT, TONE_SHELL, useStatusBarTone } from '@/lib/statusBarTone';
 import { recompressOldPhotos, sweepExpiredPhotos } from '@/lib/devicePhotos';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
@@ -66,7 +65,7 @@ export function AppLayout() {
   useEffect(() => installRewardSounds(), []);
   // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
   const photosSwept = useRef(false);
-  useEffect(() => { if (!shop.data || photosSwept.current || !(PERSONAL_ANDROID || isAndroidApp())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);
+  useEffect(() => { if (!shop.data || photosSwept.current || !(isPhoneBuild())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);
   useEffect(() => { document.title = shopName || 'FIX MANAGER'; }, [shopName]);        // Electron shows the page title in the window's title bar
 
   // The strip behind the status bar follows the screen: the app's own page surface in the shell (the banner is gone, so
@@ -108,8 +107,8 @@ export function AppLayout() {
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />
       <FundShortfallHost />
-      {(PERSONAL_ANDROID || isAndroidApp()) && current === 'manager' && <DriveNudge />}
-      {(PERSONAL_ANDROID || isAndroidApp()) && current === 'manager' && <DriveJobBar />}
+      {(isPhoneBuild()) && current === 'manager' && <DriveNudge />}
+      {(isPhoneBuild()) && current === 'manager' && <DriveJobBar />}
     </div>
     </QuickActionsProvider>
     </ActorContext.Provider>
