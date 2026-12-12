@@ -1,11 +1,10 @@
-const {spawn}=require('node:child_process'),fs=require('node:fs'),puppeteer=require('puppeteer-core');
-(async()=>{let browser;const children=[];try{
-const dir=fs.mkdtempSync('/tmp/invoice-label-');for(const [cmd,args,extra] of [['node',['--import','tsx','backend/src/dev/dev-server.ts'],{DEV_DATA_DIR:dir,SEED:'demo'}],['npm',['--prefix','frontend','run','dev','--','--host','127.0.0.1'],{VITE_ANDROID_PERSONAL:'true'}]]){const p=spawn(cmd,args,{env:{...process.env,...extra},detached:true,stdio:['ignore','pipe','pipe']});children.push(p);p.stdout.on('data',()=>{});p.stderr.on('data',()=>{});}
-for(let i=0;i<40;i++){try{if((await fetch('http://127.0.0.1:5173')).ok&&(await fetch('http://127.0.0.1:4000/api/suppliers',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok)break;}catch{}await new Promise(r=>setTimeout(r,500));}
+const fs=require('node:fs'),{boot,chrome}=require('./lib/harness.cjs');
+(async()=>{let browser,app;try{
+app=await boot({prefix:'model-entry-proof',ready:async api=>(await fetch(api+'/api/suppliers',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok});
 await fetch('http://127.0.0.1:4000/api/suppliers',{method:'POST',headers:{authorization:'Bearer dev-session-token-0123456789','content-type':'application/json'},body:JSON.stringify({name:'مورد تجريبي'})});
-browser=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.goto('http://127.0.0.1:5173/#/inventory',{waitUntil:'networkidle0'});
+browser=await chrome();const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.goto('http://127.0.0.1:5173/#/inventory',{waitUntil:'networkidle0'});
 await page.evaluate(()=>Array.from(document.querySelectorAll('button')).find(e=>e.innerText.includes('صنف جديد')).click());
-await page.evaluate(()=>Array.from(document.querySelectorAll('button')).find(e=>e.innerText.includes('تفاصيل إضافية')).click());
+await page.waitForSelector('[role="dialog"]');await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(e=>e.innerText.includes('تفاصيل إضافية')));await page.evaluate(()=>Array.from(document.querySelectorAll('button')).find(e=>e.innerText.includes('تفاصيل إضافية')).click());
 await page.waitForSelector('#it-models');
 await page.type('#it-models','S21');await page.click('#it-model-add');
 async function focused(){if(await page.evaluate(()=>document.activeElement?.id)!=='it-models')throw Error('model focus escaped');}
@@ -34,4 +33,4 @@ for(let i=0;i<20&&!captured;i++)await new Promise(r=>setTimeout(r,100));
 if(!captured||!JSON.stringify(captured).includes('Pending model'))throw Error('pending model missing from save '+JSON.stringify(captured));
 console.log('PASS pending compatible model included in intercepted payload; create request blocked, nothing saved');
 console.log('PASS explicit add, Enter and Tab stay in model input, multiple models/dedupe/Arabic and pending blur preserved; no item saved.');
-}finally{if(browser)await browser.close();for(const p of children)try{process.kill(-p.pid,'SIGTERM');}catch{}}})().catch(e=>{console.error(e);process.exitCode=1;});
+}finally{if(browser)await browser.close();app?.stop();}})().catch(e=>{console.error(e);process.exitCode=1;});

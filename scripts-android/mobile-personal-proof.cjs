@@ -1,10 +1,7 @@
-const {spawn}=require('node:child_process');const fs=require('node:fs');const puppeteer=require('puppeteer-core');
-(async()=>{const children=[];let browser;try{
-const dir=fs.mkdtempSync('/tmp/fixmanager-ux-');
-const start=(cmd,args,env={})=>{const p=spawn(cmd,args,{detached:true,env:{...process.env,...env},stdio:['ignore','pipe','pipe']});children.push(p);p.stdout.on('data',()=>{});p.stderr.on('data',d=>console.error(String(d).slice(0,200)));return p;};
-start('node',['--import','tsx','backend/src/dev/dev-server.ts'],{DEV_DATA_DIR:dir,SEED:'demo'});start('npm',['--prefix','frontend','run','dev','--','--host','127.0.0.1'],{VITE_ANDROID_PERSONAL:'true'});
-for(let n=0;n<40;n++){try{if((await fetch('http://127.0.0.1:5173')).ok&&(await fetch('http://127.0.0.1:4000/api/settings',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok)break;}catch{}await new Promise(r=>setTimeout(r,500));}
-browser=await puppeteer.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage'],headless:true});const page=await browser.newPage();page.on('pageerror',e=>console.error('PAGE',e.message));await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.setRequestInterception(true);page.on('request',r=>{if(r.url().endsWith('/settings/backups'))r.respond({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:[]})});else r.continue();});await page.goto('http://127.0.0.1:5173/#/settings',{waitUntil:'networkidle0'});
+const fs=require('node:fs');const{boot,chrome}=require('./lib/harness.cjs');
+(async()=>{let browser,app;try{
+app=await boot({prefix:'mobile-personal-proof',ready:async api=>(await fetch(api+'/api/settings',{headers:{authorization:'Bearer dev-session-token-0123456789'}})).ok});
+browser=await chrome();const page=await browser.newPage();page.on('pageerror',e=>console.error('PAGE',e.message));await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});await page.setRequestInterception(true);page.on('request',r=>{if(r.url().endsWith('/settings/backups'))r.respond({status:200,contentType:'application/json',body:JSON.stringify({success:true,data:[]})});else r.continue();});await page.goto('http://127.0.0.1:5173/#/settings',{waitUntil:'networkidle0'});
 const click=async(text)=>{const ok=await page.evaluate(t=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);if(b){b.click();return true;}return false;},text);if(!ok)throw Error('button missing '+text);};
 const wait=()=>new Promise(r=>setTimeout(r,900));
 await page.waitForFunction(()=>document.body.innerText.includes('تفعيل القفل'),{timeout:20000}).catch(async e=>{console.log(await page.evaluate(()=>document.body.innerText));throw e;});await click('تفعيل القفل');await page.waitForSelector('#pin-new');
@@ -24,4 +21,4 @@ await page.waitForFunction(()=>document.body.innerText.includes('الرمز غي
 for(const digit of ['1','2','3','4'])await page.evaluate(k=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===k).click(),digit);
 await page.waitForSelector('nav[aria-label="التنقل السفلي"]',{timeout:15000});console.log('PASS cold reload shows PIN lock, wrong PIN rejected, correct PIN opens shell');
 console.log('PASS personal mobile PIN save and Arabic digits, no staff form, no page overflow at 320/360/390');
-}finally{if(browser)await browser.close();for(const p of children){try{process.kill(-p.pid,'SIGTERM');}catch{}}}})().catch(e=>{console.error(e);process.exitCode=1;});
+}finally{if(browser)await browser.close();app?.stop();}})().catch(e=>{console.error(e);process.exitCode=1;});

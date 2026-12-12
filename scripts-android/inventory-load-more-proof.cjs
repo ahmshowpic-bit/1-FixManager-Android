@@ -1,14 +1,9 @@
-const {spawn}=require('node:child_process'),fs=require('node:fs'),assert=require('node:assert/strict'),puppeteer=require('puppeteer-core');
-(async()=>{let browser;const children=[];const base='http://127.0.0.1:4012/api';const headers={authorization:'Bearer dev-session-token-0123456789','content-type':'application/json'};
+const{boot,chrome}=require('./lib/harness.cjs'),fs=require('node:fs'),assert=require('node:assert/strict'),puppeteer=require('puppeteer-core');
+(async()=>{let browser,app;const base='http://127.0.0.1:4012/api';const headers={authorization:'Bearer dev-session-token-0123456789','content-type':'application/json'};
 const api=async(path,body)=>{const r=await fetch(base+path,{headers,method:body?'POST':'GET',...(body?{body:JSON.stringify(body)}:{})});const b=await r.json();assert(b.success,JSON.stringify(b));return b.data;};
 try{
- const dir=fs.mkdtempSync('/tmp/inventory-r12-');
- for(const [cmd,args,extra] of [['node',['--import','tsx','backend/src/dev/dev-server.ts'],{PORT:'4012',DEV_DATA_DIR:dir,SEED:'none',DEV_ORIGINS:'http://127.0.0.1:5174'}],['npm',['--prefix','frontend','run','dev','--','--host','127.0.0.1','--port','5174'],{VITE_ANDROID_PERSONAL:'true',VITE_API_URL:base}]]){const p=spawn(cmd,args,{env:{...process.env,...extra},detached:true,stdio:['ignore','pipe','pipe']});children.push(p);p.stderr.on('data',x=>process.stderr.write(x));}
- for(let i=0;i<60;i++){try{if((await fetch('http://127.0.0.1:5174')).ok&&(await fetch(base+'/inventory/categories',{headers})).ok)break;}catch{}await new Promise(r=>setTimeout(r,300));}
- const cat=(await api('/inventory/categories'))[0].id;
- for(let i=0;i<23;i++)await api('/inventory/items',{name:String(i).padStart(2,'0')+' شاشة',brand:i%2?'OPPO':'SAMSUNG',categoryId:cat,purchasePrice:50000,sellPrice:75000,compatibleModels:i===0?['A12','A13','A14','A15','A16','A17','A18']:['A15','A16'],openingQuantity:3});
- const supplier=await api('/suppliers',{name:'مورد تجريبي',phone:'01000000000'});await api('/suppliers/'+supplier.id+'/purchases',{itemName:'قطعة اختبار',quantity:1,unitCost:545000,paidNow:0});
- browser=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});let reqs=[],dashboardReads=0,delayDashboard=true,failDashboard=false,failNext=false;await page.setRequestInterception(true);
+ app=await boot({prefix:'inventory-load-more-proof',apiPort:4012,uiPort:5174,apiEnv:{DEV_ORIGINS:'http://127.0.0.1:5174'}, uiEnv:{VITE_API_URL:base}, seed:'none',ready:async()=>(await fetch(base+'/inventory/categories',{headers})).ok});
+browser=await chrome();const page=await browser.newPage();await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});let reqs=[],dashboardReads=0,delayDashboard=true,failDashboard=false,failNext=false;await page.setRequestInterception(true);
  page.on('request',async r=>{if(r.method()==='GET'&&((failNext&&r.url().includes('/inventory/items?page=2'))||(failDashboard&&r.url()===base+'/dashboard')))return r.respond({status:422,headers:{'access-control-allow-origin':'http://127.0.0.1:5174'},contentType:'application/json',body:JSON.stringify({success:false,error:{code:'TEST_FAILURE',message:'تعذر التحديث التجريبي'}})});if(r.method()==='GET'&&r.url()===base+'/dashboard'){dashboardReads++;if(delayDashboard)await new Promise(resolve=>setTimeout(resolve,1500));}if(r.method()==='GET'&&r.url().startsWith(base+'/inventory/items?'))reqs.push(new URL(r.url()));r.continue();});
  await page.goto('http://127.0.0.1:5174/#/inventory',{waitUntil:'networkidle0'});await page.waitForSelector('[data-item-card]');
  const n=()=>page.$$eval('[data-item-card]',e=>e.length);assert.equal(await n(),10);console.log('initial requests',reqs.map(x=>x.href));assert.equal(reqs.length,1);assert.equal(reqs[0].searchParams.get('pageSize'),'10');
@@ -35,4 +30,4 @@ try{
 
  console.log('PASS dashboard branded pending loader, revisit has immediate in-memory data and zero additional dashboard requests');
  console.log('PASS actual API 10/20/23, no prefetch, terminal load-more hidden; full-inventory late-item search resets page; filter reset; inline models expand/collapse; 320/390 no card overflow; all actions present, buy dialog only');
-}finally{if(browser)await browser.close();for(const p of children)try{process.kill(-p.pid,'SIGTERM');}catch{}}})().catch(e=>{console.error(e);process.exitCode=1;});
+}finally{if(browser)await browser.close();app?.stop();}})().catch(e=>{console.error(e);process.exitCode=1;});
