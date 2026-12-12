@@ -3,21 +3,17 @@ import { StartupSplash } from '@/components/StartupSplash';
 import { DialogShell } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
-import type { LoginResult } from '@shared/types/staff';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { settingsApi } from '@/api/settings';
 import { reportsApi } from '@/api/reports';
 import { ApiError } from '@/api/client';
 import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
-import { onSessionLost } from '@/api/client';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import { SecurityAlert } from '@/modules/auth/components/SecurityAlert';
 import { ShiftSummaryDialog } from '@/modules/auth/components/ShiftSummaryDialog';
-import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Actor, type Role } from '@/modules/auth/role';
-import { useIdleLock } from '@/modules/auth/useIdleLock';
+import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { AlertsBell } from '@/modules/notifications/components/AlertsBell';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
@@ -31,6 +27,7 @@ import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DEFAULT_SHOP_NAME } from '@/modules/settings/lib/pinForm';
 import { FundShortfallHost } from '@/modules/treasury/components/FundShortfallHost';
 import { GlobalHotkeys } from './GlobalHotkeys';
+import { useSession } from './useSession';
 import { MobileNav, Sidebar } from './Sidebar';
 import { NAV } from './nav';
 import { QuickActionsProvider } from './QuickActions';
@@ -61,30 +58,11 @@ export function AppLayout() {
   const startupSettled = useRef(false);
   if (shop.data || shop.isError) startupSettled.current = true;
   const shopName = shop.data?.shopName || (PERSONAL_ANDROID ? '' : DEFAULT_SHOP_NAME);
-  const pinEnabled = shop.data?.pinEnabled ?? false;
-  // role for this session: null = locked. 'manager' enters with the PIN, 'technician' enters without it (restricted).
-  // While the lock is off everyone is a manager, so turning it on in Settings does not lock you out mid-work.
-  const qc = useQueryClient();
-  const [actor, setActor] = useState<Actor | null>(null);
-  const [alert, setAlert] = useState<LoginResult['alert']>(null);        // wrong-PIN attempts since the manager's last login (shown once)
-  const [summaryOpen, setSummaryOpen] = useState(false);
-  const role: Role | null = actor?.role ?? null;
+  const { pathname } = useLocation();
   const [helpOpen, setHelpOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
-  const { pathname } = useLocation();
-  useEffect(() => { if (shop.data && !shop.data.pinEnabled) setActor((a) => a ?? MANAGER_ACTOR); }, [shop.data]);
-
-  /** Ends the session on the server, forgets what the last person saw, and shows the lock screen. */
-  const doLock = useCallback(async () => {
-    if (!pinEnabled) return;
-    setSummaryOpen(false);
-    try { await settingsApi.logout(); } catch { /* locking must work even if the local service is unreachable */ }
-    setActor(null); setAlert(null);
-    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'settings' });
-  }, [qc, pinEnabled]);
-  const requestLock = useCallback(() => setSummaryOpen(true), []);           // a short «today» summary first, then the lock
-  useEffect(() => onSessionLost(() => { setActor(null); setAlert(null); void qc.invalidateQueries({queryKey:['settings']}); }), []);   // program restarted / PIN changed / technician switched off
-  useIdleLock(shop.data?.autoLockMinutes ?? 0, !PERSONAL_ANDROID && pinEnabled && actor !== null, () => { void doLock(); });
+  const pinEnabled = shop.data?.pinEnabled ?? false;
+  const { actor, alert, setAlert, summaryOpen, setSummaryOpen, role, doLock, requestLock, unlock } = useSession(pinEnabled, shop.data?.autoLockMinutes ?? 0);
   useEffect(() => installRewardSounds(), []);
   // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
   const photosSwept = useRef(false);
@@ -106,7 +84,7 @@ export function AppLayout() {
   if (shop.data && !(shop.data.pinEnabled ?? false) && !bootReady) return <StartupSplash />;
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
   if (!shop.data) return <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center"><p role="alert">تعذّر التحقق من حالة قفل البرنامج. لن تُعرض البيانات حتى يكتمل التحقق.</p><p className="font-mono text-xs" dir="ltr">{shop.error instanceof ApiError && ['BRIDGE_UNAVAILABLE','NETWORK_ERROR','LICENSE_EXPIRED','INTERNAL_ERROR'].includes(shop.error.code) ? `START-${shop.error.code}` : 'START-UNKNOWN'}</p><Button onClick={() => void shop.refetch()}>إعادة المحاولة</Button></div>;
-  if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={(a, al) => { setActor(a); setAlert(al); }} allowGuest />;
+  if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={unlock} allowGuest />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
   if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
