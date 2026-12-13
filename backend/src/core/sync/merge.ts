@@ -15,19 +15,22 @@ import { withJournalPaused } from '../database/changeLog';
 
 /** Parents before children: a row's references are translated through the map, so the target must be there first. */
 export const MERGE_ORDER = [
-  'categories', 'device_models', 'items', 'customers', 'suppliers', 'technicians',
+  'categories', 'device_models', 'items', 'customers', 'suppliers',
   'repairs', 'repair_items', 'repair_payments', 'repair_status_history',
   'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations',
   'stock_movements', 'capital_transactions', 'profit_transactions',
 ] as const;
 export type MergeTable = (typeof MERGE_ORDER)[number];
 
+// technicians is deliberately NOT merged: the row carries the PIN hash (a credential), no merged table references it,
+// and the phone build has no staff logins at all. Staff names are reference data, not shop data worth a hash in transit.
+
 /**
  * Reference rows that exist on BOTH devices by construction (the migrations seed the same categories and device models
  * in the same order). They are matched by name instead of being inserted a second time; a row that differs is reported
  * as a conflict, never silently replaced.
  */
-const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', device_models: 'name', technicians: 'name' };
+const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', device_models: 'name' };
 
 /**
  * Columns a trigger keeps up to date. They are never taken from the other device: its own movements arrive as rows and
@@ -123,6 +126,10 @@ export async function bundleFrom(db: ADb, from: string): Promise<MergeBundle> {
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
   const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
+  // A payment deduped in this apply means its cash and profit rows were written by the device that recorded it first;
+  // their own created_at differs by seconds between the two devices, so they cannot match on identity. Remember what
+  // was deduped and fold the matching ledger row onto the local one too, but only when that local row really exists.
+  const dedupedCollections = new Set<string>();
   const map = new Map<string, Map<number, number>>();      // table -> remote id -> local id
 
   const lookup = async (tbl: string, remoteId: number): Promise<number | undefined> => {
@@ -135,10 +142,18 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   const remember = async (tbl: string, remoteId: number, localId: number): Promise<void> => {
     if (!map.has(tbl)) map.set(tbl, new Map());
     map.get(tbl)!.set(remoteId, localId);
-    await db.run('INSERT INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?) ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = excluded.local_id', tbl, remoteId, localId);
+    // Two remote rows can legitimately become ONE local row (the same payment recorded on both devices, deduped).
+    // id_map allows one local row per table, so a second remote id is left unmapped: the identity rule finds that row
+    // again on the next apply, and nothing is lost.
+    await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
   };
 
   await withJournalPaused(db, async () => {
+    // A row can point at a row that only arrives later in the same bundle (a capital row that references the profit
+    // row written with it), and MERGE_ORDER cannot order every pair. So the whole order is walked again for the rows
+    // that were waiting on a reference; only a row still unresolved after the last pass is held for the owner.
+    for (let pass = 0; pass < 3; pass++) {
+    let deferred = 0;
     for (const tbl of MERGE_ORDER) {
       const rows = bundle.rows[tbl];
       if (!rows?.length) continue;
@@ -168,6 +183,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           } else values[key] = value;
         }
         if (missing) {
+          if (pass < 2) { deferred++; continue; }   // the row it points at may arrive later in this same apply
           await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing });
           continue;
@@ -200,6 +216,20 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         }
         if (known === undefined) {
           // the same ledger event may already be here (entered on both devices): map onto it, do not count it twice
+          // the twin of a payment that was just recognised as the same event: fold it onto the local row when there is one
+          if (tbl === 'capital_transactions' || tbl === 'profit_transactions') {
+            const key = `${values.kind}|${values.ref_type}|${values.ref_id}|${values.amount}`;
+            if (dedupedCollections.has(key)) {
+              const twin = await db.get<{ id: number }>(
+                `SELECT id FROM ${quote(tbl)} WHERE kind IS ? AND ref_type IS ? AND ref_id IS ? AND amount IS ? LIMIT 1`,
+                values.kind as never, values.ref_type as never, values.ref_id as never, values.amount as never);
+              if (twin) {
+                await remember(tbl, remoteId, twin.id);
+                result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
+                continue;
+              }
+            }
+          }
           const identity = LEDGER_IDENTITY[tbl];
           if (identity && identity.every((k) => values[k] !== undefined)) {
             const found = await db.get<{ id: number }>(
@@ -209,6 +239,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               await remember(tbl, remoteId, found.id);
               await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, found.id, snapshotOf((await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, found.id)) ?? values));
               result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
+              if (tbl === 'repair_payments') dedupedCollections.add(`repair_collection|repair|${values.repair_id}|${values.amount}`);
               continue;
             }
           }
@@ -275,6 +306,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         if (!touched.has(tbl)) touched.set(tbl, new Set());
         touched.get(tbl)!.add(known);
       }
+    }
+    if (deferred === 0) break;   // nothing waited on a reference: one pass was enough
     }
     // Columns a trigger maintains (items.quantity) change again when the movement rows land, so the snapshot is taken
     // once the whole bundle is in: that is the state this device and the other one now agree on.

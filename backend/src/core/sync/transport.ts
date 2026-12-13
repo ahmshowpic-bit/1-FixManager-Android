@@ -16,6 +16,8 @@ import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResul
 export interface SyncPacket {
   v: 1;
   device: string;
+  /** which database this journal belongs to: an ack that names a different one is from before a reinstall */
+  instance: string;
   at: string;
   /** the last journal entry this packet covers: the other device acks it back, and only then is it marked sent */
   throughSeq: number;
@@ -54,6 +56,8 @@ const ackName = (device: string): string => `sync/ack-${device}.json`;
 export async function buildPacket(db: ADb, device: string, limit = 500): Promise<SyncPacket | null> {
   const entries = await pendingChanges(db, limit);
   if (!entries.length) return null;
+  const instance = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance
+    ?? 'unknown';
   const throughSeq = entries.reduce((max, e) => Math.max(max, e.seq), 0);
   const rows = new Map<string, Map<number, Row>>();
   const deletes: SyncPacket['deletes'] = [];
@@ -71,9 +75,11 @@ export async function buildPacket(db: ADb, device: string, limit = 500): Promise
     const uid = await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', next.tbl, next.rowId);
     if (!rows.has(next.tbl)) rows.set(next.tbl, new Map());
     rows.get(next.tbl)!.set(next.rowId, { ...row, __uid: uid?.uid ?? null });
-    // the state we are telling the other device about: a change IT makes from here on is not a two-sided edit
-    await db.run(
-      'INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
+    // A row that has never been agreed gets a baseline here, so a change the other device makes from now on is an
+    // ordinary apply. An EXISTING baseline is the last state both devices agreed on and is never overwritten here:
+    // doing that would claim agreement on an edit the other device has not seen, and its own edit would then overwrite
+    // ours without ever asking him.
+    await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO NOTHING',
       next.tbl, next.rowId, snapshotOf(row));
     for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(next.tbl)})`)) {
       const value = row[fk.from];
@@ -92,7 +98,7 @@ export async function buildPacket(db: ADb, device: string, limit = 500): Promise
     const found = rows.get(tbl);
     if (found?.size) out[tbl] = [...found.values()];
   }
-  return { v: 1, device, at: new Date().toISOString(), throughSeq, rows: out, deletes };
+  return { v: 1, device, instance, at: new Date().toISOString(), throughSeq, rows: out, deletes };
 }
 
 /** Apply what the other device sent. Its deletes are reported, not acted on: deleting here is the owner's call. */
@@ -113,9 +119,15 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   // 1. the other device says it applied our entries: those can stop being pending
   const ack = await store.get(ackName(device));
   if (ack) {
-    const through = Number((JSON.parse(ack) as { throughSeq?: number }).throughSeq ?? 0);
-    const entries = (await pendingChanges(db, 5000)).filter((e) => e.seq <= through);
-    summary.acknowledged = await markSent(db, entries.map((e) => e.seq));
+    const parsed = JSON.parse(ack) as { throughSeq?: number; instance?: string };
+    const mine = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance;
+    // an ack for a different database (before a reinstall) says nothing about this journal
+    const sameJournal = !parsed.instance || !mine || parsed.instance === mine;
+    if (sameJournal) {
+      const through = Number(parsed.throughSeq ?? 0);
+      const entries = (await pendingChanges(db, 5000)).filter((e) => e.seq <= through);
+      summary.acknowledged = await markSent(db, entries.map((e) => e.seq));
+    }
   }
 
   // 2. take its packet, apply it, and tell it how far we got
@@ -123,7 +135,7 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   if (theirs) {
     const packet = JSON.parse(theirs) as SyncPacket;
     summary.applied = await applyPacket(db, packet);
-    await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, at: new Date().toISOString() }));
+    await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString() }));
   }
 
   // 3. leave our own packet for it

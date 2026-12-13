@@ -1,7 +1,10 @@
 # Fix Manager — device-to-device sync: compatibility specification
 
-Version of this document: 2 (§10.5 corrected: the shared OAuth client is unverified and is not a requirement).
-Covers schema migrations 001–025, phone commit `8f54368` on branch `onboarding`.
+Version of this document: 3.
+Changes in 3: `technicians` is no longer a merged table (its row carries the PIN hash); a bundle is walked again for
+rows waiting on a reference that arrives later in the same bundle; an existing baseline is never overwritten when a
+device publishes; packets and acks carry the journal's `instance` id (migration 026). Version 2 corrected §10.5.
+Covers schema migrations 001–026, phone branch `onboarding`.
 
 This is a specification for a second implementation (Windows) that must exchange data with the phone app.
 It describes exactly what the phone side does today. Everything marked **proven** is covered by an automated
@@ -72,7 +75,7 @@ Conventions:
 * `deleted_at` means soft-deleted; the row still exists and is still synced.
 * `updated_by` is the acting user's name, or NULL.
 
-### 2.1 The 16 merged tables
+### 2.1 The 15 merged tables
 
 Columns are listed in table order. `PK` = integer primary key (rowid alias), `U` = unique, `FK→` = declared foreign key.
 
@@ -84,10 +87,6 @@ Columns are listed in table order. `PK` = integer primary key (rowid alias), `U`
 **device_models** (reference data, matched by name)
 `id PK`, `name TEXT NOT NULL`, `name_norm TEXT NOT NULL`, `brand TEXT`, `created_at TEXT NOT NULL`
 
-**technicians** (reference data, matched by name)
-`id PK`, `name TEXT NOT NULL`, `pin_hash TEXT NOT NULL`, `active INTEGER NOT NULL DEFAULT 1`,
-`created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`, `updated_by TEXT`
-Note: the phone build is manager-only and does not create technicians; the table is still merged.
 
 **customers**
 `id PK`, `name TEXT NOT NULL`, `phone TEXT`, `notes TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`,
@@ -172,7 +171,9 @@ CHECKs: `(ref_type IS NULL) = (ref_id IS NULL)`; `repair_collection` must be pos
 Local to each device and never put in a packet:
 `settings`, `activity_log`, `security_events`, `repair_photos`, `item_compatible_models` (WITHOUT ROWID, composite key;
 its rows only change when an item or a model does, and both of those are merged),
-and the sync bookkeeping tables: `change_log`, `sync_state`, `id_map`, `sync_row`, `sync_conflict`, `sync_uid`.
+the sync bookkeeping tables (`change_log`, `sync_state`, `id_map`, `sync_row`, `sync_conflict`, `sync_uid`),
+and **`technicians`**: its row carries `pin_hash` (a credential) and no merged table references it, so it is deliberately
+excluded from the exchange. A Windows implementation must not send staff rows either.
 
 ### 2.3 Sync bookkeeping tables (phone DDL, migrations 021/022/023/025)
 
@@ -340,6 +341,10 @@ supplier_purchases, supplier_payments, supplier_payment_allocations,
 stock_movements, capital_transactions, profit_transactions
 ```
 
+The order is walked up to **three times**. A row that points at a row which only arrives later in the same bundle
+(a capital row that references the profit row written with it) waits instead of being held, and the whole order is
+walked again for it. Only a row still unresolved after the last pass is held as a `missing-reference` conflict.
+
 For each row of each table, in this order:
 
 1. **Reject** a row whose `id` is not an integer (`skipped`).
@@ -348,7 +353,7 @@ For each row of each table, in this order:
    every polymorphic `ref_id` through `id_map`/uid resolution. **If a reference cannot be translated, hold the row as a
    `missing-reference` conflict and continue with the next row.**
 3. **Identify**: look up `(tbl, __uid)` in `sync_uid`; if not found, look up `id_map(tbl, remote_id)`.
-4. **Unknown row, table has a natural key** (`categories.name`, `device_models.name`, `technicians.name`): if a local row
+4. **Unknown row, table has a natural key** (`categories.name`, `device_models.name`): if a local row
    with that name exists, map the remote id to it. If the content is identical (ignoring `created_at`, `updated_at`,
    `updated_by`), count it `unchanged`; otherwise hold a `changed-here` conflict on the natural-key column. Never insert a
    second copy of a seeded reference row.
@@ -366,9 +371,12 @@ For each row of each table, in this order:
 8. **After the whole packet**, re-record the baseline for every row this run touched (a trigger-derived value such as
    `items.quantity` changes again when the movement rows land).
 
-**Baselines are also written when publishing.** Before a device puts a row into a packet, it records the row's current
-state as its baseline: "this is the state I told the other device about". So a change the other device makes afterwards
-applies cleanly, while a change made locally after publishing is a real two-sided edit and becomes a conflict.
+**Baselines are also written when publishing, but never overwritten there.** When a device puts a row into a packet it
+records the row's state as its baseline **only if it has none**. A row's first publication therefore makes later remote
+changes ordinary applies, and the baseline that already exists stays as the last state both devices agreed on. If
+publishing overwrote it, an edit made here would be recorded as "agreed" before the other device ever saw it, and the
+other device's own edit would then replace it without ever asking him. (This was a real defect, fixed and covered by
+fixture B in the answers document, `SYNC-PC-ANSWERS.md`.)
 
 `sameContent` ignores `created_at`, `updated_at`, `updated_by`. Snapshots are
 `JSON.stringify` of sorted `[column, value]` pairs of the full row.
@@ -445,6 +453,7 @@ A resolved question cannot be answered twice (`ALREADY_RESOLVED`). An answer nev
 {
   "v": 1,
   "device": "android",
+  "instance": "3f9a1c7e5b2d48a6c0e1f2a3b4c5d6e7",
   "at": "2026-12-13T20:14:02.517Z",
   "throughSeq": 42,
   "rows": {
@@ -479,6 +488,8 @@ Rules:
 
 * `v` is the format version; it is `1`. A receiver must ignore an unknown version rather than guess.
 * `device` is `"android"` or `"pc"` (the same names the backup files use).
+* `instance` is the id of the journal the packet was built from (`sync_state.instance`, 32 hex characters). It exists so
+  an ack written before the database was replaced can never be applied to a new journal.
 * `rows` carries **every column as stored**, including `created_at`/`updated_at`/`deleted_at`/`updated_by`, plus `__uid`.
   Derived columns (`items.quantity`, `items.usage_count`) may be present and are ignored on apply.
 * `rows` contains only the 16 merged tables (section 2.1) and only rows touched since the last exchange, **plus the rows
@@ -491,12 +502,17 @@ Rules:
 ### 10.2 Acknowledgement format
 
 ```json
-{ "throughSeq": 42, "at": "2026-12-13T20:15:03.120Z" }
+{ "throughSeq": 42, "instance": "3f9a1c7e5b2d48a6c0e1f2a3b4c5d6e7", "at": "2026-12-13T20:15:03.120Z" }
 ```
 
 Written by the **receiver**, immediately after it has applied the packet, into the file that belongs to the **sender**.
 It means: "every journal entry of yours with `seq <= 42` is applied here". The sender marks those entries
-`sent_at = now` on its next exchange, and only then.
+`sent_at = now` on its next exchange, and only then. `instance` is echoed from the packet: an ack whose `instance`
+differs from the receiver's own `sync_state.instance` is ignored, because it describes a journal that no longer exists.
+
+**What an ack means, precisely:** the packet was received whole and recorded. A row inside it may have been applied, or
+parked as a conflict, or reported as a delete — all three are durable and are not lost by acking. An ack never means
+"every row in that packet is now part of the live data".
 
 ### 10.3 Retry safety
 
@@ -587,12 +603,14 @@ undelivered entries are never pruned). **Not wired yet on the phone** (section 0
 ## 13. Constants, for copy-paste parity
 
 ```
-MERGE_ORDER = categories, device_models, items, customers, suppliers, technicians,
+MERGE_ORDER = categories, device_models, items, customers, suppliers,
               repairs, repair_items, repair_payments, repair_status_history,
               supplier_purchases, supplier_payments, supplier_payment_allocations,
               stock_movements, capital_transactions, profit_transactions
 
-NATURAL_KEY = categories:name, device_models:name, technicians:name
+NATURAL_KEY = categories:name, device_models:name
+NOT MERGED AT ALL = technicians (carries pin_hash), settings, activity_log, security_events, repair_photos,
+                    item_compatible_models, and the sync bookkeeping tables
 DERIVED     = items:quantity, items:usage_count
 NOT_CONTENT (ignored when comparing two versions) = created_at, updated_at, updated_by
 LOCAL_ONLY  (never taken from the other device, never offered as a difference) = device_code, repair_number
@@ -616,7 +634,27 @@ DEVICE CODE PREFIXES = "DV" (legacy), "MB" (Android), "PC" (Windows)
 
 ---
 
-## 14. Worked example: one exchange, end to end
+## 14. Known risks, stated plainly
+
+1. **Dedupe can collapse two real payments.** Identity is exact: `repair_id + amount + paid_at`. Two genuinely separate
+   payments of the same amount, on the same repair, with the same timestamp collapse into one, and the second is not
+   recoverable from the packet. Fixture D3 shows it: the computer sends two rows, the phone ends with one. This is a
+   product decision, not an oversight: adding `note` to the identity would separate them, and would also stop a genuine
+   duplicate (the same event retyped with a different note) from being collapsed.
+   The cash and profit rows of a payment that WAS recognised as the same event are folded onto the local ones even though
+   their own `created_at` differs by seconds between the devices (fixture D4); that folding only happens when the local
+   row exists, and it never touches two genuinely separate collections of the same amount.
+2. **The same event retyped with a different timestamp counts twice.** Fixture D2: 200 EGP typed on both devices five
+   seconds apart becomes two payments. Nothing fuzzy matches, by design.
+3. **Packets are not encrypted.** Plain JSON in the user's own Drive app data folder.
+4. **A restore does not change the journal instance.** Restoring a backup replaces the database; if the restored copy
+   carries the same `sync_state.instance`, an ack from before the restore can still be applied to it. A fresh install or
+   reinstall gets a new instance and old acks are ignored (fixture F).
+5. **Batch limits.** 500 journal entries per exchange and a 4 MiB file cap. A packet that would exceed 4 MiB fails to
+   upload (the changes stay pending and are retried); the packet is not split by size.
+6. **No delete application, no journal pruning** (sections 0 and 11).
+
+## 15. Worked example: one exchange, end to end
 
 Synthetic, two devices, both starting from the same seeded reference data.
 
