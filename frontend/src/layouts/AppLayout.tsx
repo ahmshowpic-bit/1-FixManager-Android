@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { reportsApi } from '@/api/reports';
-import { syncApi } from '@/api/sync';
+import { runSyncOnOpen } from '@/lib/syncAutoRun';
 import { ApiError } from '@/api/client';
 import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
@@ -70,7 +70,7 @@ export function AppLayout() {
   useEffect(() => {
     if (!shop.data || syncedOnce.current || !isPhoneBuild()) return;
     syncedOnce.current = true;
-    void syncApi.run().catch(() => undefined);
+    void runSyncOnOpen();
   }, [shop.data]);
   // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
   const photosSwept = useRef(false);

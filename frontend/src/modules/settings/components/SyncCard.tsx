@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CloudDownload, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncConflict, type SyncSkipped } from '@/api/sync';
@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
+import { lastSyncResult } from '@/lib/syncAutoRun';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -56,30 +57,15 @@ export function SyncCard() {
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
-  const [running, setRunning] = useState(false);
-  const [last, setLast] = useState<string | null>(null);
-  const [skipped, setSkipped] = useState<SyncSkipped[]>([]);
+  const skipped: SyncSkipped[] = lastSyncResult()?.skipped ?? [];
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
-
-  const run = async (): Promise<void> => {
-    setRunning(true);
-    try {
-      const r = await syncApi.run();
-      setSkipped(r.skipped ?? []);
-      setLast(
-        r.sent === 0 && r.received === 0 && r.updated === 0
-          ? 'مفيش جديد على الجهازين'
-          : `اتبعت ${r.sent} تغيير، ووصل ${r.received + r.updated}`,
-      );
-      await qc.invalidateQueries({ queryKey: key });
-      await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'تعذّرت المزامنة');
-    } finally {
-      setRunning(false);
-    }
-  };
+  const last = lastSyncResult();
+  const resultLine = last
+    ? last.sent === 0 && last.received === 0 && last.updated === 0
+      ? 'آخر مرة فتحت التطبيق: مفيش جديد على الجهازين'
+      : `آخر مرة فتحت التطبيق: اتبعت ${last.sent} تغيير، ووصل ${last.received + last.updated}`
+    : null;
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
     setBusy(id);
@@ -111,14 +97,9 @@ export function SyncCard() {
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكومبيوتر</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل، كل مرة تفتح التطبيق. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={running} onClick={() => void run()}>
-          <RefreshCw size={14} aria-hidden="true" />{running ? 'بيزامن…' : 'زامن دلوقتي'}
-        </Button>
-        {last ? <span className="text-xs text-muted">{last}</span> : null}
-      </div>
+      {resultLine ? <p className="mt-2 text-xs text-muted">{resultLine}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 

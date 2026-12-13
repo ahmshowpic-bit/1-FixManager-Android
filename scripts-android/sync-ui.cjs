@@ -57,6 +57,8 @@ const CONFLICTS = [
     await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
     const text = () => page.evaluate(() => document.body.innerText);
     if (!(await text()).includes('حاجتين اتغيروا على الجهازين')) throw Error('the count is not in his words');
+    if ((await text()).includes('زامن دلوقتي')) throw Error('the manual sync button is still there');
+    if (!(await text()).includes('كل مرة تفتح التطبيق')) throw Error('the card does not say when the exchange runs');
     if (!(await text()).includes('على الموبايل:') || !(await text()).includes('على الكومبيوتر:')) throw Error('both values are not shown');
     if (!(await text()).includes('250 ج.م')) throw Error('money is not formatted');
     if ((await text()).includes('labor_cost') || (await text()).includes('device_code')) throw Error('a raw column name is shown');
