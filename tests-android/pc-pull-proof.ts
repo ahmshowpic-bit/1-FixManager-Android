@@ -7,7 +7,7 @@
  * The one promise checked everywhere: the live rows only change through apply, and apply takes the safety copy first.
  * Run from the repo root: npx tsx tests-android/pc-pull-proof.ts
  */
-import { decidePull, PULL_GAP_MS, pullDue, pullSetupError, runPull, type PullEvent, type PullFile, type PullPorts } from '../frontend/src/lib/pcPull';
+import { canApplyNow, decidePull, PULL_GAP_MS, pullDue, pullSetupError, runPull, type PullEvent, type PullFile, type PullPorts } from '../frontend/src/lib/pcPull';
 
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); cond ? pass++ : fail++; };
@@ -193,15 +193,15 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('the list holds the imported name and the data was replaced', r.local.some((l) => l.name === header) && r.live() === `pulled:${header}`);
 }
 
-// 14. a file parked mid-session is applied on the next check, not skipped forever
+// 14. a file that could not be applied right away is applied on the next check, not skipped forever
 {
   const pc = driveFile('pc', 14);
   const r = rig({ files: [pc], canApply: false });
   const first = await runPull(r.ports);
-  check('mid-session pull parks the file', first.kind === 'added', JSON.stringify(first));
+  check('a pull that cannot apply right now parks the file', first.kind === 'added', JSON.stringify(first));
   const pending = { name: first.name, createdTime: first.createdTime };
   const again = await runPull(r.ports, 0, pending);
-  check('a parked file still does not replace data while the owner works', again.kind === 'added' && r.live() === LIVE_BEFORE);
+  check('a parked file still does not replace data while applying is impossible', again.kind === 'added' && r.live() === LIVE_BEFORE);
   const downloads = r.calls.filter((c) => c.startsWith('download')).length;
   r.setCanApply(true);
   const done = await runPull(r.ports, 0, pending);
@@ -210,7 +210,14 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('the safety copy is still taken first', order(r.calls, 'safety', 'replace'));
 }
 
-// 15. the setup accepts exactly what the computer backup itself accepts
+// 15. what may hold a replacement back: a backup already running, or the screen being off. Nothing else.
+{
+  check('a running backup holds the replacement back', !canApplyNow({ driveJobBusy: true, visible: true }));
+  check('an off-screen app holds it back', !canApplyNow({ driveJobBusy: false, visible: false }));
+  check('an idle visible app lets it through, even after earlier writes this session', canApplyNow({ driveJobBusy: false, visible: true }));
+}
+
+// 16. the setup accepts exactly what the computer backup itself accepts
 {
   check('a 4-digit computer password is accepted', pullSetupError('1234') === null);
   check('a leading-zero 4-digit password is accepted', pullSetupError('0123') === null);
@@ -218,7 +225,7 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('only an empty field is refused, in the app\'s own words', pullSetupError('') === 'كلمة المرور مطلوبة' && pullSetupError('   ') === 'كلمة المرور مطلوبة');
 }
 
-// 16. the rules themselves
+// 17. the rules themselves
 {
   const old = driveFile('pc', 6), mid = driveFile('pc', 10), fresh = driveFile('pc', 14);
   check('picks the newest missing computer backup', decidePull([old, mid, fresh], [mid.localName], true).target?.id === fresh.id);

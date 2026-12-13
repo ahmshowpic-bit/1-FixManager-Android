@@ -2,20 +2,19 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { settingsApi } from '@/api/settings';
-import { onWriteSuccess } from '@/api/client';
 import { DriveBackup, readDownloaded } from './driveBackup';
 import { driveJobBusy } from './driveJob';
 import { SecretStore } from './secretStore';
-import { pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
+import { canApplyNow, pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
 
 /**
  * The phone side of «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the switch (device-local, never inside a backup), the one
  * secret it needs (the computer backup's password, which also protects the safety copy), the real ports for
  * {@link runPull}, and the moments a pull is attempted (app opened / back to the screen, and the owner switching it on).
  *
- * Replacing the live data only happens on a clean app session: the moment anything is written this session the pull
- * still downloads the backup into the list but never applies it. A safety copy of the live data is taken first, so a
- * wrong pull is undone by restoring it from the same list.
+ * The switch is the consent: a newer computer backup is applied as soon as one is found (app open or resume), with a
+ * safety copy of the live data taken first, so a wrong pull is undone by restoring that copy from the same list. Only a
+ * backup already uploading, or the app being off screen, holds it back; a parked file is applied on the next open.
  */
 export interface PullState { on: boolean; lastTryAt: number; lastAdded: string; newestPcAt: number; lastApplied: string; safetyCopy: string; pendingName: string; pendingAt: string }
 const KEY = 'fm.pcPull.v1';
@@ -78,9 +77,7 @@ export const pcPullBusy = (): boolean => pulling;
 export const subscribePcPull = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const usePcPull = (): boolean => useSyncExternalStore(subscribePcPull, pcPullBusy, pcPullBusy);
 
-/** Anything written since the app opened means the owner is working: a pull may add the file, never replace the data. */
-let wroteThisSession = false;
-const canApply = (): boolean => !wroteThisSession && !driveJobBusy() && (typeof document === 'undefined' || document.visibilityState === 'visible');
+const canApply = (): boolean => canApplyNow({ driveJobBusy: driveJobBusy(), visible: typeof document === 'undefined' || document.visibilityState === 'visible' });
 
 /**
  * One attempt. Returns null when there was nothing to do (switch off, no Drive link, a backup already running, or a pull
@@ -121,7 +118,6 @@ let installed = false;
 /** App opened / came back to the screen: try a pull if the switch is on and the last check is old enough. */
 export function installPcPull(onDone: () => void): void {
   if (installed) return; installed = true;
-  onWriteSuccess((_m, url) => { if (!url.startsWith('/settings/backups')) wroteThisSession = true; });
   // a parked file is retried on every open (it costs no network until it is applied); otherwise the 6-hour gap applies
   const check = () => { const s = loadPull(); if (s.pendingName || pullDue(s, Date.now())) void pullNow(onDone); };
   document.addEventListener('visibilitychange', check);

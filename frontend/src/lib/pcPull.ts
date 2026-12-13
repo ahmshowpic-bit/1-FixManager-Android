@@ -4,11 +4,10 @@
  * mid-pull, a wrong computer password, an apply that cannot run because the owner is working) without a phone, a Google
  * account or a database.
  *
- * What a pull does when the switch is on: download one computer backup, add it to the app's list, and — only when it is
- * strictly newer than the newest computer copy this phone already has and nothing was written in this session — take a
- * safety copy of the live data and then replace the live data with the pulled backup. The safety copy stays in the same
- * list, so a wrong pull can be undone from the same screen. Every exit path removes the downloaded file from the private
- * cache.
+ * What a pull does when the switch is on: download the newest computer backup that is strictly newer than the newest one
+ * this phone already holds, take a safety copy of the live data, then replace the live data with the pulled backup. The
+ * switch is the consent; the safety copy stays in the same list, so a wrong pull is undone from the same screen. Every
+ * exit path removes the downloaded file from the private cache.
  *
  * Two rules learned the hard way. The app names an imported file from the backup's own header, which is NOT the Drive
  * name minus its platform prefix (the upload time differs from the time the backup was made), so everything downstream
@@ -31,6 +30,13 @@ export const PULL_GAP_MS = 6 * 3_600_000;
 /** The switch state kept on the phone (never inside a backup). `newestPcAt` remembers the newest computer backup this
  *  phone has already held, so a copy the owner deleted from the list is not pulled back on the next check. */
 export interface PullSwitch { on: boolean; lastTryAt: number; newestPcAt: number }
+/**
+ * Whether a replacement may start right now. The owner's switch is the consent, so having written something earlier in
+ * this session is NOT a reason to refuse: opening the app is what lands the backup. Only two things hold it back — a
+ * backup upload in flight (one Drive job at a time) and the app not being on screen.
+ */
+export const canApplyNow = (s: { driveJobBusy: boolean; visible: boolean }): boolean => !s.driveJobBusy && s.visible;
+
 /** Should an app-open / resume check try a pull now? A clock moved backwards counts as due. */
 export const pullDue = (s: PullSwitch, now: number): boolean => { const since = now - s.lastTryAt; return s.on && (since >= PULL_GAP_MS || since < 0); };
 
@@ -88,7 +94,7 @@ export interface PullPorts {
   discard(cachePath?: string): Promise<void>;
   /** Adds the file to the backup list and returns the name it was stored under (from the file's own header). */
   importFile(name: string, bytes: Uint8Array): Promise<{ name: string }>;
-  /** True only when replacing the live data is safe right now: nothing written this session, no other job running. */
+  /** True when a replacement may start now: no backup is running and the screen is on (see {@link canApplyNow}). */
   canApply(): boolean;
   /** Checks the pulled file's password, takes a safety copy of the live data, then replaces it. Throws on any failure. */
   apply(name: string): Promise<{ safetyCopy: string }>;

@@ -24,7 +24,7 @@ import { setKeys, useBackups } from '../hooks/useSettings';
 function pullText(e: PullEvent | null): string | null {
   if (!e) return null;
   if (e.kind === 'applied') return `اتطبقت نسخة الكمبيوتر على بياناتك. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${e.safetyCopy}، تقدر ترجّعها من هنا.`;
-  if (e.kind === 'added') return 'نزلت نسخة الكمبيوتر للقايمة. ما اتطبقتش لأن فيه شغل بدأ على التطبيق؛ هتتطبق أول ما تفتحه.';
+  if (e.kind === 'added') return 'نزلت نسخة الكمبيوتر للقايمة. ما اتطبقتش دلوقتي لأن فيه نسخة بتترفع؛ هتتطبق أول ما تفتح التطبيق.';
   if (e.kind === 'kept') return `نزلت للقايمة بس ما اتطبقتش، وبياناتك زي ما هي. ${e.message}`;
   if (e.kind === 'exists') return 'أحدث نسخة من الكمبيوتر موجودة عندك بالفعل.';
   if (e.kind === 'cancelled') return 'اتوقف جلب نسخة الكمبيوتر، وما اتغيّرش أي بيانات.';
@@ -179,7 +179,7 @@ export function DriveBackupCard() {
               <button type="button" role="switch" aria-checked={pullOn} aria-label="جلب نسخة الكمبيوتر تلقائيًا" onClick={() => void togglePull()}
                 className={`relative h-7 w-12 rounded-full transition-colors ${pullOn ? 'bg-primary' : 'bg-border'}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${pullOn ? 'end-0.5' : 'start-0.5'}`} /></button>
             </div>
-            <p className="text-xs leading-6 text-muted">{pullOn ? 'مفعّل. أول ما تفتح التطبيق ويلاقي نسخة أحدث من الكمبيوتر: ينزّلها، ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور، وبعدها يبدّل بياناتك بالنسخة. نسخة الأمان تفضل في القايمة تحت تقدر ترجّعها. مش بيشتغل وأنت في نص شغل أو عملية حفظ.' : 'متوقف. لو فعّلته، التطبيق ينزّل أحدث نسخة من الكمبيوتر ويطبّقها على بياناتك أول ما تفتحه، بعد ما ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور تقدر ترجّعها من نفس القايمة.'}</p>
+            <p className="text-xs leading-6 text-muted">{pullOn ? 'مفعّل. أول ما تفتح التطبيق ويلاقي نسخة أحدث من الكمبيوتر: ينزّلها، ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور، وبعدها يبدّل بياناتك بالنسخة ويحمّل التطبيق من جديد. نسخة الأمان تفضل في القايمة تحت تقدر ترجّعها. مش بيبدأ إلا لو مفيش نسخة بتترفع في اللحظة دي.' : 'متوقف. لو فعّلته، التطبيق ينزّل أحدث نسخة من الكمبيوتر ويطبّقها على بياناتك أول ما تفتحه، بعد ما ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور تقدر ترجّعها من نفس القايمة.'}</p>
             {pullAsk && (
               <div className="space-y-2" data-pull-ask>
                 <p className="rounded-lg bg-warning-soft p-2 text-xs leading-6 text-warning">لما تفعّله، التطبيق يحفظ كلمة مرور نسخة الكمبيوتر على التليفون عشان ينزّلها ويطبّقها لوحده، وبيعمل نسخة أمان من بياناتك الحالية بنفس كلمة المرور قبل أي تبديل.</p>
