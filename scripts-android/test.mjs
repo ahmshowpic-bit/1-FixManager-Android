@@ -13,6 +13,7 @@ for (const test of ['drawer-protection-proof', 'capital-setting-proof', 'invento
 run('../tests-android/backup-v2-proof.ts', root + 'backend');
 run('../tests-android/backup-v3-proof.ts', root + 'backend');
 run('../tests-android/sync-foundation-proof.ts', root + 'backend');
+run('../tests-android/safety-restore-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';

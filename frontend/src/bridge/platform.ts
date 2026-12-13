@@ -10,6 +10,8 @@ import { migrateAsync, parseMigrationFile, type AsyncMigrationFile } from '../..
 import { makeDeviceIdAsync } from '../../../backend/src/core/license/licenseWeb';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { CapacitorADb } from './capacitorDb';
+import { registerPlugin } from '@capacitor/core';
+import { swapInSafetyCopy } from './safetyRestore';
 import { safetyCopiesToPrune, takeSafetyCopy } from '../../../backend/src/core/database/safetyCopy';
 import { configureBridge, handleApi, type BridgePlatform } from './runtime';
 
@@ -25,8 +27,10 @@ async function loadMigrations(): Promise<AsyncMigrationFile[]> {
 }
 
 let dbPromise: Promise<CapacitorADb> | null = null;
+const openDb = (): Promise<CapacitorADb> => (dbPromise ??= CapacitorADb.open().catch((e) => { dbPromise = null; throw e; }));
 
 const SAFETY_DIR = 'premigration';
+const DB_RECOVERY = registerPlugin<{ replace(d: { dbPath: string; copyPath: string }): Promise<{ restored: boolean; bytes?: number }> }>('DatabaseRecovery');
 
 /** Absolute path of the app's files directory (where the pre-migration copies live). */
 async function dataDirPath(): Promise<string> {
@@ -48,11 +52,38 @@ async function safetyCopyBeforeMigration(db: ADb, pending: AsyncMigrationFile[])
   for (const name of safetyCopiesToPrune(names)) await Filesystem.deleteFile({ path: `${SAFETY_DIR}/${name}`, directory: Directory.Data }).catch(() => undefined);
 }
 
+/** The pre-migration safety copies on this device, newest first. */
+export async function listSafetyCopies(): Promise<string[]> {
+  const r = await Filesystem.readdir({ path: SAFETY_DIR, directory: Directory.Data }).catch(() => ({ files: [] as { name: string }[] }));
+  return r.files.map((f) => f.name).filter((n) => n.startsWith('pre-migration-') && n.endsWith('.db')).sort().reverse();
+}
+
+/**
+ * Puts a pre-migration safety copy back as the live database: close the connection, let the native side swap the
+ * file (it carries this device's own key, so nothing is re-keyed), reopen. The caller reloads the app afterwards.
+ */
+export async function restoreSafetyCopy(name: string): Promise<{ bytes: number }> {
+  if (!/^pre-migration-v\d+-to-v\d+-[0-9T-]+\.db$/.test(name)) throw new Error('BAD_NAME');
+  const rel = `${SAFETY_DIR}/${name}`;
+  const abs = `${await dataDirPath()}/${rel}`;
+  return swapInSafetyCopy({
+    liveDbPath: async () => {
+      const db = await openDb();
+      const rows = await db.all<{ name: string; file: string }>('PRAGMA database_list');
+      return rows.find((r) => r.name === 'main')?.file ?? '';
+    },
+    copyExists: async () => (await Filesystem.stat({ path: rel, directory: Directory.Data }).catch(() => null)) !== null,
+    closeDatabase: async () => { const db = await openDb(); await db.close(); dbPromise = null; },
+    replace: (a) => DB_RECOVERY.replace(a),
+    reopenDatabase: async () => { await openDb(); },
+  }, abs);
+}
+
 export function initAndroidBridge(): void {
   const platform: BridgePlatform = {
     syncRepairReminders: (repairs) => PhoneFeatures.syncRepairReminders({repairs}),
     invalidateReminders: () => PhoneFeatures.invalidateReminders(),
-    openDb: () => (dbPromise ??= CapacitorADb.open().catch((error) => { dbPromise = null; throw error; })),
+    openDb,
     migrate: async (db: ADb) => {
       const files = await loadMigrations();
       const fts5Trigram = await CapacitorADb.probeFts5Trigram(db);
