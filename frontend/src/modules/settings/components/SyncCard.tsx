@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
-import { lastSyncResult } from '@/lib/syncAutoRun';
+import { lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -61,6 +61,7 @@ export function SyncCard() {
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const last = lastSyncResult();
+  const errorLine = lastSyncError();
   const resultLine = last
     ? last.sent === 0 && last.received === 0 && last.updated === 0
       ? 'آخر مرة فتحت التطبيق: مفيش جديد على الجهازين'
@@ -100,6 +101,7 @@ export function SyncCard() {
         التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل، كل مرة تفتح التطبيق. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
       {resultLine ? <p className="mt-2 text-xs text-muted">{resultLine}</p> : null}
+      {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مرة فتحت التطبيق: {errorLine}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 

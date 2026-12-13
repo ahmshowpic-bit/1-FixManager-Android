@@ -697,8 +697,8 @@ DEVICE CODE PREFIXES = "DV" (legacy), "MB" (Android), "PC" (Windows)
 4. **A restore does not change the journal instance.** Restoring a backup replaces the database; if the restored copy
    carries the same `sync_state.instance`, an ack from before the restore can still be applied to it. A fresh install or
    reinstall gets a new instance and old acks are ignored (fixture F).
-5. **Batch limits.** 500 journal entries per exchange and a 4 MiB file cap. A packet that would exceed 4 MiB fails to
-   upload (the changes stay pending and are retried); the packet is not split by size.
+5. **Batch limits.** 500 journal entries per exchange and a 4 MiB byte cap. A batch over the cap is cut by whole journal
+   entries (never inside a row's dependencies); a single row larger than the cap fails loudly and nothing is uploaded.
 6. **No delete application, no journal pruning** (sections 0 and 11).
 
 ## 15. Worked example: one exchange, end to end

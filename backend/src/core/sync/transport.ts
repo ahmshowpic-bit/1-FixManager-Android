@@ -40,6 +40,22 @@ export interface SyncSummary {
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+
+/** The Drive writer refuses a body over this; a packet is never built larger than it. */
+export const PACKET_MAX_BYTES = 4 * 1024 * 1024;
+
+const encodedBytes = (s: string): number => new TextEncoder().encode(s).length;
+
+/**
+ * A row (with the rows it needs) that cannot fit in one packet at all. Thrown instead of sending a packet that leaves a
+ * row without its parent, and instead of stalling silently forever: the run reports it and the owner sees it.
+ */
+export class PacketTooLargeError extends Error {
+  constructor(readonly detail: { tbl: string; rowId: number; bytes: number; cap: number }) {
+    super('PACKET_TOO_LARGE');
+    this.name = 'PacketTooLargeError';
+  }
+}
 const SYNCED = new Set<string>(MERGE_ORDER);
 
 /** Tables this device keeps to itself (settings, activity log, photos) are never shipped. */
@@ -53,16 +69,67 @@ const ackName = (device: string): string => `sync/ack-${device}.json`;
  * one hop at a time so a repair arrives with its customer and an item with its category, which is what lets the other
  * device rewrite the references instead of holding the row aside.
  */
-export async function buildPacket(db: ADb, device: string, limit = 500): Promise<SyncPacket | null> {
-  const entries = await pendingChanges(db, limit);
+export async function buildPacket(db: ADb, device: string, opts: { limit?: number; maxBytes?: number } = {}): Promise<SyncPacket | null> {
+  const entries = await pendingChanges(db, opts.limit ?? 500);
   if (!entries.length) return null;
   const instance = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance
     ?? 'unknown';
-  const throughSeq = entries.reduce((max, e) => Math.max(max, e.seq), 0);
+  const cap = opts.maxBytes ?? PACKET_MAX_BYTES;
+
+  // A packet is a PREFIX of the pending journal, and a row always travels with the rows it points at. So a packet that
+  // would be too large is made smaller by dropping whole entries from its END, never by dropping a parent: the batch is
+  // rebuilt for a shorter prefix until it fits. `throughSeq` is the last entry of the prefix that was actually kept.
+  let keep = entries.length;
+  for (;;) {
+    const kept = entries.slice(0, keep);
+    const built = await collectRows(db, kept);
+    const packet: SyncPacket = {
+      v: 1, device, instance, at: new Date().toISOString(),
+      throughSeq: kept[kept.length - 1]!.seq, rows: built.rows, deletes: built.deletes,
+    };
+    if (encodedBytes(JSON.stringify(packet)) <= cap) return packet;
+    if (keep === 1) {
+      // One entry, with everything it needs, is already over the cap. Sending part of it would apply a row without its
+      // parent, and retrying would stall forever: fail loudly and name the row.
+      const biggest = biggestRow(built.rows, built.deletes, cap);
+      throw new PacketTooLargeError(biggest);
+    }
+    keep = Math.max(1, Math.min(keep - 1, Math.floor(keep * 0.8)));
+  }
+}
+
+/** The row that is most responsible for a batch not fitting, so the message can name it. */
+function biggestRow(rows: SyncPacket['rows'], deletes: SyncPacket['deletes'], cap: number): { tbl: string; rowId: number; bytes: number; cap: number } {
+  let worst = { tbl: deletes[0]?.tbl ?? 'unknown', rowId: deletes[0]?.rowId ?? 0, bytes: 0, cap };
+  for (const [tbl, list] of Object.entries(rows)) {
+    for (const row of list ?? []) {
+      const bytes = encodedBytes(JSON.stringify(row));
+      if (bytes > worst.bytes) worst = { tbl, rowId: Number(row.id), bytes, cap };
+    }
+  }
+  return worst;
+}
+
+/** The rows a batch needs: the entries themselves, plus every row they point at, followed one hop at a time. */
+async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; rowId: number }>): Promise<{ rows: SyncPacket['rows']; deletes: SyncPacket['deletes'] }> {
   const rows = new Map<string, Map<number, Row>>();
   const deletes: SyncPacket['deletes'] = [];
   const seen = new Set<string>();
   const queue: Array<{ tbl: string; rowId: number }> = entries.map((e) => ({ tbl: e.tbl, rowId: e.rowId }));
+  // A row the other device already acknowledged does not have to travel again just because a new row points at it.
+  // That keeps a large parent from making every later packet too big; if the other side ever lost its copy, the child
+  // arrives as a missing reference and becomes a question rather than a silent loss.
+  const delivered = async (tbl: string, rowId: number): Promise<boolean> => {
+    const r = await db.get<{ sent: number; pending: number }>(
+      `SELECT SUM(CASE WHEN sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,
+              SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending
+       FROM change_log WHERE tbl = ? AND row_id = ?`, tbl, rowId);
+    return (r?.sent ?? 0) > 0 && (r?.pending ?? 0) === 0;
+  };
+  const need = async (tbl: string, rowId: number): Promise<void> => {
+    if (await delivered(tbl, rowId)) return;
+    queue.push({ tbl, rowId });
+  };
 
   while (queue.length) {
     const next = queue.shift()!;
@@ -83,13 +150,13 @@ export async function buildPacket(db: ADb, device: string, limit = 500): Promise
       next.tbl, next.rowId, snapshotOf(row));
     for (const fk of await db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list(${quote(next.tbl)})`)) {
       const value = row[fk.from];
-      if (value !== null && value !== undefined && SYNCED.has(fk.table)) queue.push({ tbl: fk.table, rowId: Number(value) });
+      if (value !== null && value !== undefined && SYNCED.has(fk.table)) await need(fk.table, Number(value));
     }
     const poly = POLYMORPHIC[next.tbl];
     if (poly) {
       const target = poly.tables[String(row[poly.typeColumn] ?? '')];
       const value = row.ref_id;
-      if (target && value !== null && value !== undefined) queue.push({ tbl: target, rowId: Number(value) });
+      if (target && value !== null && value !== undefined) await need(target, Number(value));
     }
   }
 
@@ -98,7 +165,7 @@ export async function buildPacket(db: ADb, device: string, limit = 500): Promise
     const found = rows.get(tbl);
     if (found?.size) out[tbl] = [...found.values()];
   }
-  return { v: 1, device, instance, at: new Date().toISOString(), throughSeq, rows: out, deletes };
+  return { rows: out, deletes };
 }
 
 /**
@@ -119,7 +186,7 @@ export async function applyPacket(db: ADb, packet: SyncPacket): Promise<MergeRes
  * One exchange with the other device: take its ack, apply its packet, ack it back, then leave this device's packet for
  * it. Safe to run as often as you like; running it twice in a row sends nothing the second time.
  */
-export async function syncOnce(db: ADb, opts: { device: string; peer: string; store: PacketStore }): Promise<SyncSummary> {
+export async function syncOnce(db: ADb, opts: { device: string; peer: string; store: PacketStore; maxBytes?: number }): Promise<SyncSummary> {
   const { device, peer, store } = opts;
   const summary: SyncSummary = { sent: 0, deletes: 0, applied: null, acknowledged: 0, packet: null };
 
@@ -146,7 +213,7 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   }
 
   // 3. leave our own packet for it
-  const mine = await buildPacket(db, device);
+  const mine = await buildPacket(db, device, { maxBytes: opts.maxBytes });
   if (mine) {
     await store.put(packetName(device), JSON.stringify(mine));
     summary.packet = mine;

@@ -97,13 +97,21 @@ Other direction, ack lost instead: the computer applied 42 and wrote its ack, th
 later, older-content write (possible if the phone's own upload of an ack for the other direction raced). The phone sees a
 lower `throughSeq`, marks fewer entries sent, and re-sends the rest. Re-sending is a no-op on the other side.
 
-### 1.5 Splitting by encoded size at 4 MiB
+### 1.5 Splitting by encoded size at 4 MiB — IMPLEMENTED AND TESTED (phone)
 
-**NOT IMPLEMENTED.** Today the phone caps at 500 journal entries per packet and rejects a body over 4 MiB when writing
-to Drive; a packet that exceeds it fails to upload, the entries stay pending, and the next exchange tries again with the
-same content — a permanent stall for that batch.
+The phone now builds a packet against a byte cap (4 MiB, `PACKET_MAX_BYTES`) and cuts it by **whole journal entries from
+the end** until it fits, so a packet is always a prefix of the pending journal and a row always travels with the rows it
+points at (`tests-android/split-proof.ts`, 17 checks):
 
-The rule the Windows side should implement (and the phone needs next):
+* the batch is rebuilt for a shorter prefix, never by dropping a parent (`b`: every repair in the capped packet carries
+  its customer in the same packet);
+* `throughSeq` becomes the last entry of the prefix that was kept, so the ack covers exactly what was sent;
+* a parent the other device already acknowledged is not re-sent, so a large parent cannot make every later packet too
+  big (`c`: the later packet carries the repair only, and it still lands);
+* a row that can never fit **throws** `PACKET_TOO_LARGE` naming the table, the row and the cap, nothing is uploaded, the
+  work stays pending, and the app shows it instead of failing silently (`d`).
+
+The rule, for parity:
 
 1. Build the batch as today (prefix of pending, ≤500 entries) and encode it.
 2. While the encoded size > 4 MiB, drop **whole rows from the tail** (highest `seq` first, and any row that only that
@@ -408,7 +416,6 @@ passes, it stays an open question and nothing needs changing.
 
 | # | item | kind |
 | --- | --- | --- |
-| 1 | no packet splitting by encoded size; a >4 MiB batch stalls | prototype gap |
 | 2 | a rejected row (`no id`, `mapped row is gone`) is shown once but not stored | prototype gap |
 | 3 | a restore keeps the journal `instance`; `id_map`/`sync_row` are not per-peer and are not cleared | prototype gap |
 | 4 | packets are not encrypted | prototype gap / product choice |

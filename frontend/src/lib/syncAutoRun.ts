@@ -6,9 +6,12 @@ import { syncApi, type SyncRunResult } from '@/api/sync';
  */
 let ran = false;
 let last: SyncRunResult | null = null;
+let lastError: string | null = null;
 let inFlight: Promise<SyncRunResult | null> | null = null;
 
 export const lastSyncResult = (): SyncRunResult | null => last;
+/** Why the exchange at launch failed, in his words, or null. A silent failure is not acceptable: the card says it. */
+export const lastSyncError = (): string | null => lastError;
 
 /** Runs once per launch; later calls return the same promise. Never throws: a failed exchange must not break startup. */
 export function runSyncOnOpen(): Promise<SyncRunResult | null> {
@@ -17,8 +20,8 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   ran = true;
   inFlight = syncApi
     .run()
-    .then((r) => { last = r; return r; })
-    .catch(() => null)
+    .then((r) => { last = r; lastError = null; return r; })
+    .catch((e: unknown) => { lastError = e instanceof Error ? e.message : 'تعذّرت المزامنة مع الكومبيوتر'; return null; })
     .finally(() => { inFlight = null; });
   return inFlight;
 }

@@ -9,6 +9,7 @@ import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { openConflictCount, openConflicts, openNoticeCount, openNotices, resolveConflict, resolveNotice } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
+import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
 /** The row a question is about, in his words: «جهاز PC-0001», «عميل: محمد». */
@@ -45,6 +46,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
     try {
       summary = await exchangeOnce(db, mine);
     } catch (e) {
+      if (e instanceof PacketTooLargeError) {
+        // a row that can never fit: say so plainly, and say that nothing was sent
+        throw new AppError('INTERNAL_ERROR',
+          'فيه حاجة واحدة في البيانات أكبر من الحد المسموح للمزامنة، فمفيش حاجة اتبعتت النهاردة. بياناتك زي ما هي.', 422);
+      }
       throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّرت المزامنة مع الكومبيوتر. بياناتك على الجهاز لم تتغير.'), 422);
     }
     const applied = summary.applied;
