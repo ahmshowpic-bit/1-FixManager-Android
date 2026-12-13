@@ -28,14 +28,14 @@ const { boot, chrome } = require('./lib/harness.cjs');
     assert.ok(before >= 1, 'the home screen loads its dashboard');
 
     const drag = (fromY, toY) => page.evaluate(([a, b]) => {
-      const root = document.querySelector('[data-pull-indicator]').parentElement;
+      const root = document.querySelector('[data-home-root]');
       const touch = (y) => new Touch({ identifier: 1, target: root, clientX: 195, clientY: y, pageX: 195, pageY: y, screenX: 195, screenY: y });
       const fire = (type, y) => root.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: [touch(y)], targetTouches: [touch(y)], changedTouches: [touch(y)] }));
       fire('touchstart', a);
       fire('touchmove', b);
     }, [fromY, toY]);
     const release = () => page.evaluate(() => {
-      const root = document.querySelector('[data-pull-indicator]').parentElement;
+      const root = document.querySelector('[data-home-root]');
       root.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [] }));
     });
 

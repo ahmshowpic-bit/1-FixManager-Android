@@ -79,7 +79,17 @@ export function HomePage() {
   const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered + r.failed === 0;
 
   return (
-    <div ref={pull.rootRef} className={cn('relative space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
+    <>
+      {/* Floats over the top of the screen (the page below is translated down), so it never shifts the heading row. */}
+      <div data-pull-indicator style={{ height: pull.distance }} aria-hidden={pull.distance === 0} className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center overflow-hidden">
+        {pull.distance > 0 && (
+          <span role="status" className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-muted shadow">
+            <RefreshCw size={14} className={pull.busy ? 'animate-spin text-primary' : pull.armed ? 'text-primary' : ''} />
+            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'سيب للتحديث' : 'اسحب للتحديث'}
+          </span>
+        )}
+      </div>
+      <div ref={pull.rootRef} data-home-root style={pull.distance ? { transform: `translateY(${pull.distance}px)` } : undefined} className={cn('space-y-5 transition-transform', q.isPlaceholderData && 'opacity-60')}>
       <div className="space-y-2">
       {/* The heading row: الرئيسية on the right, the app name once at the far end of the same line. */}
       <div className="flex items-baseline justify-between gap-2">
@@ -203,16 +213,7 @@ export function HomePage() {
           </div>
         )}
       </Section>
-
-      {/* The swipe indicator floats over the top of the page, so it never shifts the heading row the shell proof pins. */}
-      <div data-pull-indicator style={{ height: pull.distance }} aria-hidden={pull.distance === 0} className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-end justify-center overflow-hidden">
-        {pull.distance > 0 && (
-          <span role="status" className="mb-1 flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-muted shadow">
-            <RefreshCw size={14} className={pull.busy ? 'animate-spin text-primary' : pull.armed ? 'text-primary' : ''} />
-            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'سيب للتحديث' : 'اسحب للتحديث'}
-          </span>
-        )}
       </div>
-    </div>
+    </>
   );
 }
