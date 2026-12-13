@@ -1,6 +1,7 @@
 # Fix Manager — device-to-device sync: compatibility specification
 
-Version of this document: 1 (covers schema migrations 001–025, phone commit `54f37e6` on branch `onboarding`).
+Version of this document: 2 (§10.5 corrected: the shared OAuth client is unverified and is not a requirement).
+Covers schema migrations 001–025, phone commit `8f54368` on branch `onboarding`.
 
 This is a specification for a second implementation (Windows) that must exchange data with the phone app.
 It describes exactly what the phone side does today. Everything marked **proven** is covered by an automated
@@ -524,18 +525,26 @@ It means: "every journal entry of yours with `seq <= 42` is applied here". The s
   `appProperties.format = "msbak-v2"|"msbak-v3"` and the name pattern `(android|pc)-backup-<timestamp>.msbak`.
   **Sync files must never match the backup name pattern**, so a user can never restore one as a backup.
 
-### 10.5 Google project / OAuth setup that both sides must share
+### 10.5 Google project / OAuth setup
 
 * Scope: `https://www.googleapis.com/auth/drive.appdata` only. No other scope is requested.
-* **`appDataFolder` is scoped to the OAuth client (the application), not to the user.** Two different OAuth client IDs
-  cannot see each other's app data files even for the same Google account. Therefore the Windows app **must use the same
-  OAuth client ID as the phone app** (same Google Cloud project). Obtain that client ID from the project owner through
-  your own channel; it is deliberately not in this document, and no client secret, refresh token or access token may be
-  written into this document or into any repository file.
+* **Cross-device visibility already works in the shipped product.** A backup written by the PC appears on the phone and
+  restores there, and a backup written by the phone appears on the PC and restores there. Both apps already read and
+  write the same `appDataFolder` of the same Google account, so the current arrangement already produces a shared view of
+  files in that folder, including the sync files described above (same folder, same account, same naming rules).
+* **What the Windows side must do:** verify that its current client setup still produces that shared view for
+  `appDataFolder` — write a file from one app, list it from the other — and **preserve its own current client setup**
+  rather than adopting the phone's. Do not change the OAuth client, the Google Cloud project or the requested scope as
+  part of this work.
+* **Unverified, and not a rule:** whether Google requires the two apps to share one OAuth client for `appDataFolder`
+  visibility. Our reading of Google's documentation suggests app data may be scoped per client, but the cross-device
+  restores above show the current arrangement working, so the requirement is not established either way. Treat it as an
+  open question to settle by the verification above.
 * The phone keeps the access token in native code; the web layer never sees it. A Windows implementation should do the
   same (token in the native layer, JSON body handed to the sync engine).
 * On the phone, the account link is an explicit user action and is only cleared by the user's own "disconnect". A Google
-  consent prompt (`401`/`NEEDS_CONSENT`) must never be treated as "not linked".
+  consent prompt (`401` / `NEEDS_CONSENT`) must never be treated as "not linked".
+* No client ID, client secret, refresh token or access token belongs in this document or in any repository file.
 
 ---
 
@@ -563,8 +572,9 @@ undelivered entries are never pruned). **Not wired yet on the phone** (section 0
 4. **Baselines.** The `sync_row` snapshot discipline, including recording a baseline when publishing. Without it every
    incoming change to a never-published row becomes a conflict.
 5. **Renumbering.** Section 5, including the display rule and the "storage number is local" rule on the `remote` choice.
-6. **Drive transport.** Section 10.4 and 10.5: same file names, same `appProperties`, replace-in-place, same OAuth
-   client. The phone's own Drive methods are uncompiled Java — validate with a real exchange before relying on them.
+6. **Drive transport.** Section 10.4 and 10.5: same file names, same `appProperties`, replace-in-place, and the client
+   setup that already gives both apps a shared view of `appDataFolder` (verify it, keep your own). The phone's own Drive
+   methods are uncompiled Java — validate with a real exchange before relying on them.
 7. **Conflict answers.** The three choices with exactly the effects in section 9. A Windows UI that silently picks a side
    would violate the product rule this whole design exists to protect.
 8. **Deletes.** Keep reporting, do not apply, until the owner decides how deletes should travel.
