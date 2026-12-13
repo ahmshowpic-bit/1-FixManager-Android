@@ -21,7 +21,15 @@ const passwordOf = (req: { body: unknown }): string => {
 };
 const unb64 = (s: string): Uint8Array => { const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
 
-export function createAndroidBackupRouter(service: AndroidBackupService, containerSettings: MiniRouter): MiniRouter {
+/** What the Settings screen needs from the pre-migration safety copies (see platform.ts). */
+export interface SafetyCopyPort {
+  list(): Promise<Array<{ name: string; size: number; createdAt: string }>>;
+  restore(name: string): Promise<{ bytes: number }>;
+}
+
+const SAFETY_NAME = /^pre-migration-v\d+-to-v\d+-[0-9T-]+\.db$/;
+
+export function createAndroidBackupRouter(service: AndroidBackupService, containerSettings: MiniRouter, safetyCopies?: SafetyCopyPort): MiniRouter {
   const r = new MiniRouter();
   const rooted = new MiniRouter();
   rooted.use('/settings', containerSettings as never);
@@ -42,6 +50,17 @@ export function createAndroidBackupRouter(service: AndroidBackupService, contain
     res.status(inner.status).json(body);
   });
   r.get('/backups', async (_req: MiniRequest, res: MiniResponse) => { res.json({ success: true, data: await service.list() }); });
+  // Pre-migration safety copies: the manager can see them and put one back without a computer.
+  r.get('/safety-copies', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: safetyCopies ? await safetyCopies.list() : [] });
+  });
+  r.post('/safety-copies/restore', async (req: MiniRequest, res: MiniResponse) => {
+    const name = bodyOf(req).name;
+    if (typeof name !== 'string' || !SAFETY_NAME.test(name)) throw new AppError('VALIDATION_ERROR', 'اسم النسخة غير صالح', 422);
+    if (!safetyCopies) throw new AppError('VALIDATION_ERROR', 'الاسترجاع غير متاح في هذا الوضع', 422);
+    const out = await safetyCopies.restore(name);
+    res.json({ success: true, data: { restored: true, ...out } });
+  });
   r.post('/backups', async (req: MiniRequest, res: MiniResponse) => {
     const created = await service.create(passwordOf(req));
     res.status(201).json({ success: true, data: created });

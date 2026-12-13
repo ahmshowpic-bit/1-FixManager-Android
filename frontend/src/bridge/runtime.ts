@@ -37,6 +37,8 @@ export interface BridgePlatform {
   nowIso(): string;
   /** Absolute filesystem path of the app cache dir (no file:// prefix): scratch space for backup ATTACH. */
   cacheDirPath(): Promise<string>;
+  /** Pre-migration safety copies on this device (Settings screen): list them, put one back. */
+  safetyCopies?: { list(): Promise<Array<{ name: string; size: number; createdAt: string }>>; restore(name: string): Promise<{ bytes: number }> };
 }
 
 export interface BridgeReply { status: number; body: unknown; headers: Record<string, string> }
@@ -94,7 +96,7 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   const backupService = new AndroidBackupService(db, await platform.cacheDirPath(), idBase);
   const settingsRouter = container.routers['/settings'] as unknown as MiniRouter;
   api.use('/settings', container.staffGuard as never);
-  api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter) as never);
+  api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter, platform.safetyCopies) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);

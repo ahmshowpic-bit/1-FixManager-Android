@@ -35,6 +35,9 @@ export const settingsApi = {
   staffUpdate: async (id: number, b: { name?: string; pin?: string; active?: boolean }) => (await request<TechnicianInfo>({ method: 'PUT', url: `/settings/staff/${id}`, data: b })).data,
   activity: async (actor?: string) => (await request<ActivityRow[]>({ method: 'GET', url: '/settings/staff/activity', params: { limit: 50, ...(actor ? { actor } : {}) } })).data,
   backups: async () => (await request<BackupInfo[]>({ method: 'GET', url: '/settings/backups' })).data,
+  /** Phone only: the encrypted copies the app takes before a schema migration. */
+  safetyCopies: async () => (await request<Array<{ name: string; size: number; createdAt: string }>>({ method: 'GET', url: '/settings/safety-copies' })).data,
+  restoreSafetyCopy: async (name: string) => (await request<{ restored: true; bytes: number }>({ method: 'POST', url: '/settings/safety-copies/restore', data: { name, confirm: true }, timeout: 0 })).data,
   createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password } })).data,
   verify: async (name: string, password: string) => (await request<BackupVerification>({ method: 'POST', url: `/settings/backups/${name}/verify`, data: { password }, timeout: 0 })).data,
   same: async (name: string, password: string) => (await request<{ same: boolean; tables: number }>({ method: 'POST', url: `/settings/backups/${name}/same`, data: { password }, timeout: 0 })).data,

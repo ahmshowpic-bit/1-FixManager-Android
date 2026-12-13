@@ -2,6 +2,7 @@ import { PERSONAL_ANDROID, isPhoneBuild } from '@/lib/personalEdition';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { DriveBackupCard } from '../components/DriveBackupCard';
 import { BackupCard } from '../components/BackupCard';
+import { SafetyCopyCard } from '../components/SafetyCopyCard';
 import { LockOptionsCard } from '../components/LockOptionsCard';
 import { PinCard } from '../components/PinCard';
 import { StaffCard } from '../components/StaffCard';
@@ -27,7 +28,7 @@ export function SettingsPage() {
         </div>
         <div className="min-w-0 space-y-3">
           {q.data
-            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} />{(isPhoneBuild()) && <DriveBackupCard />}</>
+            ? <><ShopInfoCard key={`${q.data.shopName}|${q.data.shopPhone}|${q.data.shopAddress}`} settings={q.data} /><BackupCard settings={q.data} />{isPhoneBuild() && <SafetyCopyCard />}{isPhoneBuild() && <DriveBackupCard />}</>
             : loading}
         </div>
       </div>

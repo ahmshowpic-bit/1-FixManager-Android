@@ -52,10 +52,20 @@ async function safetyCopyBeforeMigration(db: ADb, pending: AsyncMigrationFile[])
   for (const name of safetyCopiesToPrune(names)) await Filesystem.deleteFile({ path: `${SAFETY_DIR}/${name}`, directory: Directory.Data }).catch(() => undefined);
 }
 
+export interface SafetyCopyInfo { name: string; size: number; createdAt: string }
+
 /** The pre-migration safety copies on this device, newest first. */
-export async function listSafetyCopies(): Promise<string[]> {
+export async function listSafetyCopies(): Promise<SafetyCopyInfo[]> {
   const r = await Filesystem.readdir({ path: SAFETY_DIR, directory: Directory.Data }).catch(() => ({ files: [] as { name: string }[] }));
-  return r.files.map((f) => f.name).filter((n) => n.startsWith('pre-migration-') && n.endsWith('.db')).sort().reverse();
+  const out: SafetyCopyInfo[] = [];
+  for (const f of r.files) {
+    if (!f.name.startsWith('pre-migration-') || !f.name.endsWith('.db')) continue;
+    try {
+      const st = await Filesystem.stat({ path: `${SAFETY_DIR}/${f.name}`, directory: Directory.Data });
+      out.push({ name: f.name, size: st.size, createdAt: new Date(st.mtime).toISOString() });
+    } catch { /* vanished between readdir and stat */ }
+  }
+  return out.sort((a, b) => b.name.localeCompare(a.name));
 }
 
 /**
@@ -103,6 +113,7 @@ export function initAndroidBridge(): void {
       return decodeURIComponent(uri.replace(/^file:\/\//, ''));
     },
   };
+  platform.safetyCopies = { list: listSafetyCopies, restore: restoreSafetyCopy };
   configureBridge(platform);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void handleApi('GET','/settings',undefined,{}).catch(()=>{});});
 }
