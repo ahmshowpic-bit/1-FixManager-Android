@@ -17,10 +17,10 @@ const driveFile = (platform: 'pc' | 'android', hour: number, name = `backup-2026
   ({ id: `${platform}-${hour}`, localName: name, platform, createdTime: iso(hour), size: 4096 + hour });
 
 const LIVE_BEFORE = 'repairs=3;items=12;ledger=40';
-interface RigOptions { files: PullFile[]; local?: string[]; enabled?: boolean; canApply?: boolean; failDownload?: boolean; failRead?: boolean; wrongPassword?: boolean; failReplace?: boolean }
+interface RigOptions { files: PullFile[]; local?: string[]; enabled?: boolean; canApply?: boolean; failDownload?: boolean; failRead?: boolean; wrongPassword?: boolean; failReplace?: boolean; headerName?: string }
 interface Rig {
   calls: string[]; cache: Map<string, number>; imported: { name: string; bytes: number }[]; local: { name: string }[];
-  ports: PullPorts; setEnabled: (v: boolean) => void; live: () => string; safetyCopies: string[];
+  ports: PullPorts; setEnabled: (v: boolean) => void; setCanApply: (v: boolean) => void; live: () => string; safetyCopies: string[];
 }
 const CACHE = 'drive-restore.msbak';
 
@@ -33,6 +33,7 @@ function rig(o: RigOptions): Rig {
   const safetyCopies: string[] = [];
   let live = LIVE_BEFORE;
   let enabled = o.enabled ?? true;
+  let canApply = o.canApply ?? true;
   const ports: PullPorts = {
     isEnabled: () => enabled,
     listDrive: async () => { calls.push('list'); return o.files; },
@@ -52,11 +53,13 @@ function rig(o: RigOptions): Rig {
     discard: async (path) => { calls.push('discard'); cache.delete(path ?? CACHE); },
     importFile: async (name, bytes) => {
       calls.push(`import:${name}`);
-      if (local.some((l) => l.name === name)) throw new Error('هذه النسخة موجودة بالفعل');
-      local.push({ name }); imported.push({ name, bytes: bytes.length });
-      return { name };
+      // the app stores an imported file under the name in the backup's own header, which can differ from the Drive name
+      const stored = o.headerName ?? name;
+      if (local.some((l) => l.name === stored)) throw new Error('هذه النسخة موجودة بالفعل');
+      local.push({ name: stored }); imported.push({ name: stored, bytes: bytes.length });
+      return { name: stored };
     },
-    canApply: () => o.canApply ?? true,
+    canApply: () => canApply,
     apply: async (name) => {
       calls.push(`apply:${name}`);
       if (o.wrongPassword) throw new Error('كلمة مرور النسخة غير صحيحة');
@@ -67,7 +70,7 @@ function rig(o: RigOptions): Rig {
       return { safetyCopy };
     },
   };
-  return { calls, cache, imported, local, ports, setEnabled: (v) => { enabled = v; }, live: () => live, safetyCopies };
+  return { calls, cache, imported, local, ports, setEnabled: (v) => { enabled = v; }, setCanApply: (v) => { canApply = v; }, live: () => live, safetyCopies };
 }
 const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 && calls.indexOf(b) > calls.indexOf(a);
 
@@ -179,7 +182,35 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('clock moved backwards is due again', pullDue({ on: true, lastTryAt: t + 3_600_000, newestPcAt: 0 }, t));
 }
 
-// 13. the setup accepts exactly what the computer backup itself accepts
+// 13. the Drive name is not the stored name: the app renames an imported file from its own header (upload time ≠ made time)
+{
+  const pc = driveFile('pc', 14);                              // Drive names it after the upload: 14:00
+  const header = 'backup-2026-12-13T13-58-00.msbak';           // the backup itself was made at 13:58
+  const r = rig({ files: [pc], headerName: header });
+  const e = await runPull(r.ports);
+  check('applies the name the import returned, not the Drive name', e.kind === 'applied' && e.name === header, JSON.stringify(e));
+  check('verify and restore look for the file that exists', r.calls.includes(`apply:${header}`) && !r.calls.includes(`apply:${pc.localName}`), r.calls.join(','));
+  check('the list holds the imported name and the data was replaced', r.local.some((l) => l.name === header) && r.live() === `pulled:${header}`);
+}
+
+// 14. a file parked mid-session is applied on the next check, not skipped forever
+{
+  const pc = driveFile('pc', 14);
+  const r = rig({ files: [pc], canApply: false });
+  const first = await runPull(r.ports);
+  check('mid-session pull parks the file', first.kind === 'added', JSON.stringify(first));
+  const pending = { name: first.name, createdTime: first.createdTime };
+  const again = await runPull(r.ports, 0, pending);
+  check('a parked file still does not replace data while the owner works', again.kind === 'added' && r.live() === LIVE_BEFORE);
+  const downloads = r.calls.filter((c) => c.startsWith('download')).length;
+  r.setCanApply(true);
+  const done = await runPull(r.ports, 0, pending);
+  check('the parked file is applied on the next check', done.kind === 'applied' && r.live() === `pulled:${pending.name}`, JSON.stringify(done));
+  check('applied without downloading it a second time', r.calls.filter((c) => c.startsWith('download')).length === downloads, r.calls.join(','));
+  check('the safety copy is still taken first', order(r.calls, 'safety', 'replace'));
+}
+
+// 15. the setup accepts exactly what the computer backup itself accepts
 {
   check('a 4-digit computer password is accepted', pullSetupError('1234') === null);
   check('a leading-zero 4-digit password is accepted', pullSetupError('0123') === null);
@@ -187,7 +218,7 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('only an empty field is refused, in the app\'s own words', pullSetupError('') === 'كلمة المرور مطلوبة' && pullSetupError('   ') === 'كلمة المرور مطلوبة');
 }
 
-// 14. the rules themselves
+// 16. the rules themselves
 {
   const old = driveFile('pc', 6), mid = driveFile('pc', 10), fresh = driveFile('pc', 14);
   check('picks the newest missing computer backup', decidePull([old, mid, fresh], [mid.localName], true).target?.id === fresh.id);

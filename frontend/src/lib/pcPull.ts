@@ -9,12 +9,19 @@
  * safety copy of the live data and then replace the live data with the pulled backup. The safety copy stays in the same
  * list, so a wrong pull can be undone from the same screen. Every exit path removes the downloaded file from the private
  * cache.
+ *
+ * Two rules learned the hard way. The app names an imported file from the backup's own header, which is NOT the Drive
+ * name minus its platform prefix (the upload time differs from the time the backup was made), so everything downstream
+ * uses the name the import returned. And a file that was downloaded while the owner was working is remembered as pending
+ * and applied on the next check instead of being counted as handled.
  */
 
 /** One entry of the Drive list (the fields the pull needs). */
 export interface PullFile { id: string; localName: string; platform: string; createdTime: string; size: number }
-/** One entry of the app's own backup list. The local name of a downloaded Drive file is the Drive `localName`. */
+/** One entry of the app's own backup list. */
 export interface PullLocal { name: string }
+/** A file that was downloaded and added to the list on an earlier check but never applied (the owner was working). */
+export interface PullPending { name: string; createdTime: string }
 
 export type PullReason = 'off' | 'no-pc' | 'have-newest' | 'ready';
 export interface PullDecision { target: PullFile | null; reason: PullReason }
@@ -79,7 +86,7 @@ export interface PullPorts {
   readAndDelete(cachePath: string): Promise<Uint8Array>;
   /** Removes a downloaded or half-written copy from the private cache. No argument: whatever the last download left. */
   discard(cachePath?: string): Promise<void>;
-  /** Adds the file to the backup list. It is not restored and no live row is touched. */
+  /** Adds the file to the backup list and returns the name it was stored under (from the file's own header). */
   importFile(name: string, bytes: Uint8Array): Promise<{ name: string }>;
   /** True only when replacing the live data is safe right now: nothing written this session, no other job running. */
   canApply(): boolean;
@@ -97,8 +104,16 @@ const alreadyThere = (e: unknown): boolean => /موجودة بالفعل/.test((
  * Runs one pull attempt. Never throws. Every exit path that has a downloaded copy removes it, and the live data is only
  * replaced through {@link PullPorts.apply} — which itself takes the safety copy first.
  */
-export async function runPull(ports: PullPorts, knownPcAt = 0): Promise<PullEvent> {
+export async function runPull(ports: PullPorts, knownPcAt = 0, pending: PullPending | null = null): Promise<PullEvent> {
   if (!ports.isEnabled()) return { kind: 'skip', reason: 'off' };
+
+  // An earlier check downloaded this one while the owner was working. Apply it now, without downloading it again.
+  if (pending) {
+    if (!ports.canApply()) return { kind: 'added', name: pending.name, createdTime: pending.createdTime };
+    try { const r = await ports.apply(pending.name); return { kind: 'applied', name: pending.name, createdTime: pending.createdTime, safetyCopy: r.safetyCopy }; }
+    catch (e) { return { kind: 'kept', name: pending.name, createdTime: pending.createdTime, message: messageOf(e) }; }
+  }
+
   let decision: PullDecision;
   try { decision = decidePull(await ports.listDrive(), await ports.listLocal(), true, knownPcAt); }
   catch (e) { return { kind: 'failed', message: messageOf(e) }; }
@@ -118,11 +133,16 @@ export async function runPull(ports: PullPorts, knownPcAt = 0): Promise<PullEven
   // the cache copy is gone by now, so a switch-off here leaves nothing behind and changes nothing
   if (!ports.isEnabled()) return { kind: 'cancelled' };
 
-  try { await ports.importFile(file.localName, bytes); }
+  let stored: { name: string };
+  try { stored = await ports.importFile(file.localName, bytes); }
   catch (e) { return alreadyThere(e) ? { kind: 'exists', name: file.localName, createdTime: file.createdTime } : { kind: 'failed', message: messageOf(e) }; }
 
+  // The app stores an imported file under the name in the backup's own header, which can differ from the Drive name:
+  // verify and restore must look for the name that exists, not for the one Drive used.
+  const localName = stored.name;
+
   // the file is in the list; replacing the live data waits until the owner is not working
-  if (!ports.canApply()) return { kind: 'added', name: file.localName, createdTime: file.createdTime };
-  try { const r = await ports.apply(file.localName); return { kind: 'applied', name: file.localName, createdTime: file.createdTime, safetyCopy: r.safetyCopy }; }
-  catch (e) { return { kind: 'kept', name: file.localName, createdTime: file.createdTime, message: messageOf(e) }; }
+  if (!ports.canApply()) return { kind: 'added', name: localName, createdTime: file.createdTime };
+  try { const r = await ports.apply(localName); return { kind: 'applied', name: localName, createdTime: file.createdTime, safetyCopy: r.safetyCopy }; }
+  catch (e) { return { kind: 'kept', name: localName, createdTime: file.createdTime, message: messageOf(e) }; }
 }

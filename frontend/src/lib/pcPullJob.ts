@@ -17,13 +17,13 @@ import { pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
  * still downloads the backup into the list but never applies it. A safety copy of the live data is taken first, so a
  * wrong pull is undone by restoring it from the same list.
  */
-export interface PullState { on: boolean; lastTryAt: number; lastAdded: string; newestPcAt: number; lastApplied: string; safetyCopy: string }
+export interface PullState { on: boolean; lastTryAt: number; lastAdded: string; newestPcAt: number; lastApplied: string; safetyCopy: string; pendingName: string; pendingAt: string }
 const KEY = 'fm.pcPull.v1';
 const CACHE = 'drive-restore.msbak';
 /** SecretStore slot holding the computer backup's password (the 'pin' slot stays the phone's own backup number). */
 const PC_SLOT = 'pc';
 
-const empty = (): PullState => ({ on: false, lastTryAt: 0, lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '' });
+const empty = (): PullState => ({ on: false, lastTryAt: 0, lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '', pendingName: '', pendingAt: '' });
 export const loadPull = (): PullState => {
   try { const j = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<PullState> | null; return { ...empty(), ...(j ?? {}) }; }
   catch { return empty(); }
@@ -93,13 +93,16 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
     const { connected } = await DriveBackup.status().catch(() => ({ connected: false }));
     if (!connected) return null;
     const before = loadPull();
-    const event = await runPull(ports(canApply), before.newestPcAt);
+    const pending = before.pendingName ? { name: before.pendingName, createdTime: before.pendingAt } : null;
+    const event = await runPull(ports(canApply), before.newestPcAt, pending);
     const at = 'createdTime' in event ? Date.parse(event.createdTime) : NaN;
     savePull({
       ...before, lastTryAt: Date.now(),
-      ...(event.kind === 'added' || event.kind === 'applied' ? { lastAdded: event.name } : {}),
-      ...(Number.isFinite(at) ? { newestPcAt: Math.max(before.newestPcAt, at) } : {}),
-      ...(event.kind === 'applied' ? { lastApplied: event.name, safetyCopy: event.safetyCopy } : {}),
+      // a file that was only added waits for the next check: it must not be counted as handled, or it would sit unapplied
+      ...(event.kind === 'added' ? { lastAdded: event.name, pendingName: event.name, pendingAt: event.createdTime } : {}),
+      ...(event.kind === 'applied'
+        ? { lastAdded: event.name, lastApplied: event.name, safetyCopy: event.safetyCopy, pendingName: '', pendingAt: '', ...(Number.isFinite(at) ? { newestPcAt: Math.max(before.newestPcAt, at) } : {}) }
+        : {}),
     });
     if (event.kind === 'applied') {
       toast.success(`تم تطبيق نسخة الكمبيوتر. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${event.safetyCopy}.`);
@@ -119,7 +122,8 @@ let installed = false;
 export function installPcPull(onDone: () => void): void {
   if (installed) return; installed = true;
   onWriteSuccess((_m, url) => { if (!url.startsWith('/settings/backups')) wroteThisSession = true; });
-  const check = () => { if (pullDue(loadPull(), Date.now())) void pullNow(onDone); };
+  // a parked file is retried on every open (it costs no network until it is applied); otherwise the 6-hour gap applies
+  const check = () => { const s = loadPull(); if (s.pendingName || pullDue(s, Date.now())) void pullNow(onDone); };
   document.addEventListener('visibilitychange', check);
   void check();
 }
