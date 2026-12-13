@@ -31,11 +31,20 @@ export const inIdRange = (id: number, base: number): boolean => id >= base && id
 
 export interface IdRangeReport { tables: string[]; pinned: number }
 
-/** AUTOINCREMENT tables, discovered from the schema so a new table needs no change here. */
+/**
+ * AUTOINCREMENT tables that are merged between devices, discovered from the schema so a new table needs no change here.
+ * A table without an `id` column is skipped: change_log has its own `seq` counter and is device-local (never merged),
+ * so it must keep counting from 1 on every device.
+ */
 async function autoincrementTables(db: ADb): Promise<string[]> {
   const rows = await db.all<{ name: string }>(
     `SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE '%AUTOINCREMENT%' AND name NOT LIKE 'sqlite_%' ORDER BY name`);
-  return rows.map((r) => r.name);
+  const out: string[] = [];
+  for (const r of rows) {
+    const cols = await db.all<{ name: string }>(`PRAGMA table_info("${r.name.replace(/"/g, '""')}")`);
+    if (cols.some((c) => c.name === 'id')) out.push(r.name);
+  }
+  return out;
 }
 
 /**
