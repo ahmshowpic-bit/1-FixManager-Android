@@ -10,6 +10,12 @@ import { formatBytes } from '../lib/backupForm';
 
 const key = ['settings', 'safety-copies'] as const;
 
+/** «pre-migration-v18-to-v19-…db» → «قبل تحديث النسخة 19»: what the copy is for, in the owner's words. */
+const copyLabel = (name: string): string => {
+  const to = /-to-v(\d+)-/.exec(name)?.[1];
+  return to ? `قبل تحديث النسخة ${Number(to)}` : 'نسخة ما قبل تحديث';
+};
+
 /**
  * Phone only: the encrypted copy the app takes by itself before a schema update touches the shop's data.
  * «استرجاع» puts one back exactly as it was (same key, no password), and the app restarts on the restored data.
@@ -47,8 +53,8 @@ export function SafetyCopyCard() {
           {copies.map((c) => (
             <li key={c.name} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-bold" dir="ltr">{c.name.replace(/^pre-migration-/, '').replace(/\.db$/, '')}</div>
-                <div className="text-xs text-muted">{formatDateTime(c.createdAt)} · {formatBytes(c.size)}</div>
+                <div className="truncate text-sm font-bold" title={c.name}>{copyLabel(c.name)}</div>
+                <div className="truncate text-xs text-muted">{formatDateTime(c.createdAt)} · {formatBytes(c.size)}</div>
               </div>
               {confirm === c.name ? (
                 <div className="flex items-center gap-2">
