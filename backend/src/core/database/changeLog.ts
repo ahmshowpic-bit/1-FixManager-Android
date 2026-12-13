@@ -16,19 +16,19 @@ export async function withJournalPaused<T>(db: ADb, work: () => Promise<T>): Pro
 
 export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[]> {
   const rows = await db.all<{ seq: number; at: string; tbl: string; row_id: number; op: ChangeEntry['op']; actor: string | null }>(
-    'SELECT seq, at, tbl, row_id, op, actor FROM change_log WHERE sent_at IS NULL ORDER BY seq LIMIT ?', limit);
+    'SELECT seq, at, tbl, row_id, op, actor FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL ORDER BY seq LIMIT ?', limit);
   return rows.map((r) => ({ seq: r.seq, at: r.at, tbl: r.tbl, rowId: r.row_id, op: r.op, actor: r.actor }));
 }
 
 /** How many changes are still waiting to reach the other device. */
 export async function pendingCount(db: ADb): Promise<number> {
-  return (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL'))?.n ?? 0;
+  return (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL'))?.n ?? 0;
 }
 
 /** Marks entries as delivered (another device has them now). */
 export async function markSent(db: ADb, seqs: number[], at = new Date().toISOString()): Promise<number> {
   if (!seqs.length) return 0;
-  const r = await db.run(`UPDATE change_log SET sent_at = ? WHERE sent_at IS NULL AND seq IN (SELECT value FROM json_each(?))`, at, JSON.stringify(seqs));
+  const r = await db.run(`UPDATE change_log SET sent_at = ? WHERE sent_at IS NULL AND superseded_at IS NULL AND seq IN (SELECT value FROM json_each(?))`, at, JSON.stringify(seqs));
   return r.changes;
 }
 

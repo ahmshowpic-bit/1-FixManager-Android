@@ -4,7 +4,7 @@
  * about twice and the decision stays as evidence.
  */
 import type { ADb } from '../database/adb';
-import type { Row } from './merge';
+import { snapshotOf, type Row } from './merge';
 
 /** Columns that say when, not what: they never make two versions of a row a conflict. */
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
@@ -67,6 +67,11 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
     const keys = Object.keys(remote).filter((k) => k !== 'id' && !LOCAL_ONLY.has(k));
     await db.run(`UPDATE ${quote(c.tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => remote[k] as never), c.local_id);
   }
+  // the answer must travel: the row is marked as settled and touched, so it is published once and the other device takes
+  // this value instead of putting its own back.
+  const rejected = choice === 'local' ? snapshotOf(JSON.parse(c.remote_row) as Row) : null;
+  await db.run('INSERT INTO sync_agreed (tbl, local_id, rejected) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), rejected = excluded.rejected', c.tbl, c.local_id, rejected);
+  await db.run(`UPDATE ${quote(c.tbl)} SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, c.local_id).catch(() => undefined);
   if (c.local_row) {
     const row = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, c.local_id);
     if (row) {

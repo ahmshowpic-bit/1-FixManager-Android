@@ -298,17 +298,30 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
 
-        // the row exists here: has this device changed it since the last apply?
+        // The owner already settled this row on the other device: its version is the agreed one, so it is applied without
+        // asking again (this is what makes his answer travel instead of being undone by the next packet).
+        const agreed = remote.__agreed === 1 || remote.__agreed === true;
+        // This row was settled here and the settled value has not finished travelling yet: an older version of it from
+        // the other device must not undo his answer. It is reported, never applied, and the mark goes away by itself once
+        // the agreed value is delivered.
+        if (!agreed) {
+          const settled = await db.get<{ rejected: string | null }>('SELECT rejected FROM sync_agreed WHERE tbl = ? AND local_id = ?', tbl, known);
+          // exactly the version he turned down, coming back because the other device has not heard the answer yet
+          if (settled?.rejected && settled.rejected === snapshotOf(values)) {
+            result.skipped.push({ tbl, remoteId, why: 'settled here' });
+            continue;
+          }
+        }
         const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
         if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, known);
         const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
-        if (stored && stored.snapshot !== snapshotOf(current)) {
+        if (!agreed && stored && stored.snapshot !== snapshotOf(current)) {
           await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
           result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
           continue;
         }
-        const changedHere = stored === undefined;   // never synced before: treat as a conflict only if it differs
+        const changedHere = stored === undefined && !agreed;   // never synced before: treat as a conflict only if it differs
         const keys = Object.keys(values).filter((k) => !LOCAL_ONLY.has(k) && String(current[k] ?? '') !== String(values[k] ?? ''));
         if (!changedHere && keys.length === 0) { result.unchanged++; continue; }
         if (changedHere) {
@@ -317,6 +330,22 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
         await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => values[k] as never), known);
+        if (agreed) {
+          // The agreed value is now the row. Anything of ours still waiting to be sent about this row is the version the
+          // owner just overruled, so it stops travelling instead of putting the old value back on the next exchange.
+          // (Unless this device is the one that settled it: then its own entry IS the agreed value.)
+          const mine = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_agreed WHERE tbl = ? AND local_id = ?', tbl, known);
+          if (!mine) {
+            await db.run(`UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                          WHERE tbl = ? AND row_id = ? AND sent_at IS NULL AND superseded_at IS NULL`, tbl, known);
+            // Publish the row as it now stands. Otherwise the packet still sitting in the folder is the one with our old
+            // version, and the other device would read it after its own answer expired and undo it.
+            await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, \'update\', \'sync\')', tbl, known);
+          }
+          // Whatever we were about to ask about this row is answered now.
+          await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                        WHERE tbl = ? AND resolved_at IS NULL AND (local_id = ? OR remote_id = ?)`, tbl, known, remoteId);
+        }
         const after = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, known, snapshotOf(after ?? {}));
         result.updated[tbl] = (result.updated[tbl] ?? 0) + 1;

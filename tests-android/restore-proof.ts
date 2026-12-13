@@ -49,7 +49,13 @@ check('a restore gives the computer a new journal id', newB !== instanceB);
 const learnedBefore = (A.prepare('SELECT count(*) AS n FROM id_map').get() as { n: number }).n;
 const seen = await notePeerInstance(a, 'computer', newB);
 check('the phone notices the computer is on a new journal', seen.reset && (A.prepare("SELECT instance FROM sync_peer WHERE peer = 'computer'").get() as { instance: string }).instance === newB);
-check('and drops every id translation it learned for the old one', learnedBefore > 0 && (A.prepare('SELECT count(*) AS n FROM id_map').get() as { n: number }).n === 0 && (A.prepare('SELECT count(*) AS n FROM sync_alias').get() as { n: number }).n === 0, `before=${learnedBefore}`);
+// A restore or a reinstall comes back with the SAME rows, so the translations it learned are still the right ones and
+// are kept: throwing them away made a child row arrive as "missing reference" and stopped the shop converging. If the
+// other side ever comes back as a different shop, its row does not match the snapshot held here, and that is a question
+// for him, never an overwrite.
+const snapsBefore = (A.prepare('SELECT count(*) AS n FROM sync_row').get() as { n: number }).n;
+check('and keeps the id translations, because the same rows come back', learnedBefore > 0 && (A.prepare('SELECT count(*) AS n FROM id_map').get() as { n: number }).n === learnedBefore, `before=${learnedBefore}`);
+check('the snapshots that turn a foreign row into a question are still there', snapsBefore > 0 && (A.prepare('SELECT count(*) AS n FROM sync_row').get() as { n: number }).n === snapsBefore, `snaps=${snapsBefore}`);
 B.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (2,'DV-0002',2,1,30000,30000,'in_repair')").run();
 await syncOnce(b, { device: 'computer', peer: 'phone', store });
 const applied = await syncOnce(a, { device: 'phone', peer: 'computer', store });

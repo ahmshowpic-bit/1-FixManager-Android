@@ -71,12 +71,16 @@ const ackName = (device: string): string => `sync/ack-${device}.json`;
  * one hop at a time so a repair arrives with its customer and an item with its category, which is what lets the other
  * device rewrite the references instead of holding the row aside.
  */
-export async function buildPacket(db: ADb, device: string, opts: { limit?: number; maxBytes?: number } = {}): Promise<SyncPacket | null> {
+export async function buildPacket(db: ADb, device: string, opts: { limit?: number; maxBytes?: number; peer?: string } = {}): Promise<SyncPacket | null> {
   const entries = await pendingChanges(db, opts.limit ?? 500);
   if (!entries.length) return null;
   const instance = (await db.get<{ instance: string | null }>('SELECT instance FROM sync_state WHERE id = 1'))?.instance
     ?? 'unknown';
   const cap = opts.maxBytes ?? PACKET_MAX_BYTES;
+  // rows the other device came back not knowing about (a restore or reinstall) have to travel again with their parents
+  const since = opts.peer
+    ? (await db.get<{ reset_at: string | null }>('SELECT reset_at FROM sync_peer WHERE peer = ?', opts.peer))?.reset_at ?? null
+    : null;
 
   // A packet is a PREFIX of the pending journal, and a row always travels with the rows it points at. So a packet that
   // would be too large is made smaller by dropping whole entries from its END, never by dropping a parent: the batch is
@@ -84,7 +88,7 @@ export async function buildPacket(db: ADb, device: string, opts: { limit?: numbe
   let keep = entries.length;
   for (;;) {
     const kept = entries.slice(0, keep);
-    const built = await collectRows(db, kept);
+    const built = await collectRows(db, kept, since);
     const packet: SyncPacket = {
       v: 1, device, instance, at: new Date().toISOString(),
       throughSeq: kept[kept.length - 1]!.seq, rows: built.rows, deletes: built.deletes,
@@ -113,7 +117,7 @@ function biggestRow(rows: SyncPacket['rows'], deletes: SyncPacket['deletes'], ca
 }
 
 /** The rows a batch needs: the entries themselves, plus every row they point at, followed one hop at a time. */
-async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; rowId: number }>): Promise<{ rows: SyncPacket['rows']; deletes: SyncPacket['deletes'] }> {
+async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; rowId: number }>, since: string | null = null): Promise<{ rows: SyncPacket['rows']; deletes: SyncPacket['deletes'] }> {
   const rows = new Map<string, Map<number, Row>>();
   const deletes: SyncPacket['deletes'] = [];
   const seen = new Set<string>();
@@ -122,11 +126,14 @@ async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; r
   // That keeps a large parent from making every later packet too big; if the other side ever lost its copy, the child
   // arrives as a missing reference and becomes a question rather than a silent loss.
   const delivered = async (tbl: string, rowId: number): Promise<boolean> => {
-    const r = await db.get<{ sent: number; pending: number }>(
-      `SELECT SUM(CASE WHEN sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,
-              SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending
+    const r = await db.get<{ sent: number; pending: number; last: string | null }>(
+      `SELECT SUM(CASE WHEN sent_at IS NOT NULL OR superseded_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,
+              SUM(CASE WHEN sent_at IS NULL AND superseded_at IS NULL THEN 1 ELSE 0 END) AS pending,
+              MAX(sent_at) AS last
        FROM change_log WHERE tbl = ? AND row_id = ?`, tbl, rowId);
-    return (r?.sent ?? 0) > 0 && (r?.pending ?? 0) === 0;
+    // after the other device lost track of its ids, only a delivery from after that moment counts
+    const fresh = !since || (!!r?.last && r.last >= since);
+    return fresh && (r?.sent ?? 0) > 0 && (r?.pending ?? 0) === 0;
   };
   const need = async (tbl: string, rowId: number): Promise<void> => {
     if (await delivered(tbl, rowId)) return;
@@ -142,8 +149,9 @@ async function collectRows(db: ADb, entries: Array<{ seq: number; tbl: string; r
     const row = await db.get<Row>(`SELECT * FROM ${quote(next.tbl)} WHERE id = ?`, next.rowId);
     if (!row) { deletes.push({ tbl: next.tbl, rowId: next.rowId }); continue; }
     const uid = await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', next.tbl, next.rowId);
+    const agreed = await db.get<{ x: number }>('SELECT 1 AS x FROM sync_agreed WHERE tbl = ? AND local_id = ?', next.tbl, next.rowId);
     if (!rows.has(next.tbl)) rows.set(next.tbl, new Map());
-    rows.get(next.tbl)!.set(next.rowId, { ...row, __uid: uid?.uid ?? null });
+    rows.get(next.tbl)!.set(next.rowId, { ...row, __uid: uid?.uid ?? null, ...(agreed ? { __agreed: 1 } : {}) });
     // A row that has never been agreed gets a baseline here, so a change the other device makes from now on is an
     // ordinary apply. An EXISTING baseline is the last state both devices agreed on and is never overwritten here:
     // doing that would claim agreement on an edit the other device has not seen, and its own edit would then overwrite
@@ -193,9 +201,11 @@ export async function notePeerInstance(db: ADb, peer: string, instance: string |
   if (!instance) return { reset: false };
   const known = await db.get<{ instance: string }>('SELECT instance FROM sync_peer WHERE peer = ?', peer);
   if (known && known.instance !== instance) {
-    await db.run('DELETE FROM id_map');
-    await db.run('DELETE FROM sync_alias');
-    await db.run('INSERT INTO sync_peer (peer, instance, at) VALUES (?, ?, strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')) ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at', peer, instance);
+    // The maps are kept: a restore or a reinstall comes back with the same rows, so the translations we learned are
+    // still the right ones. If it ever comes back as a DIFFERENT shop, the row's uid does not match and its content does
+    // not match the snapshot we hold, so it arrives as a question for him rather than an overwrite.
+    await db.run(`INSERT INTO sync_peer (peer, instance, at, reset_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                  ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at, reset_at = excluded.reset_at`, peer, instance);
     return { reset: true };
   }
   await db.run('INSERT INTO sync_peer (peer, instance, at) VALUES (?, ?, strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')) ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at', peer, instance);
@@ -227,6 +237,9 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   // delivered entries are kept for a while (so a late ack still matches) and then dropped: the journal must not grow
   // for ever on a shop that syncs every day.
   summary.pruned = await pruneDelivered(db);
+  // a settled row stops carrying the mark once nothing about it is waiting to be sent
+  await db.run(`DELETE FROM sync_agreed WHERE NOT EXISTS (
+    SELECT 1 FROM change_log c WHERE c.tbl = sync_agreed.tbl AND c.row_id = sync_agreed.local_id AND c.sent_at IS NULL AND c.superseded_at IS NULL)`);
 
   // 2. take its packet, apply it, and tell it how far we got
   const theirs = await store.get(packetName(peer));
@@ -239,7 +252,7 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   }
 
   // 3. leave our own packet for it
-  const mine = await buildPacket(db, device, { maxBytes: opts.maxBytes });
+  const mine = await buildPacket(db, device, { maxBytes: opts.maxBytes, peer });
   if (mine) {
     await store.put(packetName(device), JSON.stringify(mine));
     summary.packet = mine;
