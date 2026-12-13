@@ -8,9 +8,10 @@ import { App } from './App';
 import { UpdateGate } from './components/UpdateGate';
 import { installAppHaptics, setHapticsEnabled } from './lib/haptics';
 import { PhoneFeatures, phoneAvailable } from './lib/phoneFeatures';
-import { createQueryClient } from './lib/queryClient';
+import { createQueryClient, registerQueryClient } from './lib/queryClient';
 
 const queryClient = createQueryClient();
+registerQueryClient(queryClient);
 if (phoneAvailable) {
   setHapticsEnabled(true);
   installAppHaptics();

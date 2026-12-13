@@ -10,6 +10,12 @@ import { affectedCacheRoots, isPrivateCache } from './cachePolicy';
  * (no Wi-Fi, a cable out, a router without internet): nothing is requested, no error is shown, the screen just waits forever.
  * `'always'` turns that off: requests go out regardless, and a real failure still shows its real error.
  */
+/** The one live client, so work that happens outside React (a pulled backup being applied) can refresh every screen. */
+let active: QueryClient | null = null;
+export const registerQueryClient = (c: QueryClient): void => { active = c; };
+/** Re-reads everything on screen from the (just replaced) database, without reloading the app. */
+export const refreshAllQueries = async (): Promise<void> => { if (active) await active.invalidateQueries(); };
+
 export function createQueryClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: {

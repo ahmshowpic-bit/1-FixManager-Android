@@ -5,6 +5,7 @@ import { settingsApi } from '@/api/settings';
 import { DriveBackup, readDownloaded } from './driveBackup';
 import { driveJobBusy } from './driveJob';
 import { SecretStore } from './secretStore';
+import { refreshAllQueries } from './queryClient';
 import { canApplyNow, pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
 
 /**
@@ -102,9 +103,10 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
         : {}),
     });
     if (event.kind === 'applied') {
+      // the backup was applied on the live connection: every screen re-reads it in place, no app restart
       toast.success(`تم تطبيق نسخة الكمبيوتر. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${event.safetyCopy}.`);
       onDone();
-      setTimeout(() => window.location.reload(), 3000);   // every screen re-reads the replaced data
+      await refreshAllQueries().catch(() => undefined);
     } else if (event.kind === 'added') {
       toast.success('نسخة الكمبيوتر الأحدث نزلت للقايمة. ما اتطبقتش لأن فيه شغل بدأ على التطبيق؛ هتتطبق أول ما تفتحه.');
       onDone();
