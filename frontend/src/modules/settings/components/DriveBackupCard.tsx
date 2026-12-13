@@ -23,6 +23,7 @@ import { setKeys, useBackups } from '../hooks/useSettings';
 /** What the owner reads after a pull attempt. */
 function pullText(e: PullEvent | null): string | null {
   if (!e) return null;
+  if (e.kind === 'same') return 'النسخة اللي على الكمبيوتر فيها نفس البيانات اللي عندك، فما اتغيّر أي حاجة وما اتحملتش نسخة أمان.';
   if (e.kind === 'applied') return `اتطبقت نسخة الكمبيوتر على بياناتك. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${e.safetyCopy}، تقدر ترجّعها من هنا.`;
   if (e.kind === 'added') return 'نزلت نسخة الكمبيوتر للقايمة. ما اتطبقتش دلوقتي لأن فيه نسخة بتترفع؛ هتتطبق أول ما تفتح التطبيق.';
   if (e.kind === 'kept') return `نزلت للقايمة بس ما اتطبقتش، وبياناتك زي ما هي. ${e.message}`;

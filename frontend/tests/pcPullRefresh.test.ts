@@ -64,6 +64,7 @@ describe('pullNow applies in place', () => {
         backups: async () => [],
         importFile: async () => ({ name: 'backup-2026-12-13T15-44-18.msbak' }),
         verify: async () => ({ createdAt: '2026-12-13T15:44:18.000Z', dbBytes: 10 }),
+        same: async () => ({ same: false, tables: 3 }),
         createBackup: apply,
         restore: async () => ({ staged: true, name: 'backup-2026-12-13T15-44-18.msbak' }),
       },

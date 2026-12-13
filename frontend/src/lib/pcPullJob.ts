@@ -57,12 +57,17 @@ export async function disablePull(): Promise<void> {
  * untouched), the safety copy is a normal phone backup in the same list protected by that same password, and only then
  * is the backup applied.
  */
-async function applyPulled(name: string): Promise<{ safetyCopy: string }> {
+async function applyPulled(name: string): Promise<{ same: boolean; safetyCopy?: string }> {
   const pcPassword = await SecretStore.get(PC_SLOT);
   await settingsApi.verify(name, pcPassword);                        // wrong password -> throws, nothing replaced
+  // Then compare the backup's tables with the live ones, so an identical backup is not applied again. A comparison that
+  // cannot run for any reason falls back to applying: it must never be the reason a newer backup is not applied.
+  let same = false;
+  try { same = (await settingsApi.same(name, pcPassword)).same; } catch { same = false; }
+  if (same) return { same: true };
   const safety = await settingsApi.createBackup(pcPassword);         // the undo copy, same password, same screen
   await settingsApi.restore(name, pcPassword);                       // replaces the live data in place
-  return { safetyCopy: safety.name };
+  return { same: false, safetyCopy: safety.name };
 }
 
 /** The real ports: Drive list, private cache, the backup list, and the replace step above. */
@@ -108,10 +113,11 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
       const entry: PulledFile = { id: event.id, name: event.name, createdTime: event.createdTime, applied };
       return [...before.pulled.filter((p) => p.id !== event.id), entry];
     };
-    const touched = event.kind === 'added' || event.kind === 'applied' || event.kind === 'kept' || event.kind === 'exists';
+    const touched = event.kind === 'added' || event.kind === 'applied' || event.kind === 'same' || event.kind === 'kept' || event.kind === 'exists';
     savePull({
       ...before, lastTryAt: Date.now(),
-      ...(touched ? { lastAdded: event.name, pulled: record(event.kind === 'applied') } : {}),
+      // `same` counts as handled: the phone already holds that data, so the same Drive file is not compared again
+      ...(touched ? { lastAdded: event.name, pulled: record(event.kind === 'applied' || event.kind === 'same') } : {}),
       ...(event.kind === 'applied'
         ? { lastApplied: event.name, safetyCopy: event.safetyCopy, ...(Number.isFinite(at) ? { newestPcAt: Math.max(before.newestPcAt, at) } : {}) }
         : {}),
@@ -121,6 +127,9 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
       toast.success(`تم تطبيق نسخة الكمبيوتر. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${event.safetyCopy}.`);
       onDone();
       await refreshAllQueries().catch(() => undefined);
+    } else if (event.kind === 'same') {
+      toast.success('النسخة اللي على الكمبيوتر فيها نفس البيانات اللي عندك، فما اتحملتش نسخة أمان ولا اتغيّر أي حاجة.');
+      onDone();
     } else if (event.kind === 'added') {
       toast.success('نسخة الكمبيوتر الأحدث نزلت للقايمة. ما اتطبقتش لأن فيه شغل بدأ على التطبيق؛ هتتطبق أول ما تفتحه.');
       onDone();

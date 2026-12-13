@@ -17,7 +17,7 @@ const driveFile = (platform: 'pc' | 'android', hour: number, name = `backup-2026
   ({ id: `${platform}-${hour}`, localName: name, platform, createdTime: iso(hour), size: 4096 + hour });
 
 const LIVE_BEFORE = 'repairs=3;items=12;ledger=40';
-interface RigOptions { files: PullFile[]; local?: string[]; enabled?: boolean; canApply?: boolean; failDownload?: boolean; failRead?: boolean; wrongPassword?: boolean; failReplace?: boolean; headerName?: string }
+interface RigOptions { files: PullFile[]; local?: string[]; enabled?: boolean; canApply?: boolean; failDownload?: boolean; failRead?: boolean; wrongPassword?: boolean; failReplace?: boolean; headerName?: string; sameData?: boolean }
 interface Rig {
   calls: string[]; cache: Map<string, number>; imported: { name: string; bytes: number }[]; local: { name: string }[];
   ports: PullPorts; setEnabled: (v: boolean) => void; setCanApply: (v: boolean) => void; live: () => string; safetyCopies: string[];
@@ -63,11 +63,12 @@ function rig(o: RigOptions): Rig {
     apply: async (name) => {
       calls.push(`apply:${name}`);
       if (o.wrongPassword) throw new Error('كلمة مرور النسخة غير صحيحة');
+      if (o.sameData) { calls.push('same'); return { same: true }; }   // the backup holds exactly the live data
       const safetyCopy = `backup-safety-${safetyCopies.length + 1}.msbak`;
       safetyCopies.push(live); calls.push('safety'); local.push({ name: safetyCopy });   // the undo copy is in the same list
       if (o.failReplace) throw new Error('تعذر استرجاع النسخة: فك مفتاح النسخة. بياناتك الحالية لم تتغير.');
       live = `pulled:${name}`; calls.push('replace');
-      return { safetyCopy };
+      return { same: false, safetyCopy };
     },
   };
   return { calls, cache, imported, local, ports, setEnabled: (v) => { enabled = v; }, setCanApply: (v) => { canApply = v; }, live: () => live, safetyCopies };
@@ -220,6 +221,16 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('the parked file is applied on the next check', done.kind === 'applied' && r.live() === `pulled:${parked.name}`, JSON.stringify(done));
   check('applied without downloading it a second time', r.calls.filter((c) => c.startsWith('download')).length === downloads, r.calls.join(','));
   check('the safety copy is still taken first', order(r.calls, 'safety', 'replace'));
+}
+
+// 14b. identical contents: nothing is replaced and no safety copy is made
+{
+  const pc = driveFile('pc', 14);
+  const r = rig({ files: [pc], sameData: true });
+  const e = await runPull(r.ports);
+  check('identical data is reported as same, not applied', e.kind === 'same', JSON.stringify(e));
+  check('identical data: live rows untouched and no safety copy', r.live() === LIVE_BEFORE && r.safetyCopies.length === 0, r.calls.join(','));
+  check('identical data: the file stays in the list', r.local.some((l) => l.name === pc.localName));
 }
 
 // 15. what may hold a replacement back: a backup already running, or the screen being off. Nothing else.

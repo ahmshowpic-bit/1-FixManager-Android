@@ -37,6 +37,7 @@ export const settingsApi = {
   backups: async () => (await request<BackupInfo[]>({ method: 'GET', url: '/settings/backups' })).data,
   createBackup: async (password: string) => (await request<BackupInfo>({ method: 'POST', url: '/settings/backups', data: { password } })).data,
   verify: async (name: string, password: string) => (await request<BackupVerification>({ method: 'POST', url: `/settings/backups/${name}/verify`, data: { password }, timeout: 0 })).data,
+  same: async (name: string, password: string) => (await request<{ same: boolean; tables: number }>({ method: 'POST', url: `/settings/backups/${name}/same`, data: { password }, timeout: 0 })).data,
   restore: async (name: string, password: string) => (await request<{ staged: true; name: string }>({ method: 'POST', url: `/settings/backups/${name}/restore`, data: { password, confirm: true }, timeout: 0 })).data,
   remove: async (name: string) => { await request({ method: 'DELETE', url: `/settings/backups/${name}` }); },
   download: (name: string) => downloadFile(`/settings/backups/${name}/file`, name),

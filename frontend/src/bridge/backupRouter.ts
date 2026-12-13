@@ -58,6 +58,10 @@ export function createAndroidBackupRouter(service: AndroidBackupService, contain
   r.post('/backups/:name/verify', async (req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: await service.verify(String(req.params.name), passwordOf(req)) });
   });
+  // Is the backup's data the same as the live data? Proves the password too; never changes anything.
+  r.post('/backups/:name/same', async (req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await service.sameContent(String(req.params.name), passwordOf(req)) });
+  });
   r.get('/backups/:name/file', async (req: MiniRequest, res: MiniResponse) => {
     // The bridge download handler unwraps the TOP-LEVEL fileBase64 into bytes for the share sheet.
     const fileBase64 = await service.fileBase64(String(req.params.name));

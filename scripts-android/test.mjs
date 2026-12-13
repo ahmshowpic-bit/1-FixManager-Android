@@ -26,3 +26,5 @@ try {
 { const r=spawnSync(process.execPath,['scripts-android/share-lifecycle-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('share lifecycle failed'); }
 
 { const r=spawnSync(process.execPath,['scripts-android/drawer-bridge-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('drawer bridge regression failed'); }
+
+{ const r=spawnSync(process.execPath,['scripts-android/pc-pull-same-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('same-content proof failed'); }

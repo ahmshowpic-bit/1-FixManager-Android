@@ -88,6 +88,8 @@ export type PullEvent =
   | { kind: 'exists'; id: string; name: string; createdTime: string }
   /** a safety copy of the live data was taken and the live data now holds the pulled backup */
   | { kind: 'applied'; id: string; name: string; createdTime: string; safetyCopy: string }
+  /** the backup holds exactly the data already on the phone: nothing was replaced and nothing was copied */
+  | { kind: 'same'; id: string; name: string; createdTime: string }
   /** in the list but the replacement did not happen; the live data is untouched */
   | { kind: 'kept'; id: string; name: string; createdTime: string; message: string }
   | { kind: 'cancelled' }
@@ -108,8 +110,9 @@ export interface PullPorts {
   importFile(name: string, bytes: Uint8Array): Promise<{ name: string }>;
   /** True when a replacement may start now: no backup is running and the screen is on (see {@link canApplyNow}). */
   canApply(): boolean;
-  /** Checks the pulled file's password, takes a safety copy of the live data, then replaces it. Throws on any failure. */
-  apply(name: string): Promise<{ safetyCopy: string }>;
+  /** Proves the pulled file's password, compares its data with the live data, and only then takes a safety copy and
+   *  replaces the live data. `same` means nothing was replaced because the contents already match. Throws on failure. */
+  apply(name: string): Promise<{ same: boolean; safetyCopy?: string }>;
 }
 
 const messageOf = (e: unknown): string => {
@@ -133,8 +136,12 @@ export async function runPull(ports: PullPorts, knownPcAt = 0, pulled: PulledFil
   // already on the phone, never applied: apply it now, with no second download
   if (decision.mode === 'apply') {
     if (!ports.canApply()) return { kind: 'added', id: file.id, name: decision.name, createdTime: file.createdTime };
-    try { const r = await ports.apply(decision.name); return { kind: 'applied', id: file.id, name: decision.name, createdTime: file.createdTime, safetyCopy: r.safetyCopy }; }
-    catch (e) { return { kind: 'kept', id: file.id, name: decision.name, createdTime: file.createdTime, message: messageOf(e) }; }
+    try {
+      const r = await ports.apply(decision.name);
+      return r.same
+        ? { kind: 'same', id: file.id, name: decision.name, createdTime: file.createdTime }
+        : { kind: 'applied', id: file.id, name: decision.name, createdTime: file.createdTime, safetyCopy: r.safetyCopy ?? '' };
+    } catch (e) { return { kind: 'kept', id: file.id, name: decision.name, createdTime: file.createdTime, message: messageOf(e) }; }
   }
 
   let cachePath: string;
@@ -159,6 +166,10 @@ export async function runPull(ports: PullPorts, knownPcAt = 0, pulled: PulledFil
   const localName = stored.name;
 
   if (!ports.canApply()) return { kind: 'added', id: file.id, name: localName, createdTime: file.createdTime };
-  try { const r = await ports.apply(localName); return { kind: 'applied', id: file.id, name: localName, createdTime: file.createdTime, safetyCopy: r.safetyCopy }; }
-  catch (e) { return { kind: 'kept', id: file.id, name: localName, createdTime: file.createdTime, message: messageOf(e) }; }
+  try {
+    const r = await ports.apply(localName);
+    return r.same
+      ? { kind: 'same', id: file.id, name: localName, createdTime: file.createdTime }
+      : { kind: 'applied', id: file.id, name: localName, createdTime: file.createdTime, safetyCopy: r.safetyCopy ?? '' };
+  } catch (e) { return { kind: 'kept', id: file.id, name: localName, createdTime: file.createdTime, message: messageOf(e) }; }
 }

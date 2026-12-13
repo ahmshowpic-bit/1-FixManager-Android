@@ -21,7 +21,7 @@ import {
   packBackupV2, checkBackupV2, readBackupHeaderAny, deriveKeyHex, extractBackupBytes, makeV2Kdf,
 } from '../../../backend/src/modules/settings/backupFormat.async';
 import type { ADb } from '../../../backend/src/core/database/adb';
-import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom } from '../../../backend/src/modules/settings/backupCopy';
+import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
 
 const DIR = 'backups';
 export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
@@ -186,6 +186,51 @@ export class AndroidBackupService {
     } finally {
       await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Is the data inside this backup the same as the live data? Opened read-only with the backup's own password (so a wrong
+   * password throws before anything moves), then compared table by table inside SQLite: equal row counts and empty set
+   * differences both ways. The `settings` table is skipped: the phone keeps its own app lock and device keys by design.
+   * No row is ever copied into the live database here.
+   */
+  async sameContent(name: string, password: string): Promise<{ same: boolean; tables: number }> {
+    const bytes = await readBackupFile(name);
+    const { header } = readBackupHeaderAny(bytes);
+    let dbBytes: Uint8Array; let keyHex: string;
+    if (header.v === 2) { dbBytes = checkBackupV2(bytes).dbBytes; keyHex = deriveKeyHex(password, header.kdf); }
+    else {
+      const x = await extractBackupBytes(bytes, password);
+      dbBytes = x.dbBytes; keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    const tmpName = `msbak-same-${Date.now()}.db`;
+    await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) });
+    try {
+      try {
+        await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_same KEY "x'${keyHex}'"`);
+        await this.db.all('SELECT count(*) AS n FROM msbak_same.sqlite_master');
+      } catch {
+        // the engine refuses the key: same words the verify path uses, and nothing was changed
+        throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422);
+      }
+      try {
+        const tables = (await userTables(this.db, 'msbak_same')).filter((t) => t.name !== 'settings');
+        let compared = 0;
+        for (const t of tables) {
+          try {
+            const live = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM main."${q(t.name)}"`);
+            const back = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM msbak_same."${q(t.name)}"`);
+            if (Number(live?.n) !== Number(back?.n)) return { same: false, tables: compared };
+            const extra = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM (SELECT * FROM main."${q(t.name)}" EXCEPT SELECT * FROM msbak_same."${q(t.name)}")`);
+            if (Number(extra?.n) !== 0) return { same: false, tables: compared };
+            const missing = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM (SELECT * FROM msbak_same."${q(t.name)}" EXCEPT SELECT * FROM main."${q(t.name)}")`);
+            if (Number(missing?.n) !== 0) return { same: false, tables: compared };
+            compared++;
+          } catch { return { same: false, tables: compared }; }   // a table this build cannot line up (older schema): treat as different
+        }
+        return { same: true, tables: compared };
+      } finally { await this.db.exec('DETACH DATABASE msbak_same').catch(() => undefined); }
+    } finally { await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined); }
   }
 
   async create(password: string, now: Date = new Date()): Promise<BackupInfo> {
