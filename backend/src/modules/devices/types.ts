@@ -20,7 +20,8 @@ export interface RepairListParams {
   /** Extra customers whose repairs match the free-text query (resolved by the parties service; devices never joins customers). */
   customerIds?: number[];
   /** When the query is just a number ("25", "dv25", "٢٥"): the device code it means ("DV-0025"). That row is listed first. */
-  exactCode?: string;
+  /** The device number a typed text stands for ("25", "mb25"): that repair is listed first. */
+  codeNumber?: number;
   q?: string; owingOnly?: boolean; quickOnly?: boolean; receivedFrom?: string; receivedTo?: string; limit?: number; offset?: number;
 }
 

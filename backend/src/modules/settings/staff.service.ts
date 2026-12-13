@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { displayDeviceCode } from '../../../../shared/deviceCode';
 import type { RequestHandler } from 'express';
 import type { ADb } from '../../core/database/adb';
 import type { SettingsRepository } from '../../core/database/coreRepositories';
@@ -271,8 +272,8 @@ export class StaffService {
     const ids = [...new Set(rows.map(idOf).filter((x): x is number => x !== null))];
     const info = new Map<number, { code: string; model: string | null; customer: string | null }>();
     if (ids.length > 0) {
-      const found = (await this.db.all(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
-      for (const f of found) info.set(f.id, { code: f.device_code, model: f.device_model, customer: f.customer_name });
+      const found = (await this.db.all(`SELECT r.id, r.device_code, r.code_prefix, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; code_prefix: string | null; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { code: displayDeviceCode(f.device_code, f.code_prefix), model: f.device_model, customer: f.customer_name });
     }
     const KIND_ACTION: Partial<Record<ActionKind, string>> = { received: 'الصيانة · استلام جهاز', quick: 'الصيانة · إصلاح سريع (استلام وتسليم)', ready: 'الصيانة · أصلح الجهاز (جاهز)', delivered: 'الصيانة · سلّم الجهاز' };
     return rows.map((r) => {
@@ -315,8 +316,8 @@ export class StaffService {
     const ids = [...new Set(todays.filter((a) => a.repair_id !== null && (a.kind === 'received' || a.kind === 'quick' || a.kind === 'ready' || a.kind === 'delivered')).map((a) => a.repair_id as number))];
     const info = new Map<number, { deviceCode: string; deviceModel: string | null; customerName: string | null }>();
     if (ids.length > 0) {
-      const found = (await this.db.all(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
-      for (const f of found) info.set(f.id, { deviceCode: f.device_code, deviceModel: f.device_model, customerName: f.customer_name });
+      const found = (await this.db.all(`SELECT r.id, r.device_code, r.code_prefix, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; code_prefix: string | null; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { deviceCode: displayDeviceCode(f.device_code, f.code_prefix), deviceModel: f.device_model, customerName: f.customer_name });
     }
     const addJob = (r: TeamRow, a: RecentRow, action: DeviceJob['action']): void => {
       const d = a.repair_id === null ? undefined : info.get(a.repair_id);

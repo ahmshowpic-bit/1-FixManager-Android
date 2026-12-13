@@ -19,6 +19,7 @@ import type { BackupOptions } from './modules/settings/backup.service';
 import { createReportsModule } from './modules/reports/reports.module';
 import { createTreasuryRouter } from './modules/treasury/treasury.routes';
 import { TreasuryService } from './modules/treasury/treasury.service';
+import { PREFIX_DESKTOP, type DeviceCodePrefix } from '../../shared/deviceCode';
 
 /**
  * Composition root: the ONLY place that knows how modules are wired together. server.ts will call buildContainer()
@@ -29,6 +30,8 @@ export function buildContainer(args: {
   db: ADb; capabilities: Pick<DbCapabilities, 'fts5Trigram'>; backup?: BackupOptions;
   /** The real program turns this on: stock and supplier money may only leave a drawer that covers it (see TreasuryService.ensureDrawerCovers). */
   strictDrawer?: boolean; androidShopName?: boolean;
+  /** Prefix stamped on NEW device codes: 'MB' on Android, 'PC' on Windows. Never changes an existing code. */
+  codePrefix?: DeviceCodePrefix;
 }) {
   const { db, capabilities } = args;
   const tx = new AsyncTxManager(db);
@@ -37,7 +40,7 @@ export function buildContainer(args: {
   const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false, settings: new SettingsRepository(db) });
   const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
   const customers = new CustomerService(new CustomerRepository(db), tx);
-  const devices = createDevicesModule({ db, tx, sequences, inventory, treasury, customers });
+  const devices = createDevicesModule({ db, tx, sequences, codePrefix: args.codePrefix ?? PREFIX_DESKTOP, inventory, treasury, customers });
 
   const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
   const reports = createReportsModule({ db });

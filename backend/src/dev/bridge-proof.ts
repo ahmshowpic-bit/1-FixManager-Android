@@ -47,7 +47,7 @@ await check('no token -> 401', 'GET', '/api/settings', undefined, (r) => r.statu
 await check('settings', 'GET', '/api/settings', undefined, ok());
 await check('dashboard', 'GET', '/api/dashboard', undefined, ok());
 await check('repairs list', 'GET', '/api/repairs?page=1&pageSize=3', undefined, (r) => ok()(r) && r.body.data.length === 3);
-await check('repair details', 'GET', '/api/repairs/1', undefined, (r) => ok()(r) && r.body.data.repair.deviceCode === 'DV-0001');
+await check('repair details', 'GET', '/api/repairs/1', undefined, (r) => ok()(r) && r.body.data.repair.deviceCode === 'PC-0001');
 await check('by code', 'GET', '/api/repairs/by-code/DV-0002', undefined, ok());
 await check('create repair', 'POST', '/api/repairs', { customer: { name: 'اختبار بريدج', phone: '01000000001' }, deviceType: 'موبايل', deviceModel: 'B1', problem: 'x', parts: [], laborCost: 7000, discount: 0, paidNow: 7000, notes: null }, (r) => r.status === 201 && r.body.success);
 await check('validation 422', 'POST', '/api/repairs', { deviceType: 'موبايل' }, (r) => r.status === 422 && r.body.error.code === 'VALIDATION_ERROR');

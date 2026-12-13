@@ -3,6 +3,7 @@ import type { AsyncTxManager } from '../../core/database/adb';
 import { nowIso } from '../../core/utils/dates';
 import { formatEgp, type Piastres } from '../../core/utils/money';
 import type { RepairStatus } from '../../../../shared/types/enums';
+import { deviceCodeCandidates, deviceCodeNumber, displayDeviceCode, formatDeviceCode, latinDigits, LEGACY_PREFIX, type DeviceCodePrefix } from '../../../../shared/deviceCode';
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
 import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
@@ -14,6 +15,8 @@ import type {
 
 export interface DevicesDeps {
   tx: AsyncTxManager;
+  /** The prefix this platform stamps on NEW repairs (MB on Android, PC on Windows). */
+  codePrefix: DeviceCodePrefix;
   repairs: RepairRepository; repairItems: RepairItemRepository;
   payments: RepairPaymentRepository; history: RepairStatusHistoryRepository;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
@@ -24,21 +27,18 @@ export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 
 interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
 
-/** Arabic-Indic digits → Latin ("٢٥" → "25"), so a number typed on an Arabic keyboard finds the same rows. */
-export function latinDigits(s: string): string {
-  return s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+export { latinDigits };
+
+/** "12", "mb12", "PC-12", "١٢" → "MB-0012" (this platform's prefix), so the owner can type a short number.
+ *  Anything else is returned upper-cased unchanged. */
+export function normalizeDeviceCode(raw: string, prefix: DeviceCodePrefix = LEGACY_PREFIX): string {
+  const n = deviceCodeNumber(raw);
+  return n === null ? raw.trim().toUpperCase() : formatDeviceCode(n, prefix);
 }
 
-/** "12", "dv12", "DV-12", "١٢" → "DV-0012" (so the owner can type a short number). Anything else is returned upper-cased. */
-export function normalizeDeviceCode(raw: string): string {
-  const s = latinDigits(raw.trim().toUpperCase().replace(/\s+/g, ''));
-  const m = /^(?:DV-?)?(\d{1,9})$/.exec(s);
-  return m ? `DV-${(m[1] as string).padStart(4, '0')}` : s;
-}
-
-/** The device code a search text stands for, when the text is only a number ("25", "dv 25", "DV-0025"); otherwise undefined. */
-export function exactCodeOf(q: string): string | undefined {
-  return /^(?:DV-?)?\d{1,9}$/.test(latinDigits(q.trim().toUpperCase().replace(/\s+/g, ''))) ? normalizeDeviceCode(q) : undefined;
+/** The device number a search text stands for ("25", "mb 25", "DV-0025"); undefined when it is not a code. */
+export function codeNumberOf(q: string): number | undefined {
+  return deviceCodeNumber(q) ?? undefined;
 }
 
 /**
@@ -56,7 +56,7 @@ export class DevicesService {
   async list(p: RepairListParams): Promise<{ rows: RepairListRow[]; total: number }>{
     const q = latinDigits((p.q ?? '').trim());
     const customerIds = q ? await this.d.customers.searchIds(q, 200) : undefined;
-    const { rows, total } = await this.d.repairs.list({ ...p, q, customerIds, exactCode: exactCodeOf(q) });
+    const { rows, total } = await this.d.repairs.list({ ...p, q, customerIds, codeNumber: codeNumberOf(q) });
     const names = await this.d.customers.getMany([...new Set(rows.map((r) => r.customerId))]);
     return { rows: rows.map((r) => ({ ...r, customer: names.get(r.customerId) ?? null })), total };
   }
@@ -68,10 +68,12 @@ export class DevicesService {
   async getDetails(id: number): Promise<RepairDetails>{ return await this.loadDetails(id); }
 
   async getByCode(code: string): Promise<RepairDetails> {
-    const normalized = normalizeDeviceCode(code);
-    const r = await this.d.repairs.getByDeviceCode(normalized);
+    // storage keeps the DV-#### shape, so a lookup tries that first and still accepts MB-/PC- rows from another device
+    const candidates = deviceCodeCandidates(code, LEGACY_PREFIX);
+    const normalized = displayDeviceCode(candidates[0] ?? '', this.d.codePrefix);
+    const r = await this.d.repairs.getByDeviceCode(candidates);
     if (!r) {
-      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(normalized) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
+      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(candidates) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
     }
     return await this.loadDetails(r.id);
   }

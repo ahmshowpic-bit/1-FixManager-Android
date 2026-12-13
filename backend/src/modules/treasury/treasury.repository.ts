@@ -47,7 +47,7 @@ abstract class LedgerRepository<K extends string, R extends string> extends ABas
     const binds = { kind: p.kind ?? null, from: p.from ?? null, to: p.to ?? null };
     const inner = `SELECT t.*, SUM(t.amount) OVER (ORDER BY t.id) AS balance_after,
         CASE t.ref_type
-          WHEN 'repair' THEN (SELECT r.device_code FROM repairs r WHERE r.id = t.ref_id)
+          WHEN 'repair' THEN (SELECT CASE WHEN r.code_prefix IS NULL THEN r.device_code ELSE r.code_prefix || '-' || substr(r.device_code, 4) END FROM repairs r WHERE r.id = t.ref_id)
           WHEN 'supplier_payment' THEN (SELECT s.name FROM supplier_payments sp JOIN suppliers s ON s.id = sp.supplier_id WHERE sp.id = t.ref_id)
           WHEN 'stock_movement' THEN (SELECT i.name FROM stock_movements m JOIN items i ON i.id = m.item_id WHERE m.id = t.ref_id)
         END AS ref_label
