@@ -52,7 +52,7 @@ const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
 };
 
 /** The polymorphic reference columns: ref_type says which table ref_id points at. */
-const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, string> }> = {
+export const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, string> }> = {
   stock_movements: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_purchase: 'supplier_purchases' } },
   capital_transactions: { typeColumn: 'ref_type', tables: { repair: 'repairs', supplier_payment: 'supplier_payments', stock_movement: 'stock_movements', profit_transaction: 'profit_transactions' } },
   profit_transactions: { typeColumn: 'ref_type', tables: { repair: 'repairs', capital_transaction: 'capital_transactions' } },

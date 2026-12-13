@@ -19,6 +19,7 @@ run('../tests-android/change-log-proof.ts', root + 'backend');
 run('../tests-android/merge-proof.ts', root + 'backend');
 run('../tests-android/conflict-proof.ts', root + 'backend');
 run('../tests-android/ledger-proof.ts', root + 'backend');
+run('../tests-android/transport-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';
