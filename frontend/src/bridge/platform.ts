@@ -12,6 +12,7 @@ import type { ADb } from '../../../backend/src/core/database/adb';
 import { CapacitorADb } from './capacitorDb';
 import { registerPlugin } from '@capacitor/core';
 import { swapInSafetyCopy } from './safetyRestore';
+import { markSyncInstanceReset } from '@/lib/syncInstanceReset';
 import { safetyCopiesToPrune, takeSafetyCopy } from '../../../backend/src/core/database/safetyCopy';
 import { configureBridge, handleApi, type BridgePlatform } from './runtime';
 
@@ -76,7 +77,7 @@ export async function restoreSafetyCopy(name: string): Promise<{ bytes: number }
   if (!/^pre-migration-v\d+-to-v\d+-[0-9T-]+\.db$/.test(name)) throw new Error('BAD_NAME');
   const rel = `${SAFETY_DIR}/${name}`;
   const abs = `${await dataDirPath()}/${rel}`;
-  return swapInSafetyCopy({
+  const out = await swapInSafetyCopy({
     liveDbPath: async () => {
       const db = await openDb();
       const rows = await db.all<{ name: string; file: string }>('PRAGMA database_list');
@@ -87,6 +88,9 @@ export async function restoreSafetyCopy(name: string): Promise<{ bytes: number }
     replace: (a) => DB_RECOVERY.replace(a),
     reopenDatabase: async () => { await openDb(); },
   }, abs);
+  // the journal was replaced with the copy: the next start gives it a new id
+  markSyncInstanceReset();
+  return out;
 }
 
 export function initAndroidBridge(): void {

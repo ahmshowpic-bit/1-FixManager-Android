@@ -16,6 +16,7 @@ import { isBackupPin } from '../../../shared/backupPin';
 import { lifecycleCode, type DiagnosticState } from './lifecycleDiagnostics';
 import { copyFailureId } from './backupDiagnostics';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { markSyncInstanceReset } from '@/lib/syncInstanceReset';
 import { AppError } from '../../../backend/src/core/errors';
 import {
   packBackupV2, checkBackupV2, readBackupHeaderAny, deriveKeyHex, extractBackupBytes, makeV2Kdf,
@@ -362,6 +363,8 @@ export class AndroidBackupService {
       const keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
       await this.importIntoLive(x.dbBytes, keyHex, true); // v1 = written by the PC: keep this phone's app lock
     }
+    // the database was replaced: the next start gives the journal a new id
+    markSyncInstanceReset();
     return { staged: true, name };
   }
 }

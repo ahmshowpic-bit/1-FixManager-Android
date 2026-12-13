@@ -183,6 +183,24 @@ export async function applyPacket(db: ADb, packet: SyncPacket): Promise<MergeRes
 }
 
 /**
+ * Remembers which journal the other device was on. When it comes back on a different one (reinstall, restore), the id
+ * translations learned for its old journal are meaningless: a numeric id could name a different row now. They are
+ * dropped and re-learned; the content baselines are kept, because they describe rows, not ids.
+ */
+export async function notePeerInstance(db: ADb, peer: string, instance: string | null | undefined): Promise<{ reset: boolean }> {
+  if (!instance) return { reset: false };
+  const known = await db.get<{ instance: string }>('SELECT instance FROM sync_peer WHERE peer = ?', peer);
+  if (known && known.instance !== instance) {
+    await db.run('DELETE FROM id_map');
+    await db.run('DELETE FROM sync_alias');
+    await db.run('INSERT INTO sync_peer (peer, instance, at) VALUES (?, ?, strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')) ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at', peer, instance);
+    return { reset: true };
+  }
+  await db.run('INSERT INTO sync_peer (peer, instance, at) VALUES (?, ?, strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')) ON CONFLICT(peer) DO UPDATE SET instance = excluded.instance, at = excluded.at', peer, instance);
+  return { reset: false };
+}
+
+/**
  * One exchange with the other device: take its ack, apply its packet, ack it back, then leave this device's packet for
  * it. Safe to run as often as you like; running it twice in a row sends nothing the second time.
  */
@@ -208,6 +226,8 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
   const theirs = await store.get(packetName(peer));
   if (theirs) {
     const packet = JSON.parse(theirs) as SyncPacket;
+    // the other device may have come back as a different journal since we last heard from it
+    await notePeerInstance(db, peer, packet.instance);
     summary.applied = await applyPacket(db, packet);
     await store.put(ackName(peer), JSON.stringify({ throughSeq: packet.throughSeq, instance: packet.instance ?? null, at: new Date().toISOString() }));
   }
