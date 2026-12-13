@@ -23,6 +23,7 @@ import {
 } from '../../../backend/src/modules/settings/backupFormat.async';
 import type { BackupHeaderV2, BackupHeaderV3 } from '../../../backend/src/modules/settings/backupFormat.async';
 import { canWriteV3 } from '../../../shared/backupWriter';
+import { ensureIdRange } from '../../../backend/src/core/database/idRange';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
 
@@ -64,7 +65,12 @@ async function readBackupFile(name: string): Promise<Uint8Array> {
 }
 
 export class AndroidBackupService {
-  constructor(private readonly db: ADb, private readonly cachePath: string) {}
+  /**
+   * `idBase` is this device's row-id block (backend/src/core/database/idRange.ts). After a restore or a pulled
+   * computer backup the imported rows carry another device's ids, which would drag this device's AUTOINCREMENT
+   * counter into that device's range; the counter is re-pinned here and again at every start.
+   */
+  constructor(private readonly db: ADb, private readonly cachePath: string, private readonly idBase?: number) {}
 
   private async diagnosticState(): Promise<DiagnosticState> {
     const db = this.db as ADb & {backupDiagnosticState?: () => Promise<DiagnosticState>};
@@ -193,6 +199,9 @@ export class AndroidBackupService {
     } finally {
       await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
     }
+    // The imported rows carry the other device's ids, which would drag this device's AUTOINCREMENT counter into that
+    // device's block. Re-pin it here, and again at every start (self-healing, so a failure here never fails a good restore).
+    if (this.idBase !== undefined) await ensureIdRange(this.db, this.idBase).catch(() => undefined);
   }
 
   /**

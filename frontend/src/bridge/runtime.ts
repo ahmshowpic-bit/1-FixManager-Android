@@ -22,6 +22,8 @@ import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/
 import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { AndroidBackupService } from './backupAndroid';
+import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/database/idRange';
+import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
 
@@ -67,7 +69,11 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   await platform.migrate(db);
   bootStage = 'FTS_PROBE';
   const fts5Trigram = await platform.probeFts5Trigram(db);
-  const container = buildContainer({ db, androidShopName: true, strictDrawer: true, capabilities: { fts5Trigram } });
+  const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
+  // Pin this device's row-id block so a merge with the computer can never allocate the same id twice. A device id
+  // that cannot be read is already a licence-level failure; ids then stay as they are and the next start pins them.
+  let idBase: number | undefined;
+  try { idBase = await idBaseFromDevice(await platform.deviceId()); await ensureIdRange(db, idBase); } catch { idBase = undefined; }
 
   // The session token is in-process only: it never crosses a socket on Android, but the same
   // guard code runs so behavior matches the desktop (a random value per launch).
@@ -85,7 +91,7 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   api.use('/license', createLicenseRouter(licenseService) as never);
   // Android backup endpoints shadow the container's file-based ones (mounted first; unmatched
   // /settings paths fall through to the container router unchanged).
-  const backupService = new AndroidBackupService(db, await platform.cacheDirPath());
+  const backupService = new AndroidBackupService(db, await platform.cacheDirPath(), idBase);
   const settingsRouter = container.routers['/settings'] as unknown as MiniRouter;
   api.use('/settings', container.staffGuard as never);
   api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter) as never);
