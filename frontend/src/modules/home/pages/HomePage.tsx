@@ -1,4 +1,8 @@
 import { PageLoader } from '@/components/PageLoader';
+import { RefreshCw } from 'lucide-react';
+import { usePullToRefresh } from '@/lib/usePullToRefresh';
+import { refreshAllQueries } from '@/lib/queryClient';
+import { loadPull, pullNow } from '@/lib/pcPullJob';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import { useBackups } from '@/modules/settings/hooks/useSettings';
 import { itemLabel } from '@/lib/itemName';
@@ -53,6 +57,12 @@ export function HomePage() {
   const isManager = useIsManager();
   const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
   const q = useDashboard(month);
+  // Swipe down on الرئيسية: re-read every screen, and check Drive for a newer computer backup right away instead of
+  // waiting for the six-hour gap. The switch decides whether that check may replace anything.
+  const pull = usePullToRefresh(async () => {
+    await refreshAllQueries().catch(() => undefined);
+    if (loadPull().on) await pullNow(() => { void refreshAllQueries(); }, { announce: true });
+  });
   const d = q.data;
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
@@ -69,7 +79,7 @@ export function HomePage() {
   const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered + r.failed === 0;
 
   return (
-    <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
+    <div ref={pull.rootRef} className={cn('relative space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
       <div className="space-y-2">
       {/* The heading row: الرئيسية on the right, the app name once at the far end of the same line. */}
       <div className="flex items-baseline justify-between gap-2">
@@ -193,6 +203,16 @@ export function HomePage() {
           </div>
         )}
       </Section>
+
+      {/* The swipe indicator floats over the top of the page, so it never shifts the heading row the shell proof pins. */}
+      <div data-pull-indicator style={{ height: pull.distance }} aria-hidden={pull.distance === 0} className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-end justify-center overflow-hidden">
+        {pull.distance > 0 && (
+          <span role="status" className="mb-1 flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-muted shadow">
+            <RefreshCw size={14} className={pull.busy ? 'animate-spin text-primary' : pull.armed ? 'text-primary' : ''} />
+            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'سيب للتحديث' : 'اسحب للتحديث'}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
