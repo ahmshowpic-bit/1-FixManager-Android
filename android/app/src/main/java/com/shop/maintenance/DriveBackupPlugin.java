@@ -192,14 +192,131 @@ public class DriveBackupPlugin extends Plugin {
   JSObject r=new JSObject();r.put("files",arr);call.resolve(r);
  });}
 
- private JSONObject sendOnce(String token,File f,String name,byte[] head,byte[] tail,String boundary)throws Exception{
-  HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"POST",token);
-  c.setDoOutput(true);c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);
-  c.setFixedLengthStreamingMode(head.length+f.length()+tail.length);
-  try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(f)){out.write(head);byte[] b=new byte[65536];int n;long sent=0,total=f.length();int lastPct=-1;while((n=in.read(b))>0){out.write(b,0,n);sent+=n;int pct=(int)(sent*100/Math.max(1,total));if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",sent);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جاري رفع النسخة إلى Google Drive",pct+"%",pct,false);}}out.write(tail);}
+ /** A resumable chunk must be a multiple of 256 KB (except the last one); 1 MB keeps the request count low. */
+ static final int CHUNK=1024*1024;
+ /** A dropped connection resumes from the last byte Drive confirmed; this is how many consecutive failures we accept. */
+ static final int RESUMABLE_TRIES=6;
+
+ /** The container version the file really is (header JSON "v"), so Drive's appProperties never lie about the format. */
+ private static String formatOf(File f){
+  try(RandomAccessFile raf=new RandomAccessFile(f,"r")){
+   byte[] head=new byte[12];
+   if(raf.read(head)<12||!"MSBAK001".equals(new String(head,0,8,"UTF-8")))return FORMAT;
+   long len=((long)(head[8]&0xff)<<24)|((long)(head[9]&0xff)<<16)|((long)(head[10]&0xff)<<8)|(long)(head[11]&0xff);
+   if(len<2||len>65536)return FORMAT;
+   byte[] hb=new byte[(int)len];
+   if(raf.read(hb)<hb.length)return FORMAT;
+   int v=new JSONObject(new String(hb,"UTF-8")).optInt("v",0);
+   return v==2?"msbak-v2":(v==3?"msbak-v3":FORMAT);
+  }catch(Exception e){return FORMAT;}
+ }
+
+ private JSONObject metadata(String name,String format)throws Exception{
+  return new JSONObject().put("name",PLATFORM+"-"+name).put("parents",new JSONArray().put("appDataFolder"))
+   .put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("format",format));
+ }
+
+ /** Last byte Drive reports for a "Range: bytes=0-N" header, or -1 when there is none. */
+ private static long rangeEnd(String range){
+  if(range==null)return -1;int i=range.lastIndexOf('-');if(i<0)return -1;
+  try{return Long.parseLong(range.substring(i+1).trim());}catch(NumberFormatException e){return -1;}
+ }
+
+ /** Opens a resumable session with the same metadata the single-shot upload used, and returns its URI. */
+ private String startSession(String token,File f,String name,String format)throws Exception{
+  HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"POST",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+  c.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
+  c.setRequestProperty("X-Upload-Content-Length",String.valueOf(f.length()));
+  byte[] body=metadata(name,format).toString().getBytes("UTF-8");
+  c.setFixedLengthStreamingMode(body.length);
+  try(OutputStream out=c.getOutputStream()){out.write(body);}
   check(c);
-  JSONObject made=new JSONObject(new String(readAll(c.getInputStream()),"UTF-8"));
-  return made;
+  String loc=c.getHeaderField("Location");
+  if(loc==null||!loc.startsWith("https://"))throw new DriveError("FAILED","لم يبدأ الرفع المتواصل مع Google Drive. أعد المحاولة.");
+  return loc;
+ }
+
+ /** What Drive already holds for a session: offset>0 = resume from there, made!=null = the file is finished. */
+ static final class Probe{final long offset;final JSONObject made;Probe(long o,JSONObject m){offset=o;made=m;}}
+
+ private Probe probe(String token,String session,long total)throws Exception{
+  HttpURLConnection c=open(session,"PUT",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Range","bytes */"+total);
+  c.setFixedLengthStreamingMode(0);
+  c.getOutputStream().close();
+  int code=c.getResponseCode();
+  if(code==308)return new Probe(Math.max(0,rangeEnd(c.getHeaderField("Range"))+1),null);
+  if(code==404||code==410)throw new DriveError("SESSION_GONE","انتهت جلسة الرفع.");
+  check(c);
+  return new Probe(total,new JSONObject(new String(readAll(c.getInputStream()),"UTF-8")));
+ }
+
+ /** One PUT of the next chunk. Returns null when Drive kept only part of it (probe() then says how much). */
+ private JSONObject putChunk(String token,String session,File f,String name,long from,long total)throws Exception{
+  long to=Math.min(total,from+CHUNK)-1;
+  HttpURLConnection c=open(session,"PUT",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Range","bytes "+from+"-"+to+"/"+total);
+  c.setFixedLengthStreamingMode(to-from+1);
+  long at=from;int lastPct=-1;
+  try(OutputStream out=c.getOutputStream();RandomAccessFile raf=new RandomAccessFile(f,"r")){
+   raf.seek(from);
+   byte[] b=new byte[65536];long left=to-from+1;
+   while(left>0){
+    int n=raf.read(b,0,(int)Math.min(b.length,left));
+    if(n<=0)throw new DriveError("FAILED","تغيّر ملف النسخة أثناء الرفع. أعد المحاولة.");
+    out.write(b,0,n);left-=n;at+=n;
+    int pct=(int)(at*100/Math.max(1,total));
+    if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",at);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جاري رفع النسخة إلى Google Drive",pct+"%",pct,false);}
+   }
+  }
+  int code=c.getResponseCode();
+  if(code==308)return null;
+  check(c);
+  return new JSONObject(new String(readAll(c.getInputStream()),"UTF-8"));
+ }
+
+ /**
+  * Uploads one backup through a resumable session: the file goes up in 1 MB chunks, and after a dropped connection the
+  * session is asked how much it already has so the next chunk starts there instead of at zero. Name, app folder,
+  * appProperties, size verification and the retention rules are unchanged: only the transport is different.
+  */
+ private JSONObject sendResumable(String token,File f,String name,String format)throws Exception{
+  final long total=f.length();
+  String session=startSession(token,f,name,format);
+  long sent=0;int tries=0;
+  while(true){
+   long before=sent;
+   try{
+    if(sent>=total){
+     Probe p=probe(token,session,total);
+     if(p.made!=null)return p.made;
+     sent=p.offset;
+    }else{
+     JSONObject made=putChunk(token,session,f,name,sent,total);
+     if(made!=null)return made;
+     Probe p=probe(token,session,total);
+     if(p.made!=null)return p.made;
+     sent=p.offset;
+    }
+    tries=0;
+   }catch(IOException e){
+    if(++tries>RESUMABLE_TRIES)throw e;
+    Thread.sleep(1500L*tries);
+    try{sent=Math.max(sent,probe(token,session,total).offset);}   // resume where Drive stopped, never rewind
+    catch(DriveError gone){session=startSession(token,f,name,format);sent=0;}
+   }catch(DriveError e){
+    if(!"SESSION_GONE".equals(e.code)||++tries>RESUMABLE_TRIES)throw e;
+    session=startSession(token,f,name,format);sent=0;
+   }
+   if(sent<=before&&sent<total&&++tries>RESUMABLE_TRIES)throw new DriveError("FAILED","لم يتقدّم رفع النسخة. تحقق من الاتصال وأعد المحاولة.");
+  }
  }
 
  @PluginMethod public void backup(PluginCall call){
@@ -210,12 +327,9 @@ public class DriveBackupPlugin extends Plugin {
    File f=new File(new File(getContext().getFilesDir(),"backups"),name);
    if(!f.isFile()||f.length()<=0)throw new DriveError("FAILED","ملف النسخة غير موجود على الجهاز.");
    uploading=true;
-   String boundary="fmb"+System.currentTimeMillis();
-   byte[] head=("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+new JSONObject().put("name",PLATFORM+"-"+name).put("parents",new JSONArray().put("appDataFolder")).put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("format",FORMAT)).toString()+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes("UTF-8");
-   byte[] tail=("\r\n--"+boundary+"--").getBytes("UTF-8");
    JSONObject made;
-   try{made=sendOnce(token,f,name,head,tail,boundary);}
-   catch(IOException first){Thread.sleep(3000);made=sendOnce(token,f,name,head,tail,boundary);}   // one automatic retry on a network error
+   try{made=sendResumable(token,f,name,formatOf(f));}
+   catch(IOException e){throw new DriveError("FAILED","انقطع الاتصال أثناء رفع النسخة. أعد المحاولة، وسيكمل الرفع من حيث توقف.");}
    if(Long.parseLong(made.optString("size","-1"))!=f.length())throw new DriveError("FAILED","لم يتأكد حجم النسخة بعد الرفع. أعد المحاولة.");
    // Old copies are removed by the app (retention 7 daily + 4 weekly) only after this upload is verified; KEEP is just a safety cap.
    try{List<JSONObject> all=new ArrayList<>();for(JSONObject x:listFiles(token))if(PLATFORM.equals(platformOf(x)))all.add(x);for(int k=KEEP;k<all.size();k++){HttpURLConnection d=open("https://www.googleapis.com/drive/v3/files/"+all.get(k).getString("id"),"DELETE",token);d.getResponseCode();}}catch(Exception ignored){}
