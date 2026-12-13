@@ -70,11 +70,13 @@ const LOCAL = [{ name: PC_OLD.localName, size: PC_OLD.size, createdAt: PC_OLD.cr
     await page.waitForSelector('[data-pull-ask]', { timeout: 10000 });
     const ask = await page.$eval('[data-pull-ask]', (e) => e.innerText);
     assert.match(ask, /كلمة مرور نسخة الكمبيوتر/);
-    assert.match(ask, /٤ أرقام/);
+    assert.match(ask, /نسخة أمان/);
+    const fields = await page.$$eval('[data-pull-ask] input', (els) => els.length);
+    assert.equal(fields, 1, `the setup asks for the computer password only, got ${fields} fields`);
     assert.equal(await state(), 'false', 'the switch only turns on after the password is saved');
     await page.$eval('[data-pull-ask]', (e) => e.scrollIntoView({ block: 'center' }));
     await page.screenshot({ path: 'shots/pc-pull-setup-390.png' });
-    console.log('PASS enabling asks for the computer password and the safety-copy number, switch stays off until saved');
+    console.log('PASS enabling asks for the computer password only (the safety copy uses it too), switch stays off until saved');
 
     // 3. the same card with the switch on, as it looks on a phone that has it enabled
     await page.evaluate(() => localStorage.setItem('fm.pcPull.v1', JSON.stringify({ on: true, lastTryAt: Date.now(), lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '' })));

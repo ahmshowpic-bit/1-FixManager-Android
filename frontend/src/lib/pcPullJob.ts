@@ -5,16 +5,13 @@ import { settingsApi } from '@/api/settings';
 import { onWriteSuccess } from '@/api/client';
 import { DriveBackup, readDownloaded } from './driveBackup';
 import { driveJobBusy } from './driveJob';
-import { loadNudge } from './driveNudge';
 import { SecretStore } from './secretStore';
-import { isBackupPin } from '../../../shared/backupPin';
 import { pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
 
 /**
- * The phone side of «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the switch (device-local, never inside a backup), the two
- * secrets it needs (the computer backup's password, and the phone's own 4-digit number for the safety copy), the real
- * ports for {@link runPull}, and the moments a pull is attempted (app opened / back to the screen, and the owner
- * switching it on).
+ * The phone side of «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the switch (device-local, never inside a backup), the one
+ * secret it needs (the computer backup's password, which also protects the safety copy), the real ports for
+ * {@link runPull}, and the moments a pull is attempted (app opened / back to the screen, and the owner switching it on).
  *
  * Replacing the live data only happens on a clean app session: the moment anything is written this session the pull
  * still downloads the backup into the list but never applies it. A safety copy of the live data is taken first, so a
@@ -35,35 +32,26 @@ export const savePull = (s: PullState): void => { try { localStorage.setItem(KEY
 
 const discardCache = async (path: string = CACHE): Promise<void> => { await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined); };
 
-/** True when this phone already holds the 4-digit number used for the safety copy. */
-export const pullPinStored = (): Promise<boolean> => SecretStore.has().catch(() => false);
-
-/**
- * Turning it on stores both secrets first, so the first automatic pull does not have to ask anything.
- * `pin` is only needed when the phone has no number yet (the daily auto-backup stores the same one).
- */
-export async function enablePull(opts: { pcPassword: string; pin?: string }): Promise<void> {
-  if (opts.pin !== undefined) await SecretStore.set(opts.pin);
-  await SecretStore.set(opts.pcPassword, PC_SLOT);
+/** Turning it on stores the computer backup password, so the first automatic pull does not have to ask anything. */
+export async function enablePull(pcPassword: string): Promise<void> {
+  await SecretStore.set(pcPassword, PC_SLOT);
   savePull({ ...loadPull(), on: true, lastTryAt: 0 });
 }
-/** Turning it off forgets the computer password. The phone's number is only removed when the daily backup is off too. */
+/** Turning it off forgets the computer password. The daily backup's own number is never touched here. */
 export async function disablePull(): Promise<void> {
   savePull({ ...loadPull(), on: false });
   await SecretStore.clear(PC_SLOT).catch(() => undefined);
-  if (!loadNudge().autoOn) await SecretStore.clear().catch(() => undefined);
 }
 
 /**
  * Safety copy, then replace. The pulled file's password is proven first (a wrong one stops here with the live data
- * untouched), the safety copy is a normal phone backup in the same list, and only then is the backup applied.
+ * untouched), the safety copy is a normal phone backup in the same list protected by that same password, and only then
+ * is the backup applied.
  */
 async function applyPulled(name: string): Promise<{ safetyCopy: string }> {
   const pcPassword = await SecretStore.get(PC_SLOT);
   await settingsApi.verify(name, pcPassword);                        // wrong password -> throws, nothing replaced
-  const pin = await SecretStore.get().catch(() => '');
-  if (!isBackupPin(pin)) throw new Error('محتاج رقم النسخة (٤ أرقام) على التليفون عشان تتاخد نسخة أمان قبل التبديل. افتح الإعداد وأدخله.');
-  const safety = await settingsApi.createBackup(pin);                // the undo copy, listed on the same screen
+  const safety = await settingsApi.createBackup(pcPassword);         // the undo copy, same password, same screen
   await settingsApi.restore(name, pcPassword);                       // replaces the live data in place
   return { safetyCopy: safety.name };
 }

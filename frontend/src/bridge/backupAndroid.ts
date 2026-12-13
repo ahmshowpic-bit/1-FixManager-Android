@@ -189,7 +189,9 @@ export class AndroidBackupService {
   }
 
   async create(password: string, now: Date = new Date()): Promise<BackupInfo> {
-    if (!isBackupPin(password)) throw new AppError('VALIDATION_ERROR', 'أدخل ٤ أرقام بالضبط للنسخة الجديدة', 422);
+    // The phone's own backups use a 4-digit number; the safety copy taken before a pulled computer backup uses that
+    // backup's own password, so the same password opens both. Anything shorter than 6 characters that is not 4 digits is refused.
+    if (!isBackupPin(password) && password.length < 6) throw new AppError('VALIDATION_ERROR', 'أدخل ٤ أرقام أو كلمة مرور من ٦ أحرف على الأقل للنسخة الجديدة', 422);
     const name = `backup-${now.toISOString().slice(0, 19).replace(/:/g, '-')}.msbak`;
     await this.step('BK_DIRECTORY', 'الوصول لمجلد النسخ', ensureDir);
     if ((await this.list()).some((b) => b.name === name)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);

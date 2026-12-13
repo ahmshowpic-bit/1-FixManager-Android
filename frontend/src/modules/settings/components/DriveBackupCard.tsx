@@ -16,7 +16,7 @@ import { platformLabel } from '../lib/backupLabel';
 import { BackupActionDialog, type BackupAction } from './BackupActionDialog';
 import { DriveProgress } from './DriveProgress';
 import { useDriveJob } from '@/lib/driveJob';
-import { disablePull, enablePull, loadPull, pcPullBusy, pullNow, pullPinStored, usePcPull } from '@/lib/pcPullJob';
+import { disablePull, enablePull, loadPull, pcPullBusy, pullNow, usePcPull } from '@/lib/pcPullJob';
 import type { PullEvent } from '@/lib/pcPull';
 import { setKeys, useBackups } from '../hooks/useSettings';
 
@@ -47,7 +47,7 @@ export function DriveBackupCard() {
   const [autoOn, setAutoOn] = useState(() => loadNudge().autoOn);
   const [pullOn, setPullOn] = useState(() => loadPull().on);
   const [pullNotice, setPullNotice] = useState<string | null>(null);
-  const [pullAsk, setPullAsk] = useState<null | { pc: string; pin: string; confirm: string; needsPin: boolean; err: string | null }>(null);
+  const [pullAsk, setPullAsk] = useState<null | { pc: string; err: string | null }>(null);
   const pulling = usePcPull();
   const local = useBackups();
   const localNames = new Set((local.data ?? []).map((b) => b.name));
@@ -77,15 +77,13 @@ export function DriveBackupCard() {
   const togglePull = async () => {
     setPullNotice(null);
     if (pullOn) { await disablePull(); setPullOn(false); toast.success('تم إيقاف جلب نسخة الكمبيوتر ومسح كلمة مرورها من التليفون'); return; }
-    setPullAsk({ pc: '', pin: '', confirm: '', needsPin: !(await pullPinStored()), err: null });
+    setPullAsk({ pc: '', err: null });
   };
   const submitPullAsk = async () => {
     if (!pullAsk) return;
     const pc = pullAsk.pc.trim();
     if (pc.length < 6) { setPullAsk({ ...pullAsk, err: 'كلمة مرور نسخة الكمبيوتر ٦ أحرف على الأقل' }); return; }
-    if (pullAsk.needsPin && !isBackupPin(pullAsk.pin)) { setPullAsk({ ...pullAsk, err: 'أدخل ٤ أرقام بالضبط' }); return; }
-    if (pullAsk.needsPin && pullAsk.pin !== pullAsk.confirm) { setPullAsk({ ...pullAsk, err: 'الرقمان غير متطابقين' }); return; }
-    try { await enablePull({ pcPassword: pc, ...(pullAsk.needsPin ? { pin: pullAsk.pin } : {}) }); }
+    try { await enablePull(pc); }
     catch (e) { setPullAsk({ ...pullAsk, err: (e as { message?: string }).message ?? 'تعذّر حفظ كلمة المرور على التليفون' }); return; }
     setPullOn(true); setPullAsk(null);
     toast.success('تم تفعيل جلب نسخة الكمبيوتر');
@@ -180,15 +178,11 @@ export function DriveBackupCard() {
               <button type="button" role="switch" aria-checked={pullOn} aria-label="جلب نسخة الكمبيوتر تلقائيًا" onClick={() => void togglePull()}
                 className={`relative h-7 w-12 rounded-full transition-colors ${pullOn ? 'bg-primary' : 'bg-border'}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${pullOn ? 'end-0.5' : 'start-0.5'}`} /></button>
             </div>
-            <p className="text-xs leading-6 text-muted">{pullOn ? 'مفعّل. أول ما تفتح التطبيق ويلاقي نسخة أحدث من الكمبيوتر: ينزّلها، ياخد نسخة أمان من بياناتك الحالية، وبعدها يبدّل بياناتك بالنسخة. نسخة الأمان تفضل في القايمة تحت تقدر ترجّعها. مش بيشتغل وأنت في نص شغل أو عملية حفظ.' : 'متوقف. لو فعّلته، التطبيق ينزّل أحدث نسخة من الكمبيوتر ويطبّقها على بياناتك أول ما تفتحه، بعد ما ياخد نسخة أمان من بياناتك الحالية تقدر ترجّعها من نفس القايمة.'}</p>
+            <p className="text-xs leading-6 text-muted">{pullOn ? 'مفعّل. أول ما تفتح التطبيق ويلاقي نسخة أحدث من الكمبيوتر: ينزّلها، ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور، وبعدها يبدّل بياناتك بالنسخة. نسخة الأمان تفضل في القايمة تحت تقدر ترجّعها. مش بيشتغل وأنت في نص شغل أو عملية حفظ.' : 'متوقف. لو فعّلته، التطبيق ينزّل أحدث نسخة من الكمبيوتر ويطبّقها على بياناتك أول ما تفتحه، بعد ما ياخد نسخة أمان من بياناتك الحالية بنفس كلمة المرور تقدر ترجّعها من نفس القايمة.'}</p>
             {pullAsk && (
               <div className="space-y-2" data-pull-ask>
-                <p className="rounded-lg bg-warning-soft p-2 text-xs leading-6 text-warning">لما تفعّله، التطبيق يحفظ كلمة مرور نسخة الكمبيوتر على التليفون عشان ينزّلها ويطبّقها لوحده. ولو مفيش رقم نسخة محفوظ على التليفون، بياخد رقم ٤ أرقام لنسخة الأمان اللي بتترجع منها.</p>
-                <Input type="password" autoComplete="off" placeholder="كلمة مرور نسخة الكمبيوتر" aria-label="كلمة مرور نسخة الكمبيوتر" enterKeyHint={pullAsk.needsPin ? 'next' : 'done'} value={pullAsk.pc} onChange={(e) => setPullAsk({ ...pullAsk, pc: e.target.value, err: null })} />
-                {pullAsk.needsPin && (<>
-                  <Input type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={4} placeholder="رقم نسخة الأمان (٤ أرقام)" aria-label="رقم نسخة الأمان" enterKeyHint="next" value={pullAsk.pin} onChange={(e) => setPullAsk({ ...pullAsk, pin: backupPinDigits(e.target.value), err: null })} />
-                  <Input type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={4} placeholder="تأكيد الرقم" aria-label="تأكيد رقم نسخة الأمان" enterKeyHint="done" value={pullAsk.confirm} onChange={(e) => setPullAsk({ ...pullAsk, confirm: backupPinDigits(e.target.value), err: null })} />
-                </>)}
+                <p className="rounded-lg bg-warning-soft p-2 text-xs leading-6 text-warning">لما تفعّله، التطبيق يحفظ كلمة مرور نسخة الكمبيوتر على التليفون عشان ينزّلها ويطبّقها لوحده، وبيعمل نسخة أمان من بياناتك الحالية بنفس كلمة المرور قبل أي تبديل.</p>
+                <Input type="password" autoComplete="off" placeholder="كلمة مرور نسخة الكمبيوتر" aria-label="كلمة مرور نسخة الكمبيوتر" enterKeyHint="done" value={pullAsk.pc} onChange={(e) => setPullAsk({ ...pullAsk, pc: e.target.value, err: null })} />
                 {pullAsk.err && <p role="alert" className="text-xs text-danger">{pullAsk.err}</p>}
                 <div className="flex gap-2"><Button size="sm" onClick={() => void submitPullAsk()}>تفعيل</Button><Button size="sm" variant="outline" onClick={() => setPullAsk(null)}>إلغاء</Button></div>
               </div>

@@ -23,7 +23,9 @@ export function BackupActionDialog({ action, onClose }: { action: BackupAction |
 
 function Inner({ action, onClose }: { action: BackupAction; onClose: () => void }) {
   const qc = useQueryClient();
-  const numericPin = isAndroidApp() && !('platform' in action && action.platform === 'pc'); // PC backups keep their own password (any length)
+  // Creating a phone backup uses the 4-digit number. Restoring or checking one accepts any password, because a phone
+  // backup can also be the safety copy taken before a pulled computer backup, and that one carries the computer password.
+  const numericPin = action.kind === 'create' && isAndroidApp() && !('platform' in action && action.platform === 'pc');
   const confirmInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
