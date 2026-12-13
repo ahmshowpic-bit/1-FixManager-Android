@@ -1,0 +1,74 @@
+/**
+ * Rows both devices changed. The merge never picks a side: it files the two versions here, leaves the live row exactly
+ * as it was, and the owner resolves each one from a list. A resolution is recorded, so the same row is never asked
+ * about twice and the decision stays as evidence.
+ */
+import type { ADb } from '../database/adb';
+import type { Row } from './merge';
+
+/** Columns that say when, not what: they never make two versions of a row a conflict. */
+const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot']);
+
+export interface ConflictField { column: string; local: unknown; remote: unknown }
+export interface OpenConflict {
+  id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference';
+  at: string; fields: ConflictField[];
+  /** The row this device has (null when the incoming row's parent never arrived). */
+  localRow: Row | null;
+}
+
+const content = (row: Row | null): Row => {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(row ?? {})) if (!NOT_CONTENT.has(k)) out[k] = v;
+  return out;
+};
+
+/** What the two sides disagree about, column by column. Order is stable, so the list reads the same every time. */
+export function differingFields(local: Row | null, remote: Row | null): ConflictField[] {
+  const a = content(local), b = content(remote);
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => k !== 'id').sort();
+  return keys.filter((k) => String(a[k] ?? '') !== String(b[k] ?? '')).map((k) => ({ column: k, local: a[k] ?? null, remote: b[k] ?? null }));
+}
+
+export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[]> {
+  const rows = await db.all<{ id: number; tbl: string; remote_id: number; local_id: number; reason: OpenConflict['reason']; at: string; local_row: string | null; remote_row: string }>(
+    'SELECT id, tbl, remote_id, local_id, reason, at, local_row, remote_row FROM sync_conflict WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+  return rows.map((r) => ({
+    id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
+    localRow: r.local_row ? JSON.parse(r.local_row) as Row : null,
+    fields: differingFields(r.local_row ? JSON.parse(r.local_row) as Row : null, JSON.parse(r.remote_row) as Row),
+  }));
+}
+
+export const openConflictCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL'))?.n ?? 0;
+
+/**
+ * His answer for one row.
+ *   'local'  keep this device's version; the row is marked as agreed so it stops coming back
+ *   'remote' take the other device's version (its ids are already translated); same marking afterwards
+ *   'dropped' the row cannot be applied at all (a missing parent): just close the question
+ * Never touches any other row, and never guesses.
+ */
+export async function resolveConflict(db: ADb, id: number, choice: 'local' | 'remote' | 'dropped'): Promise<{ resolved: true; tbl: string; localId: number }> {
+  const c = await db.get<{ tbl: string; remote_id: number; local_id: number; local_row: string | null; remote_row: string; resolved_at: string | null }>(
+    'SELECT tbl, remote_id, local_id, local_row, remote_row, resolved_at FROM sync_conflict WHERE id = ?', id);
+  if (!c) throw new Error('CONFLICT_NOT_FOUND');
+  if (c.resolved_at) throw new Error('ALREADY_RESOLVED');
+  const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+
+  if (choice === 'remote' && c.local_row) {
+    const remote = JSON.parse(c.remote_row) as Row;
+    const keys = Object.keys(remote).filter((k) => k !== 'id');
+    await db.run(`UPDATE ${quote(c.tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => remote[k] as never), c.local_id);
+  }
+  if (c.local_row) {
+    const row = await db.get<Row>(`SELECT * FROM ${quote(c.tbl)} WHERE id = ?`, c.local_id);
+    if (row) {
+      const snapshot = JSON.stringify(Object.keys(row).sort().map((k) => [k, row[k] ?? null]));
+      await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', c.tbl, c.local_id, snapshot);
+    }
+  }
+  await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
+  return { resolved: true, tbl: c.tbl, localId: c.local_id };
+}

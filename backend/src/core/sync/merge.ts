@@ -72,6 +72,21 @@ async function columnsOf(db: ADb, tbl: string): Promise<Set<string>> {
   return new Set(rows.map((r) => r.name));
 }
 
+/**
+ * Files a row that both devices changed, so the owner decides. One question per row: re-applying refreshes it, and a NEW
+ * disagreement after he already decided reopens it (his old answer was about the old values).
+ */
+async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; localId: number; reason: MergeConflict['reason']; column?: string; localRow: Row | null; remoteRow: Row }): Promise<void> {
+  await db.run(
+    `INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, column_name, local_row, remote_row)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(tbl, remote_id) DO UPDATE SET local_id = excluded.local_id, reason = excluded.reason, column_name = excluded.column_name,
+       local_row = excluded.local_row, remote_row = excluded.remote_row, at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+       resolved_at = NULL, resolution = NULL`,
+    a.tbl, a.remoteId, a.localId, a.reason, a.column ?? null,
+    a.localRow ? JSON.stringify(a.localRow) : null, JSON.stringify(a.remoteRow));
+}
+
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
   const result: MergeResult = { inserted: {}, updated: {}, unchanged: 0, conflicts: [], skipped: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
@@ -119,7 +134,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             values[key] = mapped;
           } else values[key] = value;
         }
-        if (missing) { result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing }); continue; }
+        if (missing) {
+          await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
+          result.conflicts.push({ tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing });
+          continue;
+        }
 
         let known = await lookup(tbl, remoteId);
         if (known === undefined) {
@@ -134,7 +153,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               if (identical) {
                 await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, same.id, snapshotOf(local));
                 result.unchanged++;
-              } else result.conflicts.push({ tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural });
+              } else {
+                await holdConflict(db, { tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural, localRow: local ?? null, remoteRow: values });
+                result.conflicts.push({ tbl, remoteId, localId: same.id, reason: 'changed-here', column: natural });
+              }
               continue;
             }
           }
@@ -157,11 +179,19 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
         const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
-        if (stored && stored.snapshot !== snapshotOf(current)) { result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' }); continue; }
+        if (stored && stored.snapshot !== snapshotOf(current)) {
+          await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
+          result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
+          continue;
+        }
         const changedHere = stored === undefined;   // never synced before: treat as a conflict only if it differs
         const keys = Object.keys(values).filter((k) => String(current[k] ?? '') !== String(values[k] ?? ''));
         if (!changedHere && keys.length === 0) { result.unchanged++; continue; }
-        if (changedHere) { result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' }); continue; }
+        if (changedHere) {
+          await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
+          result.conflicts.push({ tbl, remoteId, localId: known, reason: 'changed-here' });
+          continue;
+        }
         await db.run(`UPDATE ${quote(tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => values[k] as never), known);
         const after = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, known, snapshotOf(after ?? {}));
