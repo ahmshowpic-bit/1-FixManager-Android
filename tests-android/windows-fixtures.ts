@@ -12,7 +12,8 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, bundleFrom } from '../backend/src/core/sync/merge';
 import { buildPacket, applyPacket, syncOnce, memoryStore, type SyncPacket } from '../backend/src/core/sync/transport';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { MERGE_ORDER } from '../backend/src/core/sync/merge';
+import { openConflicts, openNotices, resolveConflict, resolveNotice } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -167,6 +168,10 @@ const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as 
   const packet = (await buildPacket(a, 'phone'))!;
   check('E a packet carries only the merged tables', JSON.stringify(Object.keys(packet.rows)) === JSON.stringify(['customers']), JSON.stringify(Object.keys(packet.rows)));
   check('E the technician PIN hash never leaves the device', !JSON.stringify(packet).includes('pbkdf2'));
+  check('E the merged set is exactly the 15 allowlisted tables', MERGE_ORDER.length === 15 && !(MERGE_ORDER as readonly string[]).includes('technicians'), MERGE_ORDER.join(','));
+  const forbidden = ['settings', 'activity_log', 'security_events', 'repair_photos', 'item_compatible_models',
+    'change_log', 'sync_state', 'id_map', 'sync_alias', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice'];
+  check('E no device-local table can appear in a packet, at any size', forbidden.every((t) => !(MERGE_ORDER as readonly string[]).includes(t)));
 }
 
 // ------------------------------------------------------------------ F. an ack from before a reinstall is ignored
@@ -186,6 +191,103 @@ const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as 
   await store.put('sync/ack-phone.json', JSON.stringify({ throughSeq: first.packet!.throughSeq, instance: first.packet!.instance }));
   const real = await syncOnce(a, { device: 'phone', peer: 'computer', store });
   check('F the ack for this journal is honoured', real.acknowledged > 0 && count(A, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL') === 0, String(real.acknowledged));
+}
+
+// ------------------------------------------------------------------ G. a delete is reported, never applied
+{
+  const A = openDb('a8.db'), B = openDb('b8.db');
+  const a = new NodeADb(A), b = new NodeADb(B);
+  A.prepare("INSERT INTO customers (name) VALUES ('محمد')").run();
+  A.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (1,'DV-0001',1,1,20000,20000,'in_repair')").run();
+  A.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (2,'DV-0002',2,1,30000,30000,'in_repair')").run();
+  const store = memoryStore();
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  const visible = (db: Database.Database) => count(db, 'SELECT count(*) AS n FROM repairs WHERE deleted_at IS NULL');
+
+  // G1 the phone soft-deletes a repair; the computer keeps it and is told
+  A.prepare("UPDATE repairs SET deleted_at = '2026-12-13T12:00:00.000Z' WHERE id = 1").run();
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const got = await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  check('G1 a deleted_at in a packet does not hide the row here', visible(B) === 2, `visible=${visible(B)}`);
+  check('G1 and the computer is told, as a notice he can answer', (await openNotices(b)).length === 1, JSON.stringify(await openNotices(b)));
+  check('G1 nothing was applied to the row itself', (B.prepare('SELECT deleted_at FROM repairs WHERE id = 1').get() as { deleted_at: string | null }).deleted_at === null);
+
+  // G2 he answers «سيبها»: the row stays, the notice closes, and a replay does not ask again
+  const n1 = (await openNotices(b))[0]!;
+  await resolveNotice(b, n1.id, 'kept');
+  check('G2 «سيبها» keeps the row and closes the notice', visible(B) === 2 && (await openNotices(b)).length === 0);
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  check('G2 the same deletion coming again does not reopen the question', (await openNotices(b)).length === 0 && visible(B) === 2);
+
+  // G3 he answers «شيلها من عندي كمان» on another repair: it goes, as a local change
+  A.prepare("UPDATE repairs SET deleted_at = '2026-12-13T13:00:00.000Z' WHERE id = 2").run();
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  const n2 = (await openNotices(b)).find((n) => n.tbl === 'repairs')!;
+  await resolveNotice(b, n2.id, 'deleted-here');
+  check('G3 «شيلها من عندي كمان» hides it here only after he says so', visible(B) === 1);
+  check('G3 and that deletion is a local change the phone will hear about', count(B, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL') > 0);
+
+  // G4 a hard delete travels as a notice, not as a removal
+  B.prepare("INSERT INTO customers (name) VALUES ('عميل قديم')").run();
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const custId = (B.prepare("SELECT id FROM customers WHERE name = 'عميل قديم'").get() as { id: number }).id;
+  B.prepare('DELETE FROM customers WHERE id = ?').run(custId);
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  const applied = await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const noticesA = await openNotices(a);
+  check('G4 a hard delete leaves the row on the other device', count(A, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'") === 1);
+  check('G4 it arrives as a notice and is reported in the run result, not silently skipped',
+    noticesA.some((n) => n.tbl === 'customers') && applied.applied!.skipped.some((x) => x.why === 'deleted on the other device'),
+    JSON.stringify({ notices: noticesA.map((n) => n.tbl), skipped: applied.applied?.skipped }));
+
+  // G5 taking the other device's version of a conflict cannot hide a local row either
+  A.prepare("UPDATE repairs SET notes = 'على الموبايل' WHERE id = 2").run();
+  B.prepare("UPDATE repairs SET notes = 'على الكومبيوتر' WHERE id = 2").run();
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const q = (await openConflicts(a)).find((c) => c.tbl === 'repairs');
+  const before = count(A, 'SELECT count(*) AS n FROM repairs WHERE deleted_at IS NULL');
+  if (q) await resolveConflict(a, q.id, 'remote');
+  check('G5 choosing the other version never deletes or un-deletes a row on its own',
+    count(A, 'SELECT count(*) AS n FROM repairs WHERE deleted_at IS NULL') === before, `${before} -> ${count(A, 'SELECT count(*) AS n FROM repairs WHERE deleted_at IS NULL')}`);
+}
+
+// ------------------------------------------------------------------ H. a later batch pointing at a deduped copy
+{
+  const A = openDb('a9.db'), B = openDb('b9.db');
+  const a = new NodeADb(A), b = new NodeADb(B);
+  A.prepare("INSERT INTO categories (name) VALUES ('قطع')").run();
+  A.prepare("INSERT INTO customers (name) VALUES ('محمد')").run();
+  A.prepare("INSERT INTO items (name, name_norm, category_id) VALUES ('شاشة','شاشه',1)").run();
+  A.prepare("INSERT INTO stock_movements (item_id, change_qty, reason) VALUES (1,10,'opening_balance')").run();
+  A.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (1,'DV-0001',1,1,20000,20000,'in_repair')").run();
+  const T = '2026-12-13T09:00:00.000Z';
+  A.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, ref_type, ref_id, created_at) VALUES (1,-1,'repair_usage','repair',1,?)").run(T);
+  const store = memoryStore();
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  // the same movement typed twice more on the computer: each copy dedupes onto the phone's one row
+  B.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, ref_type, ref_id, created_at) VALUES (1,-1,'repair_usage','repair',1,?)").run(T);
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  B.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, ref_type, ref_id, created_at) VALUES (1,-1,'repair_usage','repair',1,?)").run(T);
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  check('H the duplicate movements counted once on the phone', count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'") === 1, String(count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'")));
+  // a later row on the computer points at the SECOND copy, which only an alias can translate
+  const second = (B.prepare('SELECT id FROM stock_movements ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
+  B.prepare("INSERT INTO capital_transactions (amount, kind, note, ref_type, ref_id) VALUES (-1000,'adjustment','تصحيح','stock_movement',?)").run(second);
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  const late = await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const cap = A.prepare("SELECT ref_type, ref_id FROM capital_transactions WHERE kind = 'adjustment'").get() as { ref_type: string; ref_id: number } | undefined;
+  const localMove = (A.prepare("SELECT id FROM stock_movements WHERE reason = 'repair_usage'").get() as { id: number }).id;
+  check('H a later row that points at a deduped copy is translated, not held', !!cap && cap.ref_type === 'stock_movement' && cap.ref_id === localMove, JSON.stringify({ cap, localMove, conflicts: late.applied?.conflicts }));
+  check('H and nothing is left parked', count(A, 'SELECT count(*) AS n FROM sync_conflict WHERE resolved_at IS NULL') === 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

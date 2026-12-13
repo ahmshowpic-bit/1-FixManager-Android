@@ -11,7 +11,7 @@
  */
 import type { ADb } from '../database/adb';
 import { markSent, pendingChanges } from '../database/changeLog';
-import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
+import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, noteDeletedElsewhere, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 
 export interface SyncPacket {
   v: 1;
@@ -101,10 +101,17 @@ export async function buildPacket(db: ADb, device: string, limit = 500): Promise
   return { v: 1, device, instance, at: new Date().toISOString(), throughSeq, rows: out, deletes };
 }
 
-/** Apply what the other device sent. Its deletes are reported, not acted on: deleting here is the owner's call. */
+/**
+ * Apply what the other device sent. Its deletes are reported as notices, never acted on: deleting here is the owner's
+ * call, and the notice is what he sees.
+ */
 export async function applyPacket(db: ADb, packet: SyncPacket): Promise<MergeResult> {
   const result = await applyMergeBundle(db, { from: packet.device, rows: packet.rows });
-  for (const d of packet.deletes ?? []) result.skipped.push({ tbl: d.tbl, remoteId: d.rowId, why: 'deleted on the other device' });
+  for (const d of packet.deletes ?? []) {
+    const mapped = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', d.tbl, d.rowId);
+    await noteDeletedElsewhere(db, d.tbl, d.rowId, mapped?.local_id ?? null);
+    result.skipped.push({ tbl: d.tbl, remoteId: d.rowId, why: 'deleted on the other device' });
+  }
   return result;
 }
 

@@ -72,7 +72,7 @@ const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by']);
 
 /** Columns this device owns: when the row was written here, and the storage number behind the sticker code. */
-const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'device_code', 'repair_number']);
+const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'device_code', 'repair_number', 'deleted_at']);
 
 /** Do two rows say the same thing (ignoring when they were written)? */
 export const sameContent = (x: Row, y: Row): boolean => {
@@ -123,6 +123,16 @@ export async function bundleFrom(db: ADb, from: string): Promise<MergeBundle> {
   return { from, rows };
 }
 
+/** Records "the other device deleted this" for the owner to see. Never touches the row itself. */
+export async function noteDeletedElsewhere(db: ADb, tbl: string, remoteId: number, localId: number | null): Promise<void> {
+  await db.run(
+    `INSERT INTO sync_notice (tbl, remote_id, local_id, kind) VALUES (?, ?, ?, 'deleted-elsewhere')
+     ON CONFLICT(tbl, remote_id, kind) DO UPDATE SET local_id = COALESCE(excluded.local_id, sync_notice.local_id),
+       at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE sync_notice.resolved_at IS NULL`,
+    tbl, remoteId, localId);
+}
+
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
   const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
@@ -135,7 +145,8 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
   const lookup = async (tbl: string, remoteId: number): Promise<number | undefined> => {
     const cached = map.get(tbl)?.get(remoteId);
     if (cached !== undefined) return cached;
-    const row = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+    const row = await db.get<{ local_id: number }>('SELECT local_id FROM id_map WHERE tbl = ? AND remote_id = ?', tbl, remoteId)
+      ?? await db.get<{ local_id: number }>('SELECT local_id FROM sync_alias WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
     if (row) { if (!map.has(tbl)) map.set(tbl, new Map()); map.get(tbl)!.set(remoteId, row.local_id); }
     return row?.local_id;
   };
@@ -143,9 +154,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     if (!map.has(tbl)) map.set(tbl, new Map());
     map.get(tbl)!.set(remoteId, localId);
     // Two remote rows can legitimately become ONE local row (the same payment recorded on both devices, deduped).
-    // id_map allows one local row per table, so a second remote id is left unmapped: the identity rule finds that row
-    // again on the next apply, and nothing is lost.
+    // id_map allows one local row per table, so a second remote id goes to sync_alias instead: every remote id we have
+    // ever seen stays translatable, which is what a later row that points at it needs.
     await db.run('INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
+    await db.run('INSERT OR REPLACE INTO sync_alias (tbl, remote_id, local_id) VALUES (?, ?, ?)', tbl, remoteId, localId);
   };
 
   await withJournalPaused(db, async () => {
@@ -182,6 +194,9 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
             values[key] = mapped;
           } else values[key] = value;
         }
+        // A delete never travels as a column: this device's row stays exactly as it is, and he is told instead.
+        const remoteDeleted = values.deleted_at !== undefined && values.deleted_at !== null && values.deleted_at !== '';
+        delete values.deleted_at;
         if (missing) {
           if (pass < 2) { deferred++; continue; }   // the row it points at may arrive later in this same apply
           await holdConflict(db, { tbl, remoteId, localId: 0, reason: 'missing-reference', column: missing, localRow: null, remoteRow: values });
@@ -276,6 +291,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           // snapshot the row as it really is here, including columns a trigger filled in
           const inserted = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
           await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, localId, snapshotOf(inserted ?? values));
+          if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, localId);
           result.inserted[tbl] = (result.inserted[tbl] ?? 0) + 1;
           if (!touched.has(tbl)) touched.set(tbl, new Set());
           touched.get(tbl)!.add(localId);
@@ -285,6 +301,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
         // the row exists here: has this device changed it since the last apply?
         const current = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, known);
         if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
+        if (remoteDeleted) await noteDeletedElsewhere(db, tbl, remoteId, known);
         const stored = await db.get<{ snapshot: string }>('SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', tbl, known);
         if (stored && stored.snapshot !== snapshotOf(current)) {
           await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });

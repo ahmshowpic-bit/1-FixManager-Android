@@ -198,12 +198,18 @@ Nothing in the merged tables references a technician (there is no `technician_id
 question does not arise today. If the Windows app ever needs staff names on the phone, the right shape is a separate
 non-secret projection (name, active) in its own table, not the `technicians` row.
 
-### Can `deleted_at` hide a row remotely? (TESTED behaviour, PRODUCT CHOICE)
+### Can `deleted_at` hide a row remotely? (was yes; now no — TESTED)
 
-Yes. `deleted_at` is an ordinary column, so a soft delete is a normal update: it arrives, it is applied, and the row
-disappears from both apps' lists. A **hard** delete is different: it travels as a notice in `deletes`, and the receiving
-side only reports it (`skipped: deleted on the other device`) and never removes anything (fixture in the transport
-proof). That asymmetry is deliberate — a soft delete is an edit he can see and undo, a hard delete is not.
+It could, and it was fixed. `deleted_at` used to be applied like any other column, so a soft delete on one device hid the
+row on the other. Now:
+
+* `deleted_at` is in the local-only set, so a packet carrying it changes nothing here (fixture G1: the row stays visible).
+* Both kinds of delete — a soft delete and a hard delete in `deletes` — produce a **notice** the owner answers:
+  «شيلها من عندي كمان» deletes it here as an ordinary local change, «سيبها» keeps it (fixtures G2, G3, G4).
+* Choosing the other device's version in a conflict cannot hide or delete a row either (fixture G5), because `deleted_at`
+  is excluded there too.
+* A row the merge could not apply is reported in the run result's `skipped` list and shown in the app, so nothing the
+  other device did arrives invisibly.
 
 ---
 
@@ -211,7 +217,7 @@ proof). That asymmetry is deliberate — a soft delete is an edit he can see and
 
 | # | item | kind |
 | --- | --- | --- |
-| G1 | rejected rows and delete notices are acked and never retried | prototype gap |
+| G1 | a rejected row (`no id`, `mapped row is gone`) is reported in the run result but not stored, so it cannot be replayed | prototype gap |
 | G2 | no packet splitting by size; a >4 MiB packet fails to upload | prototype gap |
 | G3 | a restore keeps the old journal `instance`, so a pre-restore ack can be applied | prototype gap |
 | G4 | `id_map`/baselines are not invalidated when the peer's instance changes | prototype gap |

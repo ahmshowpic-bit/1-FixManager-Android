@@ -1,6 +1,9 @@
 # Fix Manager — device-to-device sync: compatibility specification
 
-Version of this document: 3.
+Version of this document: 4.
+Changes in 4: deletes are a notice on both sides and are never applied (a `deleted_at` in a packet is ignored, and a
+delete arrives in `deletes` as a notice the owner answers); the table count and the ack prose are corrected. Section 11
+is rewritten; §10.1, §10.2, §13, §14 and §12 follow it.
 Changes in 3: `technicians` is no longer a merged table (its row carries the PIN hash); a bundle is walked again for
 rows waiting on a reference that arrives later in the same bundle; an existing baseline is never overwritten when a
 device publishes; packets and acks carry the journal's `instance` id (migration 026). Version 2 corrected §10.5.
@@ -36,8 +39,8 @@ Nothing here contains credentials, tokens, customer data or live data. All examp
    surface. The Windows side must not depend on them until the Android build compiles them and a real exchange runs.
 3. **Journal pruning is not wired.** `pruneDelivered(keepDays = 30)` exists but nothing calls it, so the journal grows
    without bound on the phone. A Windows implementation should wire it, and the phone needs it wired too.
-4. **Deletes are never applied.** A row deleted for real on one device produces a delete notice (section 11) which the
-   receiving side only reports. Neither side removes data on the other's word yet.
+4. **Deletes are reported, never applied** (section 11): a `deleted_at` in a packet is ignored, a delete arrives as a
+   notice, and the row only disappears here when the owner says so.
 5. **The after-save sync trigger is not built.** The phone exchanges once per app launch and on a manual button only.
 6. **No application-level encryption of packets.** Packets are plain JSON inside the user's own Drive app data folder.
    The backup files (`.msbak`) are SQLCipher-encrypted; packets are not. This is a known, deliberate limitation.
@@ -266,7 +269,7 @@ must be translated exactly like a foreign key. A reference to a row that has not
 Ids are per device; a uid is the same everywhere.
 
 * **Generation:** `lower(hex(randomblob(16)))` — 32 lowercase hex characters, unique per (table, row).
-* **New rows:** an `AFTER INSERT` trigger on each of the 16 tables inserts the uid if it is missing:
+* **New rows:** an `AFTER INSERT` trigger on each of the 15 merged tables inserts the uid if it is missing:
   ```sql
   CREATE TRIGGER <table>_sync_uid AFTER INSERT ON <table> BEGIN
     INSERT OR IGNORE INTO sync_uid (tbl, local_id, uid)
@@ -492,7 +495,7 @@ Rules:
   an ack written before the database was replaced can never be applied to a new journal.
 * `rows` carries **every column as stored**, including `created_at`/`updated_at`/`deleted_at`/`updated_by`, plus `__uid`.
   Derived columns (`items.quantity`, `items.usage_count`) may be present and are ignored on apply.
-* `rows` contains only the 16 merged tables (section 2.1) and only rows touched since the last exchange, **plus the rows
+* `rows` contains only the 15 merged tables (section 2.1) and only rows touched since the last exchange, **plus the rows
   they point at** (declared FKs and polymorphic pairs, followed transitively). Nothing else is sent.
 * A batch covers at most **500 journal entries** per exchange (plus the referenced parents). `throughSeq` is the highest
   journal `seq` included, so a large backlog is sent over several exchanges.
@@ -511,8 +514,11 @@ It means: "every journal entry of yours with `seq <= 42` is applied here". The s
 differs from the receiver's own `sync_state.instance` is ignored, because it describes a journal that no longer exists.
 
 **What an ack means, precisely:** the packet was received whole and recorded. A row inside it may have been applied, or
-parked as a conflict, or reported as a delete — all three are durable and are not lost by acking. An ack never means
-"every row in that packet is now part of the live data".
+parked as a conflict, or reported as a delete. The first two are durable in the database; **a delete notice is durable
+only in the sense that it is stored in `sync_notice` and shown to the owner** — it changes no row, and if the owner
+answers «سيبها» the deletion is deliberately not carried out. A row that the merge could not apply at all (`no id`,
+`mapped row is gone`) is **skipped**: it is returned in the run result's `skipped` list and shown in the app, but it is
+not stored, so it cannot be replayed later. An ack never means "every row in that packet is now part of the live data".
 
 ### 10.3 Retry safety
 
@@ -566,23 +572,63 @@ parked as a conflict, or reported as a delete — all three are durable and are 
 
 ## 11. Deletes, and pruning
 
-**Delete notice.** A row that is deleted for real (not soft-deleted via `deleted_at`) is not sent as a row, because the
-row no longer exists. It is listed in `deletes` as `{ "tbl": "<table>", "rowId": <local row id> }`.
+**The rule: a delete is reported and never applied on another device's word.** Both sides follow it.
 
-The receiving side **reports** it and changes nothing: it appears in the apply result's `skipped` list with the reason
-`deleted on the other device`. Deleting data on another device's word is a decision for the owner, and neither side does
-it today. Soft deletes (`deleted_at`) are ordinary column changes and travel like any other edit.
+### 11.1 A soft delete (`deleted_at`) never travels
 
-**Pruning.** `change_log` entries with `sent_at` set are prunable after a retention period (phone default: 30 days;
-undelivered entries are never pruned). **Not wired yet on the phone** (section 0, gap 3).
+`deleted_at` is in the **local only** set (section 7). A packet that carries a `deleted_at` value does not hide, remove or
+alter anything here: the column is dropped before the row is applied, and the row stays exactly as it is.
 
----
+Instead the receiving device records a **notice**:
+
+```sql
+CREATE TABLE sync_notice (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tbl TEXT NOT NULL, remote_id INTEGER NOT NULL, local_id INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('deleted-elsewhere')),
+  at TEXT NOT NULL, resolved_at TEXT,
+  resolution TEXT CHECK (resolution IS NULL OR resolution IN ('deleted-here','kept')),
+  UNIQUE (tbl, remote_id, kind)
+) STRICT;
+```
+
+It is created whenever an incoming row's `deleted_at` is set (whether the row already existed here or is new), and the
+app shows it as «الكومبيوتر شال: <row>» with two answers:
+
+| answer | effect |
+| --- | --- |
+| `deleted-here` («شيلها من عندي كمان») | sets `deleted_at` on the local row, as an ordinary local change (journaled, so the other device hears about it), then closes the notice |
+| `kept` («سيبها») | nothing is written; the notice closes and the row stays visible |
+
+### 11.2 A hard delete arrives in `deletes`
+
+A row deleted for real no longer exists, so it cannot be sent as a row. It travels in the packet's `deletes` list:
+
+```json
+"deletes": [ { "tbl": "customers", "rowId": 9 } ]
+```
+
+The receiving side resolves the remote id to a local row (through `id_map`, or `NULL` when it never arrived), records the
+same kind of notice, and reports the entry in the run result's `skipped` list with the reason
+`deleted on the other device`. **Nothing is deleted.** If the owner answers `deleted-here`, the row is soft-deleted here
+too; if he answers `kept`, it stays.
+
+### 11.3 What the app shows
+
+* «الكومبيوتر شال» — one card per notice, the row named the way he knows it («عميل: سيد»), and the two answers.
+* A line above the questions when the last run reported skipped rows, so nothing the other device did arrives invisibly.
+* `sync_notice` rows are not merged and are local to the device.
+
+### 11.4 Pruning
+
+`change_log` entries with `sent_at` set are prunable after a retention period (phone default: 30 days; undelivered entries
+are never pruned). **Not wired yet on the phone** (section 0, gap 3).
 
 ## 12. What the Windows side must do that we have not built or proven
 
 1. **Schema parity.** Migrations 001–025 (at least the shape in section 2) so a `.msbak` backup taken on either device
    can be restored on the other. This is not yet tested across platforms.
-2. **Journal.** Triggers on the same 16 tables with the same `sync_state.applying` guard, or an equivalent that cannot
+2. **Journal.** Triggers on the same 15 merged tables with the same `sync_state.applying` guard, or an equivalent that cannot
    log rows arriving from a packet.
 3. **uid.** A `sync_uid`-equivalent identity, stable per row, backfilled for existing rows.
 4. **Baselines.** The `sync_row` snapshot discipline, including recording a baseline when publishing. Without it every
@@ -593,7 +639,8 @@ undelivered entries are never pruned). **Not wired yet on the phone** (section 0
    methods are uncompiled Java — validate with a real exchange before relying on them.
 7. **Conflict answers.** The three choices with exactly the effects in section 9. A Windows UI that silently picks a side
    would violate the product rule this whole design exists to protect.
-8. **Deletes.** Keep reporting, do not apply, until the owner decides how deletes should travel.
+8. **Deletes.** Never apply an incoming `deleted_at` and never remove a row on a delete notice: record a notice, show it,
+   and act only on the owner's answer (section 11).
 9. **Pruning.** Wire the retention the phone has not wired yet, and agree the same period on both sides.
 10. **Packet encryption.** Not present. If the Windows side adds it, the phone must be changed in the same release or the
     exchange breaks.

@@ -7,7 +7,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { openConflictCount, openConflicts, resolveConflict } from '../../../backend/src/core/sync/conflicts';
+import { openConflictCount, openConflicts, openNoticeCount, openNotices, resolveConflict, resolveNotice } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -37,7 +37,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
   const r = new MiniRouter();
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
-    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db) } });
+    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db) } });
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
@@ -58,6 +58,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
         questions: applied ? applied.conflicts.length : 0,
         pending: await pendingCount(db),
         conflicts: await openConflictCount(db),
+        notices: await openNoticeCount(db),
+        // nothing the other device did may arrive invisibly: rows it deleted or could not apply are reported here
+        skipped: applied ? applied.skipped : [],
       },
     });
   });
@@ -65,6 +68,33 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
   r.get('/conflicts', async (_req: MiniRequest, res: MiniResponse) => {
     const rows = await openConflicts(db);
     res.json({ success: true, data: rows.map((c) => ({ ...c, label: labelOf(c.tbl, c.localRow) })) });
+  });
+
+  /** What the other device deleted: reported for him to decide, never applied here. */
+  r.get('/notices', async (_req: MiniRequest, res: MiniResponse) => {
+    const rows = await openNotices(db);
+    const out = [];
+    for (const n of rows) {
+      const row = n.localId === null ? null : await db.get<Record<string, unknown>>(`SELECT * FROM "${n.tbl}" WHERE id = ?`, n.localId);
+      out.push({ ...n, label: labelOf(n.tbl, row ?? null) });
+    }
+    res.json({ success: true, data: out });
+  });
+
+  r.post('/notices/resolve', async (req: MiniRequest, res: MiniResponse) => {
+    const b = bodyOf(req);
+    const id = Number(b.id);
+    const choice = b.choice;
+    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'التنبيه غير موجود', 422);
+    if (choice !== 'deleted-here' && choice !== 'kept') throw new AppError('VALIDATION_ERROR', 'اختيار غير صالح', 422);
+    try {
+      res.json({ success: true, data: await resolveNotice(db, id, choice) });
+    } catch (e) {
+      const code = String((e as Error).message);
+      if (code === 'ALREADY_RESOLVED') throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتجاوب قبل كده', 422);
+      if (code === 'NOTICE_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'التنبيه ده مش موجود', 422);
+      throw e;
+    }
   });
 
   r.post('/conflicts/resolve', async (req: MiniRequest, res: MiniResponse) => {

@@ -10,7 +10,7 @@ import type { Row } from './merge';
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
 
 /** Columns this device owns: the storage number behind the sticker code is never taken from the other device. */
-const LOCAL_ONLY = new Set(['device_code', 'repair_number']);
+const LOCAL_ONLY = new Set(['device_code', 'repair_number', 'deleted_at']);
 
 export interface ConflictField { column: string; local: unknown; remote: unknown }
 export interface OpenConflict {
@@ -76,6 +76,35 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
   }
   await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
   return { resolved: true, tbl: c.tbl, localId: c.local_id };
+}
+
+export interface OpenNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string }
+
+/** Deletions the other device reported. Shown next to the questions; answering one is his call, never ours. */
+export async function openNotices(db: ADb, limit = 100): Promise<OpenNotice[]> {
+  return await db.all<OpenNotice>(
+    'SELECT id, tbl, remote_id AS remoteId, local_id AS localId, at FROM sync_notice WHERE resolved_at IS NULL ORDER BY id LIMIT ?', limit);
+}
+
+export const openNoticeCount = async (db: ADb): Promise<number> =>
+  (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_notice WHERE resolved_at IS NULL'))?.n ?? 0;
+
+/**
+ * His answer for a reported deletion.
+ *   'deleted-here'  delete the row on this device too, as an ordinary local change (journaled, so both sides agree)
+ *   'kept'          keep it; the notice closes and the row is untouched
+ */
+export async function resolveNotice(db: ADb, id: number, choice: 'deleted-here' | 'kept'): Promise<{ resolved: true; tbl: string; localId: number | null }> {
+  const n = await db.get<{ tbl: string; local_id: number | null; resolved_at: string | null }>(
+    'SELECT tbl, local_id, resolved_at FROM sync_notice WHERE id = ?', id);
+  if (!n) throw new Error('NOTICE_NOT_FOUND');
+  if (n.resolved_at) throw new Error('ALREADY_RESOLVED');
+  const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+  if (choice === 'deleted-here' && n.local_id !== null) {
+    await db.run(`UPDATE ${quote(n.tbl)} SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND deleted_at IS NULL`, n.local_id);
+  }
+  await db.run("UPDATE sync_notice SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = ? WHERE id = ?", choice, id);
+  return { resolved: true, tbl: n.tbl, localId: n.local_id };
 }
 
 /**

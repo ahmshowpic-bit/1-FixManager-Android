@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CloudDownload, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { syncApi, type SyncConflict } from '@/api/sync';
+import { syncApi, type SyncConflict, type SyncSkipped } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
@@ -53,10 +53,12 @@ const subject = (c: SyncConflict): string => {
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [running, setRunning] = useState(false);
   const [last, setLast] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<SyncSkipped[]>([]);
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
 
@@ -64,16 +66,31 @@ export function SyncCard() {
     setRunning(true);
     try {
       const r = await syncApi.run();
+      setSkipped(r.skipped ?? []);
       setLast(
         r.sent === 0 && r.received === 0 && r.updated === 0
           ? 'مفيش جديد على الجهازين'
           : `اتبعت ${r.sent} تغيير، ووصل ${r.received + r.updated}`,
       );
       await qc.invalidateQueries({ queryKey: key });
+      await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّرت المزامنة');
     } finally {
       setRunning(false);
+    }
+  };
+
+  const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
+    setBusy(id);
+    try {
+      await syncApi.resolveNotice(id, choice);
+      toast.success(choice === 'deleted-here' ? 'تم شيله من عندك كمان' : 'سبناه زي ما هو');
+      await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -104,6 +121,30 @@ export function SyncCard() {
       </div>
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
+
+      {skipped.length ? (
+        <p className="mt-3 rounded-xl bg-warning-soft px-3 py-2 text-xs leading-6 text-warning">
+          وصل {skipped.length === 1 ? 'حاجة واحدة' : `${skipped.length} حاجات`} الكومبيوتر شالها أو مش موجودة هنا، ومحدش غيّرها عندك. هتلاقيها تحت في «الكومبيوتر شال».
+        </p>
+      ) : null}
+
+      {(notices.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />الكومبيوتر شال</h3>
+          <ul className="mt-2 space-y-3">
+            {(notices.data ?? []).map((n) => (
+              <li key={`n${n.id}`} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{TABLE_LABEL[n.tbl] ?? 'بيانات'}{n.label ? `: ${n.label}` : ''}</p>
+                <p className="mt-1 text-xs leading-6 text-muted">الكومبيوتر شال الحاجة دي. لسه موجودة عندك زي ما هي، وانت اللي تقرر.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'deleted-here')}>شيلها من عندي كمان</Button>
+                  <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'kept')}>سيبها</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {open.length ? (
         <div className="mt-4">
