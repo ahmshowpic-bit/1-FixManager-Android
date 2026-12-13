@@ -7,7 +7,7 @@
  * The one promise checked everywhere: the live rows only change through apply, and apply takes the safety copy first.
  * Run from the repo root: npx tsx tests-android/pc-pull-proof.ts
  */
-import { canApplyNow, decidePull, PULL_GAP_MS, pullDue, pullSetupError, runPull, type PullEvent, type PullFile, type PullPorts } from '../frontend/src/lib/pcPull';
+import { canApplyNow, decidePull, PULL_GAP_MS, pullDue, pullSetupError, runPull, type PullEvent, type PullFile, type PullPorts, type PulledFile } from '../frontend/src/lib/pcPull';
 
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); cond ? pass++ : fail++; };
@@ -104,13 +104,25 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('the pulled file is in the list too', r.local.some((l) => l.name === pc.localName));
 }
 
-// 4. the newest computer backup is already downloaded (an older one missing is not pulled back)
+// 4. the newest computer backup is already downloaded AND applied: nothing left to do
 {
   const newest = driveFile('pc', 14);
+  const done: PulledFile = { id: newest.id, name: newest.localName, createdTime: newest.createdTime, applied: true };
   const r = rig({ files: [newest, driveFile('pc', 6)], local: [newest.localName] });
+  const e = await runPull(r.ports, 0, [done]);
+  check('already-applied newest: nothing pulled or applied', e.kind === 'skip' && e.reason === 'have-newest' && !r.calls.some((c) => c.startsWith('download')), r.calls.join(','));
+  check('already-applied newest: live rows alone', r.live() === LIVE_BEFORE);
+}
+
+// 4b. THE STUCK STATE: the file is in the list from an earlier attempt, but its data was never applied.
+// Being in the list is not proof of anything, so it is applied next, with no download.
+{
+  const newest = driveFile('pc', 14);
+  const r = rig({ files: [newest], local: [newest.localName] });
   const e = await runPull(r.ports);
-  check('already-downloaded newest: nothing pulled or applied', e.kind === 'skip' && e.reason === 'have-newest' && !r.calls.some((c) => c.startsWith('download')), r.calls.join(','));
-  check('already-downloaded newest: live rows alone', r.live() === LIVE_BEFORE);
+  check('held but never applied is applied, not skipped', e.kind === 'applied' && e.name === newest.localName, JSON.stringify(e));
+  check('held but never applied: no second download', !r.calls.some((c) => c.startsWith('download')), r.calls.join(','));
+  check('held but never applied: the data is replaced and the safety copy kept', r.live() === `pulled:${newest.localName}` && r.safetyCopies[0] === LIVE_BEFORE);
 }
 
 // 5. the owner is already working (something was written this session): the file is pulled into the list, never applied
@@ -199,13 +211,13 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   const r = rig({ files: [pc], canApply: false });
   const first = await runPull(r.ports);
   check('a pull that cannot apply right now parks the file', first.kind === 'added', JSON.stringify(first));
-  const pending = { name: first.name, createdTime: first.createdTime };
-  const again = await runPull(r.ports, 0, pending);
+  const parked: PulledFile = { id: first.id, name: first.name, createdTime: first.createdTime, applied: false };
+  const again = await runPull(r.ports, 0, [parked]);
   check('a parked file still does not replace data while applying is impossible', again.kind === 'added' && r.live() === LIVE_BEFORE);
   const downloads = r.calls.filter((c) => c.startsWith('download')).length;
   r.setCanApply(true);
-  const done = await runPull(r.ports, 0, pending);
-  check('the parked file is applied on the next check', done.kind === 'applied' && r.live() === `pulled:${pending.name}`, JSON.stringify(done));
+  const done = await runPull(r.ports, 0, [parked]);
+  check('the parked file is applied on the next check', done.kind === 'applied' && r.live() === `pulled:${parked.name}`, JSON.stringify(done));
   check('applied without downloading it a second time', r.calls.filter((c) => c.startsWith('download')).length === downloads, r.calls.join(','));
   check('the safety copy is still taken first', order(r.calls, 'safety', 'replace'));
 }
@@ -233,7 +245,7 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('never picks one older than the newest held', decidePull([old], [mid.localName], true, Date.parse(mid.createdTime)).reason === 'have-newest');
   check('a deleted copy is remembered, not pulled back', decidePull([old], [], true, Date.parse(mid.createdTime)).reason === 'have-newest');
   check('unparsable date does not win over a real one', decidePull([{ ...fresh, createdTime: 'x' }, mid], [], true).target?.id === mid.id);
-  check('held by local name, whatever platform label it carries', decidePull([mid], [{ name: mid.localName }], true).reason === 'have-newest');
+  check('held by local name counts as held, and held-but-unapplied means apply', decidePull([mid], [{ name: mid.localName }], true).mode === 'apply');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

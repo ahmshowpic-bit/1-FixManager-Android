@@ -6,7 +6,7 @@ import { DriveBackup, readDownloaded } from './driveBackup';
 import { driveJobBusy } from './driveJob';
 import { SecretStore } from './secretStore';
 import { refreshAllQueries } from './queryClient';
-import { canApplyNow, pullDue, runPull, type PullEvent, type PullPorts } from './pcPull';
+import { canApplyNow, pullDue, runPull, type PullEvent, type PulledFile, type PullPorts } from './pcPull';
 
 /**
  * The phone side of «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the switch (device-local, never inside a backup), the one
@@ -15,18 +15,26 @@ import { canApplyNow, pullDue, runPull, type PullEvent, type PullPorts } from '.
  *
  * The switch is the consent: a newer computer backup is applied as soon as one is found (app open or resume), with a
  * safety copy of the live data taken first, so a wrong pull is undone by restoring that copy from the same list. Only a
- * backup already uploading, or the app being off screen, holds it back; a parked file is applied on the next open.
+ * backup already uploading, or the app being off screen, holds it back; a file that could not be applied then is applied
+ * on the next check. `pulled` is the record that matters: a file in the backup list is only held, not applied.
  */
-export interface PullState { on: boolean; lastTryAt: number; lastAdded: string; newestPcAt: number; lastApplied: string; safetyCopy: string; pendingName: string; pendingAt: string }
+export interface PullState { on: boolean; lastTryAt: number; lastAdded: string; newestPcAt: number; lastApplied: string; safetyCopy: string; pulled: PulledFile[] }
 const KEY = 'fm.pcPull.v1';
 const CACHE = 'drive-restore.msbak';
 /** SecretStore slot holding the computer backup's password (the 'pin' slot stays the phone's own backup number). */
 const PC_SLOT = 'pc';
 
-const empty = (): PullState => ({ on: false, lastTryAt: 0, lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '', pendingName: '', pendingAt: '' });
+const empty = (): PullState => ({ on: false, lastTryAt: 0, lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '', pulled: [] });
 export const loadPull = (): PullState => {
-  try { const j = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<PullState> | null; return { ...empty(), ...(j ?? {}) }; }
-  catch { return empty(); }
+  try {
+    const j = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<PullState> | null;
+    if (!j) return empty();
+    const s = { ...empty(), ...j };
+    // A state written before holding and applying were told apart cannot be trusted about what was applied:
+    // the next open checks again instead of waiting out the six-hour gap.
+    if (!Array.isArray(j.pulled)) s.lastTryAt = 0;
+    return s;
+  } catch { return empty(); }
 };
 export const savePull = (s: PullState): void => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* the switch just repeats its old state */ } };
 
@@ -91,15 +99,21 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
     const { connected } = await DriveBackup.status().catch(() => ({ connected: false }));
     if (!connected) return null;
     const before = loadPull();
-    const pending = before.pendingName ? { name: before.pendingName, createdTime: before.pendingAt } : null;
-    const event = await runPull(ports(canApply), before.newestPcAt, pending);
+    const event = await runPull(ports(canApply), before.newestPcAt, before.pulled);
     const at = 'createdTime' in event ? Date.parse(event.createdTime) : NaN;
+    // Holding a file is not applying it: every outcome that leaves a file on the phone records it as not applied,
+    // and only `applied` marks the data as replaced.
+    const record = (applied: boolean): PulledFile[] => {
+      if (!('id' in event)) return before.pulled;
+      const entry: PulledFile = { id: event.id, name: event.name, createdTime: event.createdTime, applied };
+      return [...before.pulled.filter((p) => p.id !== event.id), entry];
+    };
+    const touched = event.kind === 'added' || event.kind === 'applied' || event.kind === 'kept' || event.kind === 'exists';
     savePull({
       ...before, lastTryAt: Date.now(),
-      // a file that was only added waits for the next check: it must not be counted as handled, or it would sit unapplied
-      ...(event.kind === 'added' ? { lastAdded: event.name, pendingName: event.name, pendingAt: event.createdTime } : {}),
+      ...(touched ? { lastAdded: event.name, pulled: record(event.kind === 'applied') } : {}),
       ...(event.kind === 'applied'
-        ? { lastAdded: event.name, lastApplied: event.name, safetyCopy: event.safetyCopy, pendingName: '', pendingAt: '', ...(Number.isFinite(at) ? { newestPcAt: Math.max(before.newestPcAt, at) } : {}) }
+        ? { lastApplied: event.name, safetyCopy: event.safetyCopy, ...(Number.isFinite(at) ? { newestPcAt: Math.max(before.newestPcAt, at) } : {}) }
         : {}),
     });
     if (event.kind === 'applied') {
@@ -120,8 +134,9 @@ let installed = false;
 /** App opened / came back to the screen: try a pull if the switch is on and the last check is old enough. */
 export function installPcPull(onDone: () => void): void {
   if (installed) return; installed = true;
-  // a parked file is retried on every open (it costs no network until it is applied); otherwise the 6-hour gap applies
-  const check = () => { const s = loadPull(); if (s.pendingName || pullDue(s, Date.now())) void pullNow(onDone); };
+  // a file held but never applied is retried on every open (no network: it is already on the phone); otherwise the
+  // 6-hour gap applies before Drive is asked again
+  const check = () => { const s = loadPull(); if (s.pulled.some((p) => !p.applied) || pullDue(s, Date.now())) void pullNow(onDone); };
   document.addEventListener('visibilitychange', check);
   void check();
 }

@@ -18,6 +18,22 @@ describe('refreshAllQueries', () => {
   });
 });
 
+describe('state written by an older build', () => {
+  it('does not wait out the six-hour gap, so a file held but never applied is applied on the first open', async () => {
+    const store = new Map<string, string>();
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); }, clear: () => store.clear(), key: () => null, length: 0,
+    } as Storage;
+    localStorage.setItem('fm.pcPull.v1', JSON.stringify({ on: true, lastTryAt: Date.now(), lastAdded: 'backup-a.msbak', newestPcAt: 1, lastApplied: '', safetyCopy: '' }));
+    vi.resetModules();
+    const job = await import('../src/lib/pcPullJob');
+    const s = job.loadPull();
+    expect(s.on).toBe(true);
+    expect(s.lastTryAt).toBe(0);          // the first check of this build is due at once
+    expect(s.pulled).toEqual([]);         // nothing is claimed as applied
+  });
+});
+
 describe('pullNow applies in place', () => {
   beforeEach(() => {
     vi.resetModules();
