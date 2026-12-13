@@ -9,9 +9,11 @@ interface SecretStorePlugin {
   clear(d: { key?: string }): Promise<void>;
 }
 const native = registerPlugin<SecretStorePlugin>('SecretStore');
+/** Test hook only: browser proofs may install a stand-in before the app loads. Never set in the shipped app. */
+const impl = (): SecretStorePlugin => (typeof window !== 'undefined' && (window as unknown as { __FM_SECRET__?: SecretStorePlugin }).__FM_SECRET__) || native;
 export const SecretStore = {
-  set: (value: string, key?: string) => native.set({ value, ...(key ? { key } : {}) }),
-  get: async (key?: string) => (await native.get(key ? { key } : {})).value,
-  has: async (key?: string) => (await native.has(key ? { key } : {})).has,
-  clear: (key?: string) => native.clear(key ? { key } : {}),
+  set: (value: string, key?: string) => impl().set({ value, ...(key ? { key } : {}) }),
+  get: async (key?: string) => (await impl().get(key ? { key } : {})).value,
+  has: async (key?: string) => (await impl().has(key ? { key } : {})).has,
+  clear: (key?: string) => impl().clear(key ? { key } : {}),
 };

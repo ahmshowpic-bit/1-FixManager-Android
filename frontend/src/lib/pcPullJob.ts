@@ -34,7 +34,8 @@ const discardCache = async (path: string = CACHE): Promise<void> => { await File
 
 /** Turning it on stores the computer backup password, so the first automatic pull does not have to ask anything. */
 export async function enablePull(pcPassword: string): Promise<void> {
-  await SecretStore.set(pcPassword, PC_SLOT);
+  try { await SecretStore.set(pcPassword, PC_SLOT); }
+  catch { throw new Error('تعذّر حفظ كلمة المرور على هذا التليفون. جرّب تاني.'); }
   savePull({ ...loadPull(), on: true, lastTryAt: 0 });
 }
 /** Turning it off forgets the computer password. The daily backup's own number is never touched here. */

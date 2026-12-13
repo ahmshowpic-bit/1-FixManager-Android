@@ -7,7 +7,7 @@
  * The one promise checked everywhere: the live rows only change through apply, and apply takes the safety copy first.
  * Run from the repo root: npx tsx tests-android/pc-pull-proof.ts
  */
-import { decidePull, PULL_GAP_MS, pullDue, runPull, type PullEvent, type PullFile, type PullPorts } from '../frontend/src/lib/pcPull';
+import { decidePull, PULL_GAP_MS, pullDue, pullSetupError, runPull, type PullEvent, type PullFile, type PullPorts } from '../frontend/src/lib/pcPull';
 
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); cond ? pass++ : fail++; };
@@ -179,7 +179,15 @@ const order = (calls: string[], a: string, b: string) => calls.indexOf(a) >= 0 &
   check('clock moved backwards is due again', pullDue({ on: true, lastTryAt: t + 3_600_000, newestPcAt: 0 }, t));
 }
 
-// 13. the rules themselves
+// 13. the setup accepts exactly what the computer backup itself accepts
+{
+  check('a 4-digit computer password is accepted', pullSetupError('1234') === null);
+  check('a leading-zero 4-digit password is accepted', pullSetupError('0123') === null);
+  check('a long password is accepted', pullSetupError('shop-2026') === null);
+  check('only an empty field is refused, in the app\'s own words', pullSetupError('') === 'كلمة المرور مطلوبة' && pullSetupError('   ') === 'كلمة المرور مطلوبة');
+}
+
+// 14. the rules themselves
 {
   const old = driveFile('pc', 6), mid = driveFile('pc', 10), fresh = driveFile('pc', 14);
   check('picks the newest missing computer backup', decidePull([old, mid, fresh], [mid.localName], true).target?.id === fresh.id);

@@ -17,7 +17,7 @@ import { BackupActionDialog, type BackupAction } from './BackupActionDialog';
 import { DriveProgress } from './DriveProgress';
 import { useDriveJob } from '@/lib/driveJob';
 import { disablePull, enablePull, loadPull, pcPullBusy, pullNow, usePcPull } from '@/lib/pcPullJob';
-import type { PullEvent } from '@/lib/pcPull';
+import { pullSetupError, type PullEvent } from '@/lib/pcPull';
 import { setKeys, useBackups } from '../hooks/useSettings';
 
 /** What the owner reads after a pull attempt. */
@@ -82,7 +82,8 @@ export function DriveBackupCard() {
   const submitPullAsk = async () => {
     if (!pullAsk) return;
     const pc = pullAsk.pc.trim();
-    if (pc.length < 6) { setPullAsk({ ...pullAsk, err: 'كلمة مرور نسخة الكمبيوتر ٦ أحرف على الأقل' }); return; }
+    const bad = pullSetupError(pc);
+    if (bad) { setPullAsk({ ...pullAsk, err: bad }); return; }
     try { await enablePull(pc); }
     catch (e) { setPullAsk({ ...pullAsk, err: (e as { message?: string }).message ?? 'تعذّر حفظ كلمة المرور على التليفون' }); return; }
     setPullOn(true); setPullAsk(null);

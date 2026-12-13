@@ -36,6 +36,14 @@ const LOCAL = [{ name: PC_OLD.localName, size: PC_OLD.size, createdAt: PC_OLD.cr
         ensureNotifications: async () => ({ granted: false }),
         addListener: async () => ({ remove: async () => undefined }),
       };
+      // the phone's secret store is native: a stand-in so the setup can be completed in this browser proof
+      const store = new Map();
+      window.__FM_SECRET__ = {
+        set: async (d) => { store.set(d.key || 'pin', d.value); },
+        get: async (d) => { const k = d && d.key ? d.key : 'pin'; if (!store.has(k)) throw new Error('MISSING'); return { value: store.get(k) }; },
+        has: async (d) => ({ has: store.has(d && d.key ? d.key : 'pin') }),
+        clear: async (d) => { store.delete(d && d.key ? d.key : 'pin'); },
+      };
       // a phone backup list that already holds the older computer copy, so the newer one is missing and the old one is marked
       if (!localStorage.getItem('fm.pcPull.v1')) localStorage.setItem('fm.pcPull.v1', JSON.stringify({ on: false, lastTryAt: Date.now(), lastAdded: '', newestPcAt: Date.parse(files[1].createdTime), lastApplied: '', safetyCopy: '' }));
     }, [PC_NEW, PC_OLD, PHONE]);
@@ -74,9 +82,14 @@ const LOCAL = [{ name: PC_OLD.localName, size: PC_OLD.size, createdAt: PC_OLD.cr
     const fields = await page.$$eval('[data-pull-ask] input', (els) => els.length);
     assert.equal(fields, 1, `the setup asks for the computer password only, got ${fields} fields`);
     assert.equal(await state(), 'false', 'the switch only turns on after the password is saved');
+    // a 4-digit password (what his computer backup uses) must go through, with no length rule in the way
+    await page.type('[data-pull-ask] input', '1234');
     await page.$eval('[data-pull-ask]', (e) => e.scrollIntoView({ block: 'center' }));
     await page.screenshot({ path: 'shots/pc-pull-setup-390.png' });
-    console.log('PASS enabling asks for the computer password only (the safety copy uses it too), switch stays off until saved');
+    await page.evaluate(() => { const b = [...document.querySelectorAll('[data-pull-ask] button')].find((x) => x.textContent.trim() === 'تفعيل'); b.click(); });
+    await page.waitForFunction(() => !document.querySelector('[data-pull-ask]'), { timeout: 10000 }).catch(async () => { throw new Error(`setup stayed open: ${await page.$eval('[data-pull-ask]', (e) => e.innerText)}`); });
+    assert.equal(await state(), 'true', 'a 4-digit password turns the switch on');
+    console.log('PASS enabling asks for the computer password only (the safety copy uses it too) and accepts a 4-digit one');
 
     // 3. the same card with the switch on, as it looks on a phone that has it enabled
     await page.evaluate(() => localStorage.setItem('fm.pcPull.v1', JSON.stringify({ on: true, lastTryAt: Date.now(), lastAdded: '', newestPcAt: 0, lastApplied: '', safetyCopy: '' })));

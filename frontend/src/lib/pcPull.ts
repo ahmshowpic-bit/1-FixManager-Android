@@ -30,6 +30,15 @@ export const pullDue = (s: PullSwitch, now: number): boolean => { const since = 
 const time = (iso: string): number => { const t = Date.parse(iso); return Number.isFinite(t) ? t : 0; };
 
 /**
+ * What the switch's setup form refuses. Only an empty field: the password is whatever the computer backup itself uses,
+ * a 4-digit number or a longer one, and the file decides whether it is right (verify proves it before anything moves).
+ * Nothing on this path may be stricter than the backup that is being opened.
+ */
+export function pullSetupError(pcPassword: string): string | null {
+  return pcPassword.trim() ? null : 'كلمة المرور مطلوبة';   // the same words the restore dialog uses for an empty field
+}
+
+/**
  * Which computer backup (if any) is worth pulling.
  * `have-newest` covers both «nothing missing» and «the missing ones are not newer than the newest one already held»,
  * so an old computer copy the owner deleted from the list is not pulled back on every check.
