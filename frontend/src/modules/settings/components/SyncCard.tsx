@@ -125,9 +125,12 @@ export function SyncCard() {
                     </div>
                   ))}
                 </dl>
+                {/* the two real choices stay together; «بعدين» is always last and on its own */}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>
                   <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الكومبيوتر</Button>
+                </div>
+                <div className="mt-1">
                   <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
                 </div>
               </li>

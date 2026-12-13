@@ -9,6 +9,9 @@ import type { Row } from './merge';
 /** Columns that say when, not what: they never make two versions of a row a conflict. */
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
 
+/** Columns this device owns: the storage number behind the sticker code is never taken from the other device. */
+const LOCAL_ONLY = new Set(['device_code', 'repair_number']);
+
 export interface ConflictField { column: string; local: unknown; remote: unknown }
 export interface OpenConflict {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference';
@@ -59,7 +62,9 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
 
   if (choice === 'remote' && c.local_row) {
     const remote = JSON.parse(c.remote_row) as Row;
-    const keys = Object.keys(remote).filter((k) => k !== 'id');
+    // the storage number stays this device's: the other device's value is UNIQUE over there, not here. Its DISPLAY code
+    // travels in code_prefix + code_number, so taking its version still shows its sticker number.
+    const keys = Object.keys(remote).filter((k) => k !== 'id' && !LOCAL_ONLY.has(k));
     await db.run(`UPDATE ${quote(c.tbl)} SET ${keys.map((k) => `${quote(k)} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => remote[k] as never), c.local_id);
   }
   if (c.local_row) {

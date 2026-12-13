@@ -76,6 +76,12 @@ const CONFLICTS = [
       await page.reload({ waitUntil: 'networkidle0' });   // a hash change alone keeps the old state (and «بعدين»)
       const overflow = await page.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth > m.clientWidth + 2; });
       if (overflow) throw Error(`settings overflows at ${width}`);
+      const order = await page.evaluate(() => {
+        const card = [...document.querySelectorAll('li')].find((li) => li.textContent.includes('PC-0001'));
+        if (!card) return 'missing';
+        return [...card.querySelectorAll('button')].map((b) => b.textContent.trim()).join(' | ');
+      });
+      if (order !== 'احتفظ بقيمة الموبايل | خد قيمة الكومبيوتر | بعدين') throw Error(`buttons are out of order at ${width}: ${order}`);
       const tall = await page.evaluate(() => {
         const card = [...document.querySelectorAll('li')].find((li) => li.textContent.includes('PC-0001'));
         if (!card) return -1;
@@ -83,6 +89,12 @@ const CONFLICTS = [
       });
       if (tall === true) throw Error(`a button wraps onto two lines at ${width}`);
     }
+    await page.setViewport({ width: 360, height: 844, isMobile: true, hasTouch: true });
+    await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.screenshot({ path: 'shots/sync-conflicts-360.png' });
     await page.setViewport({ width: 320, height: 844, isMobile: true, hasTouch: true });
     await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' });

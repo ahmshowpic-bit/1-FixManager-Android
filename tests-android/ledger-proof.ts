@@ -12,7 +12,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, bundleFrom } from '../backend/src/core/sync/merge';
-import { postCompensation, repairLedgerTotal } from '../backend/src/core/sync/conflicts';
+import { openConflicts, postCompensation, repairLedgerTotal, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { displayDeviceCode } from '../shared/deviceCode';
 import { pendingChanges } from '../backend/src/core/database/changeLog';
 
@@ -86,6 +86,19 @@ check('re-applying changes nothing', Object.values(again.inserted).reduce((s, n)
 check('the payments are still two rows', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2);
 check('the corrected total survives', (await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' })) === 20000);
 check('the adjustment comes back to the computer as its own row, not as a duplicate payment', (await applyMergeBundle(b, await bundleFrom(a, 'phone'))) && count(B.db, "SELECT count(*) AS n FROM capital_transactions WHERE kind = 'adjustment'") === 1);
+
+// ---- taking the computer's version of a repair must not collide on the number this device owns -------------------
+const target = A.db.prepare('SELECT id, device_code, code_number FROM repairs WHERE id = 2').get() as { id: number; device_code: string; code_number: number };
+B.db.prepare("UPDATE repairs SET labor_cost = 31000, total = 31000 WHERE id = 1").run();
+A.db.prepare("UPDATE repairs SET notes = 'على الموبايل' WHERE id = 2").run();
+await applyMergeBundle(a, await bundleFrom(b, 'computer'));
+const q = (await openConflicts(a)).find((x) => x.tbl === 'repairs' && x.localId === target.id);
+check('a two-sided edit on a repair waits as a question', !!q, JSON.stringify((await openConflicts(a)).map((x) => [x.tbl, x.localId])));
+let took = '';
+try { if (q) await resolveConflict(a, q.id, 'remote'); } catch (e) { took = String((e as Error).message); }
+check('taking the computer version does not collide on the number this device owns', took === '', took);
+const after = A.db.prepare('SELECT device_code, code_number, notes FROM repairs WHERE id = ?').get(target.id) as { device_code: string; code_number: number; notes: string };
+check('it keeps its own storage code and takes the version he chose', after.device_code === target.device_code && after.code_number === target.code_number && after.notes !== 'على الموبايل', JSON.stringify({ target, after }));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
