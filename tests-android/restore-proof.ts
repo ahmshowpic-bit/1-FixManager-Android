@@ -74,5 +74,23 @@ await store.put('sync/ack-phone.json', JSON.stringify({ throughSeq: staleAck.pac
 const good = await syncOnce(a, { device: 'phone', peer: 'computer', store });
 check('and an ack for the new journal is honoured', good.acknowledged > 0, String(good.acknowledged));
 
+// ---- housekeeping: delivered entries are dropped after the retention, undelivered ones never
+{
+  const P = openDb('p.db');
+  const p = new NodeADb(P);
+  const store2 = memoryStore();
+  P.prepare("INSERT INTO customers (name) VALUES ('محمد')").run();
+  const first = await syncOnce(p, { device: 'phone', peer: 'computer', store: store2 });
+  await store2.put('sync/ack-phone.json', JSON.stringify({ throughSeq: first.packet!.throughSeq, instance: first.packet!.instance }));
+  await syncOnce(p, { device: 'phone', peer: 'computer', store: store2 });      // takes the ack: everything is delivered
+  check('housekeeping: nothing is pruned while it is fresh', (P.prepare('SELECT count(*) AS n FROM change_log').get() as { n: number }).n > 0);
+  // age the delivered entries past the retention, and add one undelivered entry
+  P.prepare("UPDATE change_log SET at = '2026-01-01T00:00:00.000Z'").run();
+  P.prepare("INSERT INTO customers (name) VALUES ('سيد')").run();
+  const pruned = await syncOnce(p, { device: 'phone', peer: 'computer', store: store2 });
+  check('housekeeping: delivered entries past the retention are dropped', pruned.pruned > 0 && (P.prepare('SELECT count(*) AS n FROM change_log WHERE sent_at IS NOT NULL').get() as { n: number }).n === 0, `pruned=${pruned.pruned}`);
+  check('housekeeping: the undelivered entry is kept', (P.prepare('SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL').get() as { n: number }).n === 1);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

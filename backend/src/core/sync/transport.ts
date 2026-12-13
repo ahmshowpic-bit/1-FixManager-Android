@@ -10,7 +10,7 @@
  * uploaded: an upload the other side never reads must not lose the change.
  */
 import type { ADb } from '../database/adb';
-import { markSent, pendingChanges } from '../database/changeLog';
+import { markSent, pendingChanges, pruneDelivered } from '../database/changeLog';
 import { applyMergeBundle, MERGE_ORDER, POLYMORPHIC, noteDeletedElsewhere, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 
 export interface SyncPacket {
@@ -32,6 +32,8 @@ export interface PacketStore {
 }
 
 export interface SyncSummary {
+  /** journal entries dropped after delivery (housekeeping, retention 30 days) */
+  pruned: number;
   sent: number;
   deletes: number;
   applied: MergeResult | null;
@@ -206,7 +208,7 @@ export async function notePeerInstance(db: ADb, peer: string, instance: string |
  */
 export async function syncOnce(db: ADb, opts: { device: string; peer: string; store: PacketStore; maxBytes?: number }): Promise<SyncSummary> {
   const { device, peer, store } = opts;
-  const summary: SyncSummary = { sent: 0, deletes: 0, applied: null, acknowledged: 0, packet: null };
+  const summary: SyncSummary = { pruned: 0, sent: 0, deletes: 0, applied: null, acknowledged: 0, packet: null };
 
   // 1. the other device says it applied our entries: those can stop being pending
   const ack = await store.get(ackName(device));
@@ -221,6 +223,10 @@ export async function syncOnce(db: ADb, opts: { device: string; peer: string; st
       summary.acknowledged = await markSent(db, entries.map((e) => e.seq));
     }
   }
+
+  // delivered entries are kept for a while (so a late ack still matches) and then dropped: the journal must not grow
+  // for ever on a shop that syncs every day.
+  summary.pruned = await pruneDelivered(db);
 
   // 2. take its packet, apply it, and tell it how far we got
   const theirs = await store.get(packetName(peer));
