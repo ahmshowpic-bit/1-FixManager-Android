@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { formatDeviceCode, latinDigits, parseDeviceNumber } from '../src/lib/deviceCode';
+import { formatDeviceCode, latinDigits, localDeviceCodePrefix, parseDeviceNumber } from '../src/lib/deviceCode';
 import { KEYS, SHORTCUT_GROUPS, matchesCombo } from '../src/lib/hotkeys';
 
 describe('the number on the sticker', () => {
-  it('"25" is DV-0025, however it is typed', () => {
-    for (const s of ['25', ' 25 ', 'dv25', 'DV25', 'dv 25', 'DV-25', 'DV-0025', '٢٥', '٠٠٢٥']) {
-      expect(parseDeviceNumber(s)).toEqual({ number: 25, code: 'DV-0025' });
+  it('"25" is this platform\'s code for 25, however it is typed', () => {
+    // outside the Android shell this is the Windows build, so new codes carry PC-; the phone shows MB-.
+    const prefix = localDeviceCodePrefix();
+    expect(prefix).toBe('PC');
+    for (const s of ['25', ' 25 ', 'dv25', 'DV25', 'dv 25', 'DV-25', 'DV-0025', 'mb25', 'MB-25', '٢٥', '٠٠٢٥']) {
+      expect(parseDeviceNumber(s)).toEqual({ number: 25, code: `${prefix}-0025` });
     }
   });
   it('keeps numbers longer than four digits', () => {
-    expect(parseDeviceNumber('12345')?.code).toBe('DV-12345');
-    expect(formatDeviceCode(7)).toBe('DV-0007');
+    expect(parseDeviceNumber('12345')?.code).toBe(`${localDeviceCodePrefix()}-12345`);
+    expect(formatDeviceCode(7)).toBe(`${localDeviceCodePrefix()}-0007`);
   });
   it('rejects what is not a device number', () => {
     for (const s of ['', '   ', '0', '000', 'abc', '25a', 'DV-', 'DV-A1', '1234567890', '2 5 x']) expect(parseDeviceNumber(s)).toBeNull();
