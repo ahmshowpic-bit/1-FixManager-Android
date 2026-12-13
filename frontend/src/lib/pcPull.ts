@@ -1,0 +1,119 @@
+/**
+ * «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the rules and the runner, with no imports at all so the node proof drives every
+ * edge case (no computer backups, the newest already downloaded, a download that dies midway, the switch turned off
+ * mid-pull, a wrong computer password, an apply that cannot run because the owner is working) without a phone, a Google
+ * account or a database.
+ *
+ * What a pull does when the switch is on: download one computer backup, add it to the app's list, and — only when it is
+ * strictly newer than the newest computer copy this phone already has and nothing was written in this session — take a
+ * safety copy of the live data and then replace the live data with the pulled backup. The safety copy stays in the same
+ * list, so a wrong pull can be undone from the same screen. Every exit path removes the downloaded file from the private
+ * cache.
+ */
+
+/** One entry of the Drive list (the fields the pull needs). */
+export interface PullFile { id: string; localName: string; platform: string; createdTime: string; size: number }
+/** One entry of the app's own backup list. The local name of a downloaded Drive file is the Drive `localName`. */
+export interface PullLocal { name: string }
+
+export type PullReason = 'off' | 'no-pc' | 'have-newest' | 'ready';
+export interface PullDecision { target: PullFile | null; reason: PullReason }
+
+/** At most one automatic check every 6 hours: Drive is not asked on every glance at the app. */
+export const PULL_GAP_MS = 6 * 3_600_000;
+/** The switch state kept on the phone (never inside a backup). `newestPcAt` remembers the newest computer backup this
+ *  phone has already held, so a copy the owner deleted from the list is not pulled back on the next check. */
+export interface PullSwitch { on: boolean; lastTryAt: number; newestPcAt: number }
+/** Should an app-open / resume check try a pull now? A clock moved backwards counts as due. */
+export const pullDue = (s: PullSwitch, now: number): boolean => { const since = now - s.lastTryAt; return s.on && (since >= PULL_GAP_MS || since < 0); };
+
+const time = (iso: string): number => { const t = Date.parse(iso); return Number.isFinite(t) ? t : 0; };
+
+/**
+ * Which computer backup (if any) is worth pulling.
+ * `have-newest` covers both «nothing missing» and «the missing ones are not newer than the newest one already held»,
+ * so an old computer copy the owner deleted from the list is not pulled back on every check.
+ */
+export function decidePull(files: PullFile[], local: PullLocal[], enabled: boolean, knownPcAt = 0): PullDecision {
+  if (!enabled) return { target: null, reason: 'off' };
+  const held = new Set(local.map((l) => l.name));
+  const pc = files.filter((f) => f.platform === 'pc');
+  if (pc.length === 0) return { target: null, reason: 'no-pc' };
+  const newestHeld = pc.filter((f) => held.has(f.localName)).reduce((max, f) => Math.max(max, time(f.createdTime)), knownPcAt);
+  const missing = pc.filter((f) => !held.has(f.localName)).sort((a, b) => time(b.createdTime) - time(a.createdTime));
+  const target = missing[0] ?? null;
+  if (!target) return { target: null, reason: 'have-newest' };
+  if (newestHeld > 0 && time(target.createdTime) <= newestHeld) return { target: null, reason: 'have-newest' };
+  return { target, reason: 'ready' };
+}
+
+export type PullEvent =
+  | { kind: 'skip'; reason: PullReason }
+  /** downloaded and in the list, but not applied (the owner is working right now, so nothing may be replaced) */
+  | { kind: 'added'; name: string; createdTime: string }
+  | { kind: 'exists'; name: string; createdTime: string }
+  /** downloaded, a safety copy of the live data was taken, and the live data now holds the pulled backup */
+  | { kind: 'applied'; name: string; createdTime: string; safetyCopy: string }
+  /** downloaded and in the list, but the replacement did not happen; the live data is untouched */
+  | { kind: 'kept'; name: string; createdTime: string; message: string }
+  | { kind: 'cancelled' }
+  | { kind: 'failed'; message: string };
+
+/** Everything the runner touches, injected: the phone, Drive, the backup list and the replace step are the caller's. */
+export interface PullPorts {
+  /** Read at the start and again after the download: switching the switch off mid-pull cancels it. */
+  isEnabled(): boolean;
+  listDrive(): Promise<PullFile[]>;
+  listLocal(): Promise<PullLocal[]>;
+  download(file: PullFile): Promise<{ cachePath: string }>;
+  /** Reads the downloaded file and removes it from the private cache. */
+  readAndDelete(cachePath: string): Promise<Uint8Array>;
+  /** Removes a downloaded or half-written copy from the private cache. No argument: whatever the last download left. */
+  discard(cachePath?: string): Promise<void>;
+  /** Adds the file to the backup list. It is not restored and no live row is touched. */
+  importFile(name: string, bytes: Uint8Array): Promise<{ name: string }>;
+  /** True only when replacing the live data is safe right now: nothing written this session, no other job running. */
+  canApply(): boolean;
+  /** Checks the pulled file's password, takes a safety copy of the live data, then replaces it. Throws on any failure. */
+  apply(name: string): Promise<{ safetyCopy: string }>;
+}
+
+const messageOf = (e: unknown): string => {
+  const m = (e as { message?: string } | null)?.message;
+  return m && /[\u0600-\u06FF]/.test(m) ? m : 'تعذّر تنزيل نسخة الكمبيوتر. بياناتك على الجهاز لم تتغير.';
+};
+const alreadyThere = (e: unknown): boolean => /موجودة بالفعل/.test((e as { message?: string } | null)?.message ?? '');
+
+/**
+ * Runs one pull attempt. Never throws. Every exit path that has a downloaded copy removes it, and the live data is only
+ * replaced through {@link PullPorts.apply} — which itself takes the safety copy first.
+ */
+export async function runPull(ports: PullPorts, knownPcAt = 0): Promise<PullEvent> {
+  if (!ports.isEnabled()) return { kind: 'skip', reason: 'off' };
+  let decision: PullDecision;
+  try { decision = decidePull(await ports.listDrive(), await ports.listLocal(), true, knownPcAt); }
+  catch (e) { return { kind: 'failed', message: messageOf(e) }; }
+  const file = decision.target;
+  if (!file) return { kind: 'skip', reason: decision.reason };
+
+  let cachePath: string;
+  try { cachePath = (await ports.download(file)).cachePath; }
+  catch (e) { await ports.discard().catch(() => undefined); return { kind: 'failed', message: messageOf(e) }; }
+
+  if (!ports.isEnabled()) { await ports.discard(cachePath).catch(() => undefined); return { kind: 'cancelled' }; }
+
+  let bytes: Uint8Array;
+  try { bytes = await ports.readAndDelete(cachePath); }
+  catch (e) { await ports.discard(cachePath).catch(() => undefined); return { kind: 'failed', message: messageOf(e) }; }
+
+  // the cache copy is gone by now, so a switch-off here leaves nothing behind and changes nothing
+  if (!ports.isEnabled()) return { kind: 'cancelled' };
+
+  try { await ports.importFile(file.localName, bytes); }
+  catch (e) { return alreadyThere(e) ? { kind: 'exists', name: file.localName, createdTime: file.createdTime } : { kind: 'failed', message: messageOf(e) }; }
+
+  // the file is in the list; replacing the live data waits until the owner is not working
+  if (!ports.canApply()) return { kind: 'added', name: file.localName, createdTime: file.createdTime };
+  try { const r = await ports.apply(file.localName); return { kind: 'applied', name: file.localName, createdTime: file.createdTime, safetyCopy: r.safetyCopy }; }
+  catch (e) { return { kind: 'kept', name: file.localName, createdTime: file.createdTime, message: messageOf(e) }; }
+}

@@ -16,6 +16,21 @@ import { platformLabel } from '../lib/backupLabel';
 import { BackupActionDialog, type BackupAction } from './BackupActionDialog';
 import { DriveProgress } from './DriveProgress';
 import { useDriveJob } from '@/lib/driveJob';
+import { disablePull, enablePull, loadPull, pcPullBusy, pullNow, pullPinStored, usePcPull } from '@/lib/pcPullJob';
+import type { PullEvent } from '@/lib/pcPull';
+import { setKeys, useBackups } from '../hooks/useSettings';
+
+/** What the owner reads after a pull attempt. */
+function pullText(e: PullEvent | null): string | null {
+  if (!e) return null;
+  if (e.kind === 'applied') return `اتطبقت نسخة الكمبيوتر على بياناتك. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${e.safetyCopy}، تقدر ترجّعها من هنا.`;
+  if (e.kind === 'added') return 'نزلت نسخة الكمبيوتر للقايمة. ما اتطبقتش لأن فيه شغل بدأ على التطبيق؛ هتتطبق أول ما تفتحه.';
+  if (e.kind === 'kept') return `نزلت للقايمة بس ما اتطبقتش، وبياناتك زي ما هي. ${e.message}`;
+  if (e.kind === 'exists') return 'أحدث نسخة من الكمبيوتر موجودة عندك بالفعل.';
+  if (e.kind === 'cancelled') return 'اتوقف جلب نسخة الكمبيوتر، وما اتغيّرش أي بيانات.';
+  if (e.kind === 'failed') return e.message;
+  return e.reason === 'no-pc' ? 'مفيش نسخ من الكمبيوتر على Drive دلوقتي.' : 'مفيش نسخة أحدث من الكمبيوتر عندك.';
+}
 
 const key = ['drive-backup'] as const;
 
@@ -30,6 +45,12 @@ export function DriveBackupCard() {
   const job = useDriveJob();
   const [notice, setNotice] = useState<string | null>(null);
   const [autoOn, setAutoOn] = useState(() => loadNudge().autoOn);
+  const [pullOn, setPullOn] = useState(() => loadPull().on);
+  const [pullNotice, setPullNotice] = useState<string | null>(null);
+  const [pullAsk, setPullAsk] = useState<null | { pc: string; pin: string; confirm: string; needsPin: boolean; err: string | null }>(null);
+  const pulling = usePcPull();
+  const local = useBackups();
+  const localNames = new Set((local.data ?? []).map((b) => b.name));
   const [autoAsk, setAutoAsk] = useState<null | { pin: string; confirm: string; err: string | null }>(null);
   const [choose, setChoose] = useState<DriveFile[] | null>(null);
   const q = useQuery({
@@ -52,6 +73,24 @@ export function DriveBackupCard() {
   };
   const disableAuto = async () => { saveNudge({ ...loadNudge(), autoOn: false }); setAutoOn(false); await SecretStore.clear().catch(() => undefined); toast.success('تم إيقاف النسخ التلقائي ومسح الرقم من التليفون'); };
   const refresh = () => { void qc.invalidateQueries({ queryKey: key }); };
+  const refreshWithList = () => { refresh(); void qc.invalidateQueries({ queryKey: setKeys.backups }); void qc.invalidateQueries({ queryKey: setKeys.settings }); };
+  const togglePull = async () => {
+    setPullNotice(null);
+    if (pullOn) { await disablePull(); setPullOn(false); toast.success('تم إيقاف جلب نسخة الكمبيوتر ومسح كلمة مرورها من التليفون'); return; }
+    setPullAsk({ pc: '', pin: '', confirm: '', needsPin: !(await pullPinStored()), err: null });
+  };
+  const submitPullAsk = async () => {
+    if (!pullAsk) return;
+    const pc = pullAsk.pc.trim();
+    if (pc.length < 6) { setPullAsk({ ...pullAsk, err: 'كلمة مرور نسخة الكمبيوتر ٦ أحرف على الأقل' }); return; }
+    if (pullAsk.needsPin && !isBackupPin(pullAsk.pin)) { setPullAsk({ ...pullAsk, err: 'أدخل ٤ أرقام بالضبط' }); return; }
+    if (pullAsk.needsPin && pullAsk.pin !== pullAsk.confirm) { setPullAsk({ ...pullAsk, err: 'الرقمان غير متطابقين' }); return; }
+    try { await enablePull({ pcPassword: pc, ...(pullAsk.needsPin ? { pin: pullAsk.pin } : {}) }); }
+    catch (e) { setPullAsk({ ...pullAsk, err: (e as { message?: string }).message ?? 'تعذّر حفظ كلمة المرور على التليفون' }); return; }
+    setPullOn(true); setPullAsk(null);
+    toast.success('تم تفعيل جلب نسخة الكمبيوتر');
+    setPullNotice(pullText(await pullNow(refreshWithList, { announce: true })));
+  };
   const data = q.data;
   const connected = !!data?.connected;
   const reconnect = !!(data && 'reconnect' in data && data.reconnect);
@@ -74,6 +113,7 @@ export function DriveBackupCard() {
     finally { setBusy(null); }
   };
   const restoreFile = async (f: DriveFile) => {
+    if (pcPullBusy()) { setNotice('جارٍ تنزيل نسخة الكمبيوتر، استنى لحظة وجرّب تاني.'); return; }
     setChoose(null); setBusy('restore'); setError(null); setNotice(null);
     try {
       setDl({ received: 0, total: f.size });
@@ -134,6 +174,28 @@ export function DriveBackupCard() {
               </div>
             )}
           </div>
+          <div data-drive-pull className="space-y-2 rounded-lg bg-background p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold">جلب أحدث نسخة من الكمبيوتر تلقائيًا</span>
+              <button type="button" role="switch" aria-checked={pullOn} aria-label="جلب نسخة الكمبيوتر تلقائيًا" onClick={() => void togglePull()}
+                className={`relative h-7 w-12 rounded-full transition-colors ${pullOn ? 'bg-primary' : 'bg-border'}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${pullOn ? 'end-0.5' : 'start-0.5'}`} /></button>
+            </div>
+            <p className="text-xs leading-6 text-muted">{pullOn ? 'مفعّل. أول ما تفتح التطبيق ويلاقي نسخة أحدث من الكمبيوتر: ينزّلها، ياخد نسخة أمان من بياناتك الحالية، وبعدها يبدّل بياناتك بالنسخة. نسخة الأمان تفضل في القايمة تحت تقدر ترجّعها. مش بيشتغل وأنت في نص شغل أو عملية حفظ.' : 'متوقف. لو فعّلته، التطبيق ينزّل أحدث نسخة من الكمبيوتر ويطبّقها على بياناتك أول ما تفتحه، بعد ما ياخد نسخة أمان من بياناتك الحالية تقدر ترجّعها من نفس القايمة.'}</p>
+            {pullAsk && (
+              <div className="space-y-2" data-pull-ask>
+                <p className="rounded-lg bg-warning-soft p-2 text-xs leading-6 text-warning">لما تفعّله، التطبيق يحفظ كلمة مرور نسخة الكمبيوتر على التليفون عشان ينزّلها ويطبّقها لوحده. ولو مفيش رقم نسخة محفوظ على التليفون، بياخد رقم ٤ أرقام لنسخة الأمان اللي بتترجع منها.</p>
+                <Input type="password" autoComplete="off" placeholder="كلمة مرور نسخة الكمبيوتر" aria-label="كلمة مرور نسخة الكمبيوتر" enterKeyHint={pullAsk.needsPin ? 'next' : 'done'} value={pullAsk.pc} onChange={(e) => setPullAsk({ ...pullAsk, pc: e.target.value, err: null })} />
+                {pullAsk.needsPin && (<>
+                  <Input type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={4} placeholder="رقم نسخة الأمان (٤ أرقام)" aria-label="رقم نسخة الأمان" enterKeyHint="next" value={pullAsk.pin} onChange={(e) => setPullAsk({ ...pullAsk, pin: backupPinDigits(e.target.value), err: null })} />
+                  <Input type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={4} placeholder="تأكيد الرقم" aria-label="تأكيد رقم نسخة الأمان" enterKeyHint="done" value={pullAsk.confirm} onChange={(e) => setPullAsk({ ...pullAsk, confirm: backupPinDigits(e.target.value), err: null })} />
+                </>)}
+                {pullAsk.err && <p role="alert" className="text-xs text-danger">{pullAsk.err}</p>}
+                <div className="flex gap-2"><Button size="sm" onClick={() => void submitPullAsk()}>تفعيل</Button><Button size="sm" variant="outline" onClick={() => setPullAsk(null)}>إلغاء</Button></div>
+              </div>
+            )}
+            {pulling && <DriveProgress title="جارٍ تنزيل نسخة الكمبيوتر…" />}
+            {pullNotice && <p role="status" data-pull-notice className="text-xs leading-6 text-muted">{pullNotice}</p>}
+          </div>
           {choose && (
             <div data-drive-choose className="space-y-1.5 rounded-lg border border-border p-2">
               <div className="text-sm font-bold">اختر النسخة التي تريد استعادتها</div>
@@ -148,6 +210,7 @@ export function DriveBackupCard() {
                           <li key={f.id}>
                             <button type="button" data-drive-pick className="flex w-full items-center justify-between gap-2 rounded-lg bg-background px-3 py-2 text-start text-sm active:bg-primary/10 disabled:opacity-60" onClick={() => void restoreFile(f)}>
                               <span className="font-semibold">{formatDateTime(f.createdTime)}{i === 0 && <span data-drive-newest className="ms-2 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-bold text-success">الأحدث</span>}
+                                {localNames.has(f.localName) && <span data-drive-downloaded className="ms-2 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">تم تنزيلها</span>}
                                 <span className="block text-[11px] font-normal text-muted"><bdi>{formatBytes(f.size)}</bdi>{pl === 'pc' ? ' · كلمة مرور نسخة الكمبيوتر الخاصة بها (قد تكون أطول من ٤ أرقام)' : ''}</span></span>
                             </button>
                           </li>

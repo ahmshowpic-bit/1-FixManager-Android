@@ -9,7 +9,7 @@ function run(file, cwd = root) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${file} failed with status ${result.status}`);
 }
-for (const test of ['drawer-protection-proof', 'capital-setting-proof', 'inventory-pagination-proof', 'license-startup-proof', 'no-trial-proof', 'repair-reminder-snapshot', 'backup-xfer-regression', 'lifecycle-diagnostics-proof', 'backup-diagnostics-proof', 'crypto-web-proof', 'sql-boundary-proof', 'backup-router-proof', 'backup-format-proof', 'license-interop', 'license-web-proof', 'adb-proof']) run(`tests-android/${test}.ts`);
+for (const test of ['drawer-protection-proof', 'capital-setting-proof', 'inventory-pagination-proof', 'license-startup-proof', 'no-trial-proof', 'repair-reminder-snapshot', 'backup-xfer-regression', 'lifecycle-diagnostics-proof', 'backup-diagnostics-proof', 'crypto-web-proof', 'sql-boundary-proof', 'backup-router-proof', 'backup-format-proof', 'pc-pull-proof', 'license-interop', 'license-web-proof', 'adb-proof']) run(`tests-android/${test}.ts`);
 run('../tests-android/backup-v2-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
