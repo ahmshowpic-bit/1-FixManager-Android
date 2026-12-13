@@ -101,10 +101,12 @@ check('device_code values are exactly the same rows', JSON.stringify(raw.prepare
 check('AUTOINCREMENT counters unchanged', JSON.stringify(sequences(raw)) === JSON.stringify(beforeSequences));
 check('integrity_check ok', (raw.pragma('integrity_check') as { integrity_check: string }[])[0]?.integrity_check === 'ok');
 check('foreign_key_check clean', (raw.pragma('foreign_key_check') as unknown[]).length === 0);
-check('the migration only ADDED a column (repairs gained code_prefix, nothing else changed)',
-  JSON.stringify((raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name)) === JSON.stringify([...beforeCols.repairs!, 'code_prefix']));
+check('the migrations only ADDED columns (repairs gained code_prefix and updated_by, nothing else changed)',
+  JSON.stringify((raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name)) === JSON.stringify([...beforeCols.repairs!, 'code_prefix', 'updated_by']));
 check('every pre-existing repair has code_prefix NULL (so it still shows its DV- code)',
   (raw.prepare('SELECT count(*) AS n FROM repairs WHERE code_prefix IS NOT NULL').get() as { n: number }).n === 0);
+check('every pre-existing repair has updated_by NULL (no invented author)', 
+  (raw.prepare('SELECT count(*) AS n FROM repairs WHERE updated_by IS NOT NULL').get() as { n: number }).n === 0);
 check('the device_code CHECK is untouched (the shipped constraint text is still in place)',
   ((raw.prepare("SELECT sql FROM sqlite_master WHERE name='repairs'").get() as { sql: string }).sql).includes("GLOB 'DV-[0-9][0-9][0-9][0-9]*'"));
 

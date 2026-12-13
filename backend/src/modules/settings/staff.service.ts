@@ -88,6 +88,28 @@ export function classify(method: string, path: string, body: unknown): { kind: A
   if (method === 'POST' && /^\/repairs\/\d+\/payments$/.test(path)) return { kind: 'payment', amount: Number.isInteger(b.amount) ? (b.amount as number) : null };
   return { kind: null, amount: null };
 }
+// ---------- who last changed a row (the merge's conflict list reads this) ----------
+/** Path → the table whose row the write touched. Ids come from the path, or from the response for a creation. */
+const TOUCH_TARGETS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^\/repairs(?:\/(\d+))?(?:\/|$)/, 'repairs'],
+  [/^\/customers(?:\/(\d+))?(?:\/|$)/, 'customers'],
+  [/^\/inventory\/items(?:\/(\d+))?(?:\/|$)/, 'items'],
+  [/^\/suppliers(?:\/(\d+))?(?:\/|$)/, 'suppliers'],
+  [/^\/settings\/staff(?:\/(\d+))?(?:\/|$)/, 'technicians'],
+];
+
+/** The row a successful write changed, or null when the path is not one of the editable tables. Pure. */
+export function touchTarget(method: string, path: string, createdId: number | null): { table: string; id: number } | null {
+  if (READ.has(method.toUpperCase())) return null;
+  for (const [re, table] of TOUCH_TARGETS) {
+    const m = re.exec(path);
+    if (!m) continue;
+    const id = m[1] ? Number(m[1]) : createdId;
+    return typeof id === 'number' && Number.isInteger(id) && id > 0 ? { table, id } : null;
+  }
+  return null;
+}
+
 /** Shop work = repairs, stock, customers, suppliers, treasury (settings and staff changes are not «work»). */
 export const isShopWork = (path: string): boolean => /^\/(repairs|inventory|customers|suppliers|treasury)(\/|$)/.test(path);
 const isTracked = (path: string): boolean => !path.startsWith('/settings/auth') && !path.startsWith('/settings/pin');
@@ -119,6 +141,19 @@ export class StaffService {
       else if (!actor && !isOpenPath(method, full)) throw new AppError('UNAUTHORIZED', 'انتهت الجلسة. افتح البرنامج بالرمز', 401, { reason: 'session' });
       if (actor?.role === 'technician' && technicianBlocked(method, full)) throw new AppError('UNAUTHORIZED', 'هذا الإجراء للمدير فقط', 403);
       res.locals.actor = actor;
+      // Every successful write stamps the row with who made it, even with the lock off (then it is the manager):
+      // a row that changed on this device has to be able to say so on the other one. Fire-and-forget, never blocks.
+      if (!READ.has(method)) {
+        const by = actor?.name ?? MANAGER_NAME;
+        let createdId: number | null = null;
+        const json = res.json.bind(res) as (b: unknown) => void;
+        res.json = ((b: unknown) => { const id = (b as { data?: { id?: unknown } } | null)?.data?.id; if (typeof id === 'number') createdId = id; return json(b); }) as typeof res.json;
+        res.once('finish', () => {
+          if (res.statusCode >= 400) return;
+          const t = touchTarget(method, full, createdId);
+          if (t) void this.db.run(`UPDATE "${t.table}" SET updated_by = ? WHERE id = ?`, by, t.id).catch(() => undefined);
+        });
+      }
       if (actor && await this.pin.isEnabled() && !READ.has(method) && isTracked(full)) {
         const who = actor; const body: unknown = req.body;
         // a device that is being created has no id in the URL: take it from the response
