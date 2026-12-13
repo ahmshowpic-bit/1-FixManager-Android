@@ -1,0 +1,140 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CloudDownload, RefreshCw, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { syncApi, type SyncConflict } from '@/api/sync';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
+import { formatEgp } from '@/lib/money';
+import { formatDateTime } from '@/lib/dates';
+
+const key = ['sync', 'conflicts'] as const;
+
+/** Money is stored in piastres; everything else is shown as it is. */
+const MONEY = new Set(['amount', 'total', 'parts_total', 'labor_cost', 'discount', 'price', 'cost_price', 'sale_price', 'paid', 'remaining']);
+const COLUMN_LABEL: Record<string, string> = {
+  name: 'الاسم', phone: 'التليفون', address: 'العنوان', notes: 'ملاحظات', note: 'ملاحظة',
+  problem: 'العيب', device_model: 'الموديل', device_type: 'النوع', status: 'الحالة', to_status: 'الحالة الجديدة',
+  labor_cost: 'المصنعية', parts_total: 'قيمة القطع', discount: 'الخصم', total: 'الإجمالي',
+  amount: 'المبلغ', quantity: 'الكمية', min_quantity: 'أقل كمية', price: 'السعر',
+  cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
+  code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
+};
+const TABLE_LABEL: Record<string, string> = {
+  repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
+  technicians: 'فني', repair_items: 'قطعة في جهاز', repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة',
+  supplier_purchases: 'فاتورة مورد', supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة',
+  stock_movements: 'حركة مخزون', capital_transactions: 'حركة خزنة', profit_transactions: 'حركة أرباح',
+};
+
+/** «حاجة واحدة اتغيرت», «حاجتين اتغيروا», «٥ حاجات اتغيروا»: he reads the count, not a number next to a singular. */
+const changed = (n: number): string =>
+  n === 1 ? 'فيه حاجة واحدة اتغيرت على الجهازين' : `فيه ${n === 2 ? 'حاجتين' : `${n} حاجات`} اتغيروا على الجهازين`;
+
+const money = (v: unknown): string => (typeof v === 'number' ? formatEgp(v) : String(v ?? ''));
+const shownValue = (column: string, value: unknown): string => {
+  if (value === null || value === undefined || value === '') return 'فاضي';
+  if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as RepairStatus] ?? String(value);
+  if (MONEY.has(column)) return money(value);
+  return String(value);
+};
+
+/** Which row the question is about, in his words: «جهاز في الإصلاح: PC-0001», «عميل: محمد». */
+const subject = (c: SyncConflict): string => {
+  const base = TABLE_LABEL[c.tbl] ?? 'بيانات';
+  return c.label ? `${base}: ${c.label}` : base;
+};
+
+/**
+ * Phone only: the two devices changed the same thing. Nothing was overwritten: the list shows both values and he picks.
+ * «بعدين» leaves the question where it is and carries on with the rest of his day.
+ */
+export function SyncCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const [later, setLater] = useState<number[]>([]);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [running, setRunning] = useState(false);
+  const [last, setLast] = useState<string | null>(null);
+
+  const open = (q.data ?? []).filter((c) => !later.includes(c.id));
+
+  const run = async (): Promise<void> => {
+    setRunning(true);
+    try {
+      const r = await syncApi.run();
+      setLast(
+        r.sent === 0 && r.received === 0 && r.updated === 0
+          ? 'مفيش جديد على الجهازين'
+          : `اتبعت ${r.sent} تغيير، ووصل ${r.received + r.updated}`,
+      );
+      await qc.invalidateQueries({ queryKey: key });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّرت المزامنة');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const answer = async (c: SyncConflict, choice: 'local' | 'remote' | 'dropped'): Promise<void> => {
+    setBusy(c.id);
+    try {
+      await syncApi.resolve(c.id, choice);
+      toast.success(choice === 'remote' ? 'تم أخذ قيمة الكومبيوتر' : 'تم الاحتفاظ بقيمة الموبايل');
+      await qc.invalidateQueries({ queryKey: key });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card className="p-4">
+      <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكومبيوتر</h2>
+      <p className="mt-1 text-xs leading-6 text-muted">
+        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="outline" disabled={running} onClick={() => void run()}>
+          <RefreshCw size={14} aria-hidden="true" />{running ? 'بيزامن…' : 'زامن دلوقتي'}
+        </Button>
+        {last ? <span className="text-xs text-muted">{last}</span> : null}
+      </div>
+
+      {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
+
+      {open.length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
+          <ul className="mt-2 space-y-3">
+            {open.map((c) => (
+              <li key={c.id} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{subject(c)}</p>
+                <p className="mt-1 text-[11px] text-muted">{formatDateTime(c.at)}</p>
+                <dl className="mt-2 space-y-2">
+                  {c.fields.map((f) => (
+                    <div key={f.column}>
+                      <dt className="text-xs font-bold">{COLUMN_LABEL[f.column] ?? f.column}</dt>
+                      <dd className="mt-1 text-xs leading-6">
+                        <span className="text-muted">على الموبايل:</span> {shownValue(f.column, f.local)}
+                        <br />
+                        <span className="text-muted">على الكومبيوتر:</span> {shownValue(f.column, f.remote)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>
+                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الكومبيوتر</Button>
+                  <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </Card>
+  );
+}

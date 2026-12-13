@@ -1,0 +1,95 @@
+/**
+ * «المزامنة مع الكومبيوتر» on the phone: the questions the merge filed when both devices changed the same row, shown
+ * with both values, and «بعدين» leaving them where they are. Real render at phone size.
+ * Run from the repo root: node scripts-android/sync-ui.cjs
+ */
+const { boot, chrome } = require('./lib/harness.cjs');
+
+const CONFLICTS = [
+  {
+    id: 1, tbl: 'repairs', remoteId: 4, localId: 1, reason: 'changed-here', at: '2026-12-13T20:10:00.000Z',
+    label: 'PC-0001',
+    fields: [
+      { column: 'labor_cost', local: 25000, remote: 30000 },
+      { column: 'total', local: 25000, remote: 30000 },
+    ],
+  },
+  {
+    id: 2, tbl: 'customers', remoteId: 7, localId: 3, reason: 'changed-here', at: '2026-12-13T20:12:00.000Z',
+    label: 'محمد',
+    fields: [{ column: 'phone', local: '01000000001', remote: '01000000002' }],
+  },
+];
+
+(async () => {
+  let browser; let app;
+  try {
+    app = await boot({ prefix: 'sync-ui', ready: async (api) => (await fetch(api + '/api/settings', { headers: { authorization: 'Bearer dev-session-token-0123456789' } })).ok });
+    browser = await chrome();
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message)));
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    let resolved = [];
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      const url = r.url();
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+      if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: cors });
+      const json = (body) => r.respond({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
+      if (url.endsWith('/sync/conflicts')) json({ success: true, data: CONFLICTS });
+      else if (url.endsWith('/sync/conflicts/resolve')) { try { resolved.push(JSON.parse(r.postData() || '{}')); } catch { resolved.push({}); } json({ success: true, data: { resolved: true } }); }
+      else if (url.endsWith('/sync/run')) json({ success: true, data: { sent: 3, acknowledged: 2, received: 1, updated: 0, questions: 2, pending: 1, conflicts: 2 } });
+      else if (url.endsWith('/sync')) json({ success: true, data: { pending: 3, conflicts: 2 } });
+      else if (url.endsWith('/settings/backups')) json({ success: true, data: [] });
+      else if (url.endsWith('/settings/safety-copies')) json({ success: true, data: [] });
+      else r.continue();
+    });
+    await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
+    const text = () => page.evaluate(() => document.body.innerText);
+    if (!(await text()).includes('حاجتين اتغيروا على الجهازين')) throw Error('the count is not in his words');
+    if (!(await text()).includes('على الموبايل:') || !(await text()).includes('على الكومبيوتر:')) throw Error('both values are not shown');
+    if (!(await text()).includes('250 ج.م')) throw Error('money is not formatted');
+    if ((await text()).includes('labor_cost') || (await text()).includes('device_code')) throw Error('a raw column name is shown');
+    if (!(await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('the row is not named for him');
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.screenshot({ path: 'shots/sync-conflicts-390.png' });
+
+    // «بعدين» leaves the question and moves on
+    const clickedLater = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'بعدين'); if (!b) return false; b.click(); return true; });
+    if (!clickedLater) throw Error('«بعدين» is missing');
+    await new Promise((r) => setTimeout(r, 200));
+    if (resolved.length) throw Error('«بعدين» answered the question instead of leaving it');
+    if ((await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('«بعدين» did not leave the card');
+
+    // answering sends exactly one decision
+    const clickedKeep = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'احتفظ بقيمة الموبايل'); if (!b) return false; b.click(); return true; });
+    if (!clickedKeep) throw Error('keep-mine is missing');
+    await new Promise((r) => setTimeout(r, 300));
+    if (resolved.length !== 1 || resolved[0].choice !== 'local' || resolved[0].id !== 2) throw Error('the decision sent is wrong: ' + JSON.stringify(resolved));
+
+    for (const width of [320, 360, 390]) {
+      await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true });
+      await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
+      await page.reload({ waitUntil: 'networkidle0' });   // a hash change alone keeps the old state (and «بعدين»)
+      const overflow = await page.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth > m.clientWidth + 2; });
+      if (overflow) throw Error(`settings overflows at ${width}`);
+      const tall = await page.evaluate(() => {
+        const card = [...document.querySelectorAll('li')].find((li) => li.textContent.includes('PC-0001'));
+        if (!card) return -1;
+        return [...card.querySelectorAll('button')].some((b) => b.offsetHeight > 40);
+      });
+      if (tall === true) throw Error(`a button wraps onto two lines at ${width}`);
+    }
+    await page.setViewport({ width: 320, height: 844, isMobile: true, hasTouch: true });
+    await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.screenshot({ path: 'shots/sync-conflicts-320.png' });
+    if (errors.length) throw Error('page errors: ' + errors.join(' | '));
+    console.log('PASS the questions are listed in his words with both values, «بعدين» leaves them, a decision sends once, no overflow at 320/360/390');
+  } finally { if (browser) await browser.close(); app?.stop(); }
+})().catch((e) => { console.error(e); process.exitCode = 1; });

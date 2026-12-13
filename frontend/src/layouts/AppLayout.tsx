@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { reportsApi } from '@/api/reports';
+import { syncApi } from '@/api/sync';
 import { ApiError } from '@/api/client';
 import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
 import { installRewardSounds } from '@/modules/feedback/lib/installRewardSounds';
@@ -63,6 +64,14 @@ export function AppLayout() {
   const pinEnabled = shop.data?.pinEnabled ?? false;
   const { actor, alert, setAlert, summaryOpen, setSummaryOpen, role, doLock, requestLock, unlock } = useSession(pinEnabled, shop.data?.autoLockMinutes ?? 0);
   useEffect(() => installRewardSounds(), []);
+  // once per opening: exchange changes with the computer. Silent on purpose: when Drive is not linked there is nothing
+  // to tell him, and anything that needs his decision shows up in Settings as a question.
+  const syncedOnce = useRef(false);
+  useEffect(() => {
+    if (!shop.data || syncedOnce.current || !isPhoneBuild()) return;
+    syncedOnce.current = true;
+    void syncApi.run().catch(() => undefined);
+  }, [shop.data]);
   // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
   const photosSwept = useRef(false);
   useEffect(() => { if (!shop.data || photosSwept.current || !(isPhoneBuild())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);

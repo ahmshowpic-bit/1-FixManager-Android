@@ -25,6 +25,7 @@ import { AndroidBackupService } from './backupAndroid';
 import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/database/idRange';
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
+import { createSyncRouter } from './syncRouter';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
 
 export interface BridgePlatform {
@@ -97,6 +98,8 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   const settingsRouter = container.routers['/settings'] as unknown as MiniRouter;
   api.use('/settings', container.staffGuard as never);
   api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter, platform.safetyCopies) as never);
+  // The exchange with the computer: its own small router, so nothing in the container has to know about it.
+  api.use('/sync', createSyncRouter(db, 'android') as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);
