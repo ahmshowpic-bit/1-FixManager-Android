@@ -7,7 +7,7 @@ import type { ADb } from '../database/adb';
 import type { Row } from './merge';
 
 /** Columns that say when, not what: they never make two versions of a row a conflict. */
-const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot']);
+const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by', 'snapshot', 'device_code', 'repair_number']);
 
 export interface ConflictField { column: string; local: unknown; remote: unknown }
 export interface OpenConflict {
@@ -71,4 +71,25 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
   }
   await db.run('UPDATE sync_conflict SET resolved_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\'), resolution = ? WHERE id = ?', choice, id);
   return { resolved: true, tbl: c.tbl, localId: c.local_id };
+}
+
+/**
+ * The compensating entry: when the two devices recorded genuinely different money for the same repair, the merge keeps
+ * both (they are real events) and the owner posts one adjustment row to bring the ledger to what he knows is right.
+ * This is an ordinary local change: it IS journaled, so the other device learns about it on the next sync.
+ */
+export async function postCompensation(db: ADb, a: { repairId: number; book: 'capital' | 'profit'; amount: number; note: string }): Promise<{ id: number }> {
+  if (!Number.isInteger(a.amount) || a.amount === 0) throw new Error('BAD_AMOUNT');
+  const table = a.book === 'capital' ? 'capital_transactions' : 'profit_transactions';
+  const info = await db.run(
+    `INSERT INTO ${table} (amount, kind, note, ref_type, ref_id) VALUES (?, 'adjustment', ?, 'repair', ?)`,
+    a.amount, a.note.trim() || null, a.repairId);
+  return { id: Number(info.lastId) };
+}
+
+/** What this device currently holds for a repair in one book: the sum of its entries, which is what he is correcting. */
+export async function repairLedgerTotal(db: ADb, a: { repairId: number; book: 'capital' | 'profit' }): Promise<number> {
+  const table = a.book === 'capital' ? 'capital_transactions' : 'profit_transactions';
+  const row = await db.get<{ n: number | null }>(`SELECT SUM(amount) AS n FROM ${table} WHERE ref_type = 'repair' AND ref_id = ?`, a.repairId);
+  return row?.n ?? 0;
 }

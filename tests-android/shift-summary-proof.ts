@@ -11,7 +11,7 @@ const raw = new Database(':memory:'); const db = new NodeADb(raw);
 const dir = path.join(import.meta.dirname, '../backend/src/migrations');
 const files = await Promise.all(fs.readdirSync(dir).filter((f) => /^\d{3,}_.*\.sql$/.test(f)).sort().map(async (f) => parseMigrationFile(f, fs.readFileSync(path.join(dir, f), 'utf8'))));
 const r = await migrateAsync({ db, files, capabilities: { fts5: true, fts5Trigram: true } });
-check('migration 017 applied (repair_id column exists)', r.currentVersion === 23 && (raw.prepare("SELECT name FROM pragma_table_info('activity_log')").all() as { name: string }[]).some((c) => c.name === 'repair_id'));
+check('migration 017 applied (repair_id column exists)', r.currentVersion >= 17 && (raw.prepare("SELECT name FROM pragma_table_info('activity_log')").all() as { name: string }[]).some((c) => c.name === 'repair_id'));
 
 raw.prepare("INSERT INTO customers (name, phone) VALUES ('أحمد علي','01000000000')").run();
 const cid = (raw.prepare('SELECT id FROM customers').get() as { id: number }).id;

@@ -17,8 +17,8 @@ const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.opera
 
 const BOOLS = ['isQuick', 'isFailed'] as const;
 /** Reads carry the code as the owner sees it (MB-/PC-/legacy DV-), never the raw storage shape. */
-const shown = <T extends { deviceCode?: string }>(row: T & { codePrefix?: string | null }): T => {
-  if (typeof row.deviceCode === 'string') row.deviceCode = displayDeviceCode(row.deviceCode, row.codePrefix);
+const shown = <T extends { deviceCode?: string }>(row: T & { codePrefix?: string | null; codeNumber?: number | null }): T => {
+  if (typeof row.deviceCode === 'string') row.deviceCode = displayDeviceCode(row.deviceCode, row.codePrefix, row.codeNumber);
   return row;
 };
 
@@ -39,19 +39,20 @@ export class RepairRepository extends ABaseRepository {
   async create(input: NewRepair): Promise<{ id: number; repairNumber: number; deviceCode: string }>{
     await this.requireTx('repairs.create');
     const repairNumber = await this.sequences.next('repair_number');
-    const deviceCode = `DV-${String(await this.sequences.next('device_code')).padStart(4, '0')}`;
+    const codeNumber = await this.sequences.next('device_code');
+    const deviceCode = `DV-${String(codeNumber).padStart(4, '0')}`;
     const codePrefix = this.codePrefix === LEGACY_PREFIX ? null : this.codePrefix;
     const total = await this.computeTotal(input);
     const id = Number((await this.db.run(`
-      INSERT INTO repairs (repair_number, device_code, code_prefix, customer_id, device_type, device_model, problem,
+      INSERT INTO repairs (repair_number, device_code, code_prefix, code_number, customer_id, device_type, device_model, problem,
                            parts_total, labor_cost, discount, total, status, received_at, notes, is_quick)
-      VALUES (@repairNumber, @deviceCode, @codePrefix, @customerId, @deviceType, @deviceModel, @problem,
+      VALUES (@repairNumber, @deviceCode, @codePrefix, @codeNumber, @customerId, @deviceType, @deviceModel, @problem,
               @partsTotal, @laborCost, @discount, @total, 'in_repair', @receivedAt, @notes, @isQuick)`, {
-      repairNumber, deviceCode, codePrefix, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
+      repairNumber, deviceCode, codePrefix, codeNumber, customerId: input.customerId, deviceType: input.deviceType ?? 'موبايل',
       deviceModel: input.deviceModel ?? null, problem: input.problem ?? null, partsTotal: input.partsTotal,
       laborCost: input.laborCost, discount: input.discount, total, receivedAt: input.receivedAt ?? nowIso(), notes: input.notes ?? null, isQuick: input.isQuick ? 1 : 0,
     })).lastId);
-    return { id, repairNumber, deviceCode: displayDeviceCode(deviceCode, codePrefix) };
+    return { id, repairNumber, deviceCode: displayDeviceCode(deviceCode, codePrefix, codeNumber) };
   }
 
   async updateInfo(id: number, patch: { customerId?: number; deviceType?: string; deviceModel?: string | null; problem?: string | null; notes?: string | null; warrantyDays?: number }): Promise<boolean> {
@@ -90,14 +91,14 @@ export class RepairRepository extends ABaseRepository {
 
   async getById(id: number): Promise<RepairWithFinancials | undefined> {
     const r = (await this.db.get(`${FIN_SELECT} WHERE r.id = ? AND r.deleted_at IS NULL`, id));
-    return r ? shown(mapRow<RepairWithFinancials & { codePrefix?: string | null }>(r, BOOLS)) : undefined;
+    return r ? shown(mapRow<RepairWithFinancials & { codePrefix?: string | null; codeNumber?: number | null }>(r, BOOLS)) : undefined;
   }
   /** Looks up every stored shape of the code (MB-/PC-/DV-), so a number typed on either platform finds the repair. */
   async getByDeviceCode(codes: string[]): Promise<RepairWithFinancials | undefined> {
     const list = codes.map((c) => c.trim().toUpperCase()).filter((c) => c.length > 0);
     if (!list.length) return undefined;
     const r = (await this.db.get(`${FIN_SELECT} WHERE r.device_code IN (SELECT value FROM json_each(?)) AND r.deleted_at IS NULL`, JSON.stringify(list)));
-    return r ? shown(mapRow<RepairWithFinancials & { codePrefix?: string | null }>(r, BOOLS)) : undefined;
+    return r ? shown(mapRow<RepairWithFinancials & { codePrefix?: string | null; codeNumber?: number | null }>(r, BOOLS)) : undefined;
   }
 
   /** True when a repair with this code existed but was deleted (so "not found" can say so). */
@@ -138,7 +139,7 @@ export class RepairRepository extends ABaseRepository {
     // a query that is just a number ("25", "mb25") puts repair 25 first, ahead of 0125 / 0250 which merely contain it
     const rows = (await this.db.all(`${FIN_SELECT} WHERE ${where}
       ORDER BY (@codeNumber IS NOT NULL AND CAST(substr(r.device_code, 4) AS INTEGER) = @codeNumber) DESC, r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`, { ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 }));
-    return { rows: mapRows<RepairWithFinancials & { codePrefix?: string | null }>(rows, BOOLS).map(shown), total };
+    return { rows: mapRows<RepairWithFinancials & { codePrefix?: string | null; codeNumber?: number | null }>(rows, BOOLS).map(shown), total };
   }
 
   /** Rule 1 targets. The service diffs these against treasury sums for ref ('repair', id) and posts the difference. */

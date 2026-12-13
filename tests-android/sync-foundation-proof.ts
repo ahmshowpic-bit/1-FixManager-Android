@@ -101,8 +101,12 @@ check('device_code values are exactly the same rows', JSON.stringify(raw.prepare
 check('AUTOINCREMENT counters unchanged', JSON.stringify(sequences(raw)) === JSON.stringify(beforeSequences));
 check('integrity_check ok', (raw.pragma('integrity_check') as { integrity_check: string }[])[0]?.integrity_check === 'ok');
 check('foreign_key_check clean', (raw.pragma('foreign_key_check') as unknown[]).length === 0);
-check('the migrations only ADDED columns (repairs gained code_prefix and updated_by, nothing else changed)',
-  JSON.stringify((raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name)) === JSON.stringify([...beforeCols.repairs!, 'code_prefix', 'updated_by']));
+check('the migrations only ADDED columns (repairs gained code_prefix, updated_by and code_number, nothing else changed)',
+  JSON.stringify((raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name)) === JSON.stringify([...beforeCols.repairs!, 'code_prefix', 'updated_by', 'code_number']));
+check('every pre-existing repair has code_number NULL, so its sticker number is still the one in device_code',
+  (raw.prepare('SELECT count(*) AS n FROM repairs WHERE code_number IS NOT NULL').get() as { n: number }).n === 0);
+check('every pre-existing row got a sync uid, and the counters did not move for it',
+  (raw.prepare("SELECT count(*) AS n FROM sync_uid WHERE tbl = 'repairs'").get() as { n: number }).n === (raw.prepare('SELECT count(*) AS n FROM repairs').get() as { n: number }).n);
 check('every pre-existing repair has code_prefix NULL (so it still shows its DV- code)',
   (raw.prepare('SELECT count(*) AS n FROM repairs WHERE code_prefix IS NOT NULL').get() as { n: number }).n === 0);
 check('every pre-existing repair has updated_by NULL (no invented author)', 

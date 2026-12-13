@@ -25,8 +25,11 @@ export const formatDeviceCode = (n: number, prefix: DeviceCodePrefix): string =>
  * of the shipped schema); the platform that wrote it lives in repairs.code_prefix, so a repair recorded on Android
  * shows MB-0025 and one recorded before the prefixes existed shows DV-0025.
  */
-export const displayDeviceCode = (stored: string, prefix?: string | null): string =>
-  prefix && prefix !== LEGACY_PREFIX && /^[A-Z]{2}-\d+$/.test(stored) ? `${prefix}-${stored.slice(3)}` : stored;
+export const displayDeviceCode = (stored: string, prefix?: string | null, number?: number | null): string => {
+  const n = typeof number === 'number' && Number.isInteger(number) && number > 0 ? number : null;
+  if (n !== null) return formatDeviceCode(n, (prefix ?? LEGACY_PREFIX) as DeviceCodePrefix);
+  return prefix && prefix !== LEGACY_PREFIX && /^[A-Z]{2}-\d+$/.test(stored) ? `${prefix}-${stored.slice(3)}` : stored;
+};
 
 /** "25", "mb25", "PC-25", "dv 25", "٢٥" → 25. Anything else (empty, letters, 0) → null. */
 export function deviceCodeNumber(raw: string): number | null {

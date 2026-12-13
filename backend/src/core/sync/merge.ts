@@ -33,7 +33,23 @@ const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', d
  * Columns a trigger keeps up to date. They are never taken from the other device: its own movements arrive as rows and
  * the local triggers recompute the value, so copying it too would count the same stock twice.
  */
-const DERIVED: Partial<Record<MergeTable, readonly string[]>> = { items: ['quantity'] };
+const DERIVED: Partial<Record<MergeTable, readonly string[]>> = { items: ['quantity', 'usage_count'] };
+
+/**
+ * Ledger rows are events, not values: the same event entered on both devices must count once. A row whose identity
+ * columns (with ids already translated) match a row that is already here is therefore mapped onto it instead of being
+ * inserted a second time. Only an EXACT match dedupes; two payments of the same amount on different minutes stay two
+ * payments, because that is what the shop actually did.
+ */
+const LEDGER_IDENTITY: Partial<Record<MergeTable, readonly string[]>> = {
+  repair_payments: ['repair_id', 'amount', 'paid_at'],
+  supplier_payments: ['supplier_id', 'amount', 'paid_at'],
+  supplier_payment_allocations: ['payment_id', 'purchase_id', 'amount'],
+  stock_movements: ['item_id', 'change_qty', 'reason', 'ref_type', 'ref_id', 'created_at'],
+  capital_transactions: ['amount', 'kind', 'ref_type', 'ref_id', 'created_at'],
+  profit_transactions: ['amount', 'kind', 'ref_type', 'ref_id', 'created_at'],
+  repair_status_history: ['repair_id', 'to_status', 'changed_at'],
+};
 
 /** The polymorphic reference columns: ref_type says which table ref_id points at. */
 const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, string> }> = {
@@ -45,12 +61,15 @@ const POLYMORPHIC: Record<string, { typeColumn: string; tables: Record<string, s
 export type Row = Record<string, unknown>;
 export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; column?: string }
-export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }> }
+export interface MergeResult { inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>; unchanged: number; conflicts: MergeConflict[]; skipped: Array<{ tbl: string; remoteId: number; why: string }> }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 
 /** Columns that record when/where, not what: two devices seeded from the same migration differ only in these. */
 const NOT_CONTENT = new Set(['created_at', 'updated_at', 'updated_by']);
+
+/** Columns this device owns: when the row was written here, and the storage number behind the sticker code. */
+const LOCAL_ONLY = new Set(['created_at', 'updated_at', 'device_code', 'repair_number']);
 
 /** Do two rows say the same thing (ignoring when they were written)? */
 export const sameContent = (x: Row, y: Row): boolean => {
@@ -87,8 +106,22 @@ async function holdConflict(db: ADb, a: { tbl: MergeTable; remoteId: number; loc
     a.localRow ? JSON.stringify(a.localRow) : null, JSON.stringify(a.remoteRow));
 }
 
+/**
+ * Everything one device has, ready to hand to the other. Each row carries its uid so the other side recognises it next
+ * time even though ids are translated on arrival.
+ */
+export async function bundleFrom(db: ADb, from: string): Promise<MergeBundle> {
+  const rows: Partial<Record<MergeTable, Row[]>> = {};
+  for (const tbl of MERGE_ORDER) {
+    rows[tbl] = await db.all<Row>(
+      `SELECT t.*, (SELECT u.uid FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) AS __uid FROM ${quote(tbl)} t`,
+      tbl);
+  }
+  return { from, rows };
+}
+
 export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<MergeResult> {
-  const result: MergeResult = { inserted: {}, updated: {}, unchanged: 0, conflicts: [], skipped: [] };
+  const result: MergeResult = { inserted: {}, updated: {}, deduped: {}, unchanged: 0, conflicts: [], skipped: [] };
   const touched = new Map<string, Set<number>>();   // rows this run wrote, re-snapshotted at the end
   const map = new Map<string, Map<number, number>>();      // table -> remote id -> local id
 
@@ -140,7 +173,11 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
 
-        let known = await lookup(tbl, remoteId);
+        // a row that has been here before comes back under this device's uid, whatever id it carries now
+        const uid = typeof remote.__uid === 'string' && remote.__uid ? remote.__uid : undefined;
+        const byUid = uid ? await db.get<{ local_id: number }>('SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid) : undefined;
+        if (byUid) await remember(tbl, remoteId, byUid.local_id);
+        let known = byUid ? byUid.local_id : await lookup(tbl, remoteId);
         if (known === undefined) {
           const natural = NATURAL_KEY[tbl];
           const value = natural ? values[natural] : undefined;
@@ -162,10 +199,49 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           }
         }
         if (known === undefined) {
+          // the same ledger event may already be here (entered on both devices): map onto it, do not count it twice
+          const identity = LEDGER_IDENTITY[tbl];
+          if (identity && identity.every((k) => values[k] !== undefined)) {
+            const found = await db.get<{ id: number }>(
+              `SELECT id FROM ${quote(tbl)} WHERE ${identity.map((k) => `${quote(k)} IS ?`).join(' AND ')} LIMIT 1`,
+              ...identity.map((k) => values[k] as never));
+            if (found) {
+              await remember(tbl, remoteId, found.id);
+              await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot', tbl, found.id, snapshotOf((await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, found.id)) ?? values));
+              result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
+              continue;
+            }
+          }
+          if (tbl === 'repairs') {
+            // device_code and repair_number are UNIQUE and both devices count from 1. The incoming row keeps its DISPLAY
+            // code (prefix + the number its device recorded) and takes fresh storage values from this device's counters,
+            // which nobody sees. Without this the first merge would collide on repair #1.
+            const recorded = Number(remote.code_number ?? String(remote.device_code ?? '').slice(3)) || null;
+            values.code_number = recorded;
+            const taken = async (col: string, v: unknown): Promise<boolean> =>
+              (await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM repairs WHERE ${col} = ?`, v as never))!.n > 0;
+            const nextSeq = async (name: string): Promise<number> =>
+              ((await db.get<{ value: number }>('UPDATE sequences SET value = value + 1 WHERE name = ? RETURNING value', name))!).value;
+            // the counter can lag behind rows that were imported, so keep asking until the value is free
+            const allocate = async <T>(col: string, fmt: (n: number) => T, name: string): Promise<T> => {
+              for (let attempt = 0; attempt < 1000; attempt++) {
+                const candidate = fmt(await nextSeq(name));
+                if (!(await taken(col, candidate))) return candidate;
+              }
+              throw new Error(`no free ${col}`);
+            };
+            if (await taken('device_code', values.device_code))
+              values.device_code = await allocate('device_code', (n) => `DV-${String(n).padStart(4, '0')}`, 'device_code');
+            if (await taken('repair_number', values.repair_number))
+              values.repair_number = await allocate('repair_number', (n) => n, 'repair_number');
+          }
           const keys = Object.keys(values);
           const info = await db.run(`INSERT INTO ${quote(tbl)} (${keys.map(quote).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, ...keys.map((k) => values[k] as never));
           const localId = Number(info.lastId);
           await remember(tbl, remoteId, localId);
+          await db.run(
+            'INSERT INTO sync_uid (tbl, local_id, uid) SELECT ?, ?, COALESCE(?, lower(hex(randomblob(16)))) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
+            tbl, localId, uid ?? null);
           // snapshot the row as it really is here, including columns a trigger filled in
           const inserted = await db.get<Row>(`SELECT * FROM ${quote(tbl)} WHERE id = ?`, localId);
           await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')', tbl, localId, snapshotOf(inserted ?? values));
@@ -185,7 +261,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
           continue;
         }
         const changedHere = stored === undefined;   // never synced before: treat as a conflict only if it differs
-        const keys = Object.keys(values).filter((k) => String(current[k] ?? '') !== String(values[k] ?? ''));
+        const keys = Object.keys(values).filter((k) => !LOCAL_ONLY.has(k) && String(current[k] ?? '') !== String(values[k] ?? ''));
         if (!changedHere && keys.length === 0) { result.unchanged++; continue; }
         if (changedHere) {
           await holdConflict(db, { tbl, remoteId, localId: known, reason: 'changed-here', localRow: current, remoteRow: values });
