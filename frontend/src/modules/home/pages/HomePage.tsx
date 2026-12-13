@@ -15,6 +15,7 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
+import { MoneyValue } from '@/components/ui/money-value';
 import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
 import { useDashboard } from '../hooks/useDashboard';
@@ -26,11 +27,11 @@ const MAX_MONTHS_BACK = 36;
 const tile = 'flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-primary/60';
 
 /** `now` marks a figure that is "right now" (a balance), shown next to the title while an older month is on screen. */
-function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: ReactNode; title: string; value: string; tone?: string; sub?: string; now?: boolean }) {
+function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: ReactNode; title: string; value: ReactNode; tone?: string; sub?: string; now?: boolean }) {
   return (
-    <Link to={to} className={tile} aria-label={`${title}: ${value}`}>
+    <Link to={to} className={tile} aria-label={typeof value === 'string' ? `${title}: ${value}` : title}>
       <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}{now && <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">الآن</span>}</span>
-      <span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      {typeof value === 'string' ? <span className={cn('text-xl font-extrabold', tone)}>{value}</span> : value}
       {sub && <span className="text-xs text-muted">{sub}</span>}
     </Link>
   );
@@ -130,9 +131,9 @@ export function HomePage() {
       )}
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} now={!viewing.isCurrent} />}
-        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={formatEgp(viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit)} tone="text-success" />}
-        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} now={!viewing.isCurrent} />
+        {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={<MoneyValue value={d.treasury.capital} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />} now={!viewing.isCurrent} />}
+        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={<MoneyValue value={viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit} tone="text-success" />} />}
+        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={<MoneyValue value={d.stock.inventoryValue} />} now={!viewing.isCurrent} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
         <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} now={!viewing.isCurrent} />
       </div>

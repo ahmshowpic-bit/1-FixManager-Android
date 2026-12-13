@@ -1,4 +1,5 @@
 import { PageLoader } from '@/components/PageLoader';
+import { MoneyValue } from '@/components/ui/money-value';
 import { PIN_LIMIT, type CustomerRow } from '@shared/types/parties';
 import { ChevronLeft, ChevronRight, Pin, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -11,7 +12,6 @@ import { useQuickActions } from '@/layouts/QuickActions';
 import { Card } from '@/components/ui/card';
 import { SearchInput } from '@/components/SearchInput';
 import { cn } from '@/lib/cn';
-import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
 import { CustomerCard } from '../components/CustomerCard';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
@@ -80,7 +80,7 @@ export function CustomersPage() {
           <span className="text-xs text-muted">عملاء عليهم مبالغ</span><span className="text-2xl font-extrabold text-warning">{s ? s.owingCount : '—'}</span>
         </button>
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
-          <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalRemaining) : '—'}</span>
+          <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? <MoneyValue value={s.totalRemaining} /> : '—'}</span>
         </button>
       </div>
 

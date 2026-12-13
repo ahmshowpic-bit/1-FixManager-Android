@@ -1,4 +1,5 @@
 import { ArrowUpFromLine, Landmark, Scale } from 'lucide-react';
+import { MoneyValue } from '@/components/ui/money-value';
 import { useState } from 'react';
 import { ActionMenu } from '@/components/ActionMenu';
 import { Button } from '@/components/ui/button';
@@ -49,7 +50,7 @@ export function ProfitsPage() {
       <div className="grid gap-4 md:grid-cols-[1.1fr_1fr]">
         <div className={cn('rounded-2xl border p-5', negative ? 'border-danger/30 bg-danger-soft text-danger' : 'border-success/30 bg-success-soft text-success')}>
           <div className="text-sm font-bold">رصيد أرباحك</div>
-          <div className="my-1 text-4xl font-extrabold">{sum.isPending || !p ? '—' : formatEgp(p.balance)}</div>
+          <div className="my-1 text-4xl font-extrabold">{sum.isPending || !p ? '—' : <MoneyValue value={p.balance} big />}</div>
         </div>
 
         <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
@@ -63,7 +64,7 @@ export function ProfitsPage() {
               </label>
             )}
           </div>
-          <span className="text-3xl font-extrabold text-success">{sum.isPending || !p ? '—' : formatEgp(p.monthEarned)}</span>
+          <span className="text-3xl font-extrabold text-success">{sum.isPending || !p ? '—' : <MoneyValue value={p.monthEarned} big tone="text-success" />}</span>
           <span className={cn('text-sm font-semibold', result?.dir === 'up' ? 'text-success' : result?.dir === 'down' ? 'text-danger' : 'text-muted')}>
             {months.length === 0 ? 'المقارنة بتظهر بعد أول شهر كامل' : result ? <>{result.text}{result.detail && <span className="ms-1 font-normal text-muted">{result.detail}</span>}</> : '…'}
           </span>

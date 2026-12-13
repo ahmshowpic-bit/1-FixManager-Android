@@ -1,4 +1,5 @@
 import type { RepairStatus } from '@shared/types/enums';
+import { MoneyValue } from '@/components/ui/money-value';
 import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
 import { MoreHorizontal, Pencil, Trash2, Truck, UserPlus, Undo2, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
@@ -105,7 +106,7 @@ function AccountCard({ details }: { details: RepairDetails }) {
         <Line label="المدفوع" value={formatEgp(repair.paidTotal)} tone="text-success" />
         <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : free ? 'bg-background text-muted' : 'bg-success-soft text-success'}`}>
           <span className="text-sm font-bold">المتبقي</span>
-          <span className="text-xl font-extrabold">{formatEgp(repair.remaining)}</span>
+          <span className="text-xl font-extrabold"><MoneyValue value={repair.remaining} /></span>
         </div>
       </div>
     </section>
