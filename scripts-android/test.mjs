@@ -24,6 +24,7 @@ run('../tests-android/windows-fixtures.ts', root + 'backend');
 run('../tests-android/split-proof.ts', root + 'backend');
 run('../tests-android/restore-proof.ts', root + 'backend');
 run('../tests-android/two-instance-proof.ts', root + 'backend');
+run('../tests-android/sync-dropped-bridge.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';

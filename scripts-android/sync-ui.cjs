@@ -3,11 +3,18 @@
  * with both values, and «بعدين» leaving them where they are. Real render at phone size.
  * Run from the repo root: node scripts-android/sync-ui.cjs
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const { boot, chrome } = require('./lib/harness.cjs');
 
-const DROPPED = [
-  { id: 5, tbl: 'repair_payments', at: '2026-12-13T20:30:00.000Z', amount: 20000, label: 'PC-0001', note: null },
-];
+// The dropped payment the screen shows is NOT a hand-written fixture: it is what the real bridge answered when
+// tests-android/sync-dropped-bridge.ts ran the real merge and the real router. If that file is missing, this proof fails
+// instead of inventing data.
+const DROPPED = (() => {
+  const f = path.join(__dirname, '..', 'shots', 'sync-dropped-bridge.json');
+  const body = JSON.parse(fs.readFileSync(f, 'utf8'));
+  return body.data;
+})();
 
 const NOTICES = [
   { id: 11, tbl: 'customers', remoteId: 9, localId: 4, at: '2026-12-13T20:20:00.000Z', label: 'سيد' },
@@ -73,7 +80,7 @@ const CONFLICTS = [
     if (!(await text()).includes('الكومبيوتر شال')) throw Error('the delete notice is not shown');
     if (!(await text()).includes('عميل: سيد')) throw Error('the deleted row is not named for him');
     if (!(await text()).includes('دفعات متكررة')) throw Error('the dropped payment is not shown');
-    if (!(await text()).includes('دفعة على جهاز: PC-0001')) throw Error('the dropped payment is not named for him');
+    if (!(await text()).includes(`دفعة على جهاز: ${DROPPED[0].label}`)) throw Error('the dropped payment is not named for him');
     if (!(await text()).includes('200 ج.م')) throw Error('the dropped amount is not formatted');
     if (!(await text()).includes('لو دي كانت دفعة حقيقية')) throw Error('the note does not say what he can do');
     if ((await text()).includes('deleted on the other device')) throw Error('a raw reason reached the screen');
@@ -101,7 +108,7 @@ const CONFLICTS = [
     const clickedRestore = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'دي كانت دفعة تانية'); if (!b) return false; b.click(); return true; });
     if (!clickedRestore) throw Error('«دي كانت دفعة تانية» is missing');
     await new Promise((r) => setTimeout(r, 300));
-    if (restored.length !== 1 || restored[0].id !== 5) throw Error('the restore sent is wrong: ' + JSON.stringify(restored));
+    if (restored.length !== 1 || restored[0].id !== DROPPED[0].id) throw Error('the restore sent is wrong: ' + JSON.stringify(restored));
 
     for (const width of [320, 360, 390]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true });

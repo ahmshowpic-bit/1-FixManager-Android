@@ -104,7 +104,7 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   api.use('/settings', container.staffGuard as never);
   api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter, platform.safetyCopies) as never);
   // The exchange with the computer: its own small router, so nothing in the container has to know about it.
-  api.use('/sync', createSyncRouter(db, 'android') as never);
+  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);

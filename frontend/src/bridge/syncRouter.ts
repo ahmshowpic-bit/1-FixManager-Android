@@ -7,7 +7,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { openConflictCount, openConflicts, openNoticeCount, openNotices, resolveConflict, resolveNotice } from '../../../backend/src/core/sync/conflicts';
+import { droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, resolveConflict, resolveNotice, restoreDropped } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
@@ -34,11 +34,16 @@ const arabicOr = (e: unknown, fallback: string): string => {
   return typeof m === 'string' && /[\u0600-\u06FF]/.test(m) ? m : fallback;
 };
 
-export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
+/** Records a payment exactly as one he types (ledger and journal follow it). The container's devices service provides it. */
+export interface PaymentWriter {
+  add(repairId: number, a: { amount: number; note: string | null; paidAt: string }): Promise<unknown> | unknown;
+}
+
+export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter): MiniRouter {
   const r = new MiniRouter();
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
-    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db) } });
+    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) } });
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
@@ -69,6 +74,45 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform): MiniRouter {
         skipped: applied ? applied.skipped : [],
       },
     });
+  });
+
+  /** Payments the exchange recognised as the same one and did not count twice: shown, never thrown away. */
+  r.get('/dropped', async (_req: MiniRequest, res: MiniResponse) => {
+    const rows = await openDropped(db);
+    const out = [];
+    for (const d of rows) {
+      const parent = d.tbl === 'repair_payments'
+        ? await db.get<Record<string, unknown>>('SELECT device_code, code_prefix, code_number FROM repairs WHERE id = ?', Number(d.row.repair_id ?? 0))
+        : await db.get<Record<string, unknown>>('SELECT name FROM suppliers WHERE id = ?', Number(d.row.supplier_id ?? 0));
+      out.push({
+        id: d.id, tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0),
+        label: labelOf(d.tbl === 'repair_payments' ? 'repairs' : 'suppliers', parent ?? null),
+        note: typeof d.row.note === 'string' ? d.row.note : null,
+      });
+    }
+    res.json({ success: true, data: out });
+  });
+
+  /** «دي كانت دفعة تانية»: recorded again as its own payment, through the same path a typed payment takes. */
+  r.post('/dropped/restore', async (req: MiniRequest, res: MiniResponse) => {
+    const b = bodyOf(req);
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'الدفعة مش موجودة', 422);
+    if (!payments) throw new AppError('INTERNAL_ERROR', 'مش متاح على النسخة دي', 422);
+    try {
+      res.json({ success: true, data: await restoreDropped(db, id, async (a) => {
+        if (a.tbl !== 'repair_payments') return null;      // a supplier payment goes through its own screen
+        const paidAt = new Date().toISOString();
+        await payments.add(a.repairId, { amount: a.amount, note: a.note, paidAt });
+        const row = await db.get<{ id: number }>('SELECT id FROM repair_payments WHERE repair_id = ? AND paid_at = ? ORDER BY id DESC LIMIT 1', a.repairId, paidAt);
+        return row?.id ?? null;
+      }) });
+    } catch (e) {
+      const code = String((e as Error).message);
+      if (code === 'ALREADY_RESTORED') throw new AppError('VALIDATION_ERROR', 'الدفعة دي اتسجلت قبل كده', 422);
+      if (code === 'DROPPED_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'الدفعة دي مش موجودة', 422);
+      throw e;
+    }
   });
 
   r.get('/conflicts', async (_req: MiniRequest, res: MiniResponse) => {
