@@ -26,7 +26,7 @@ import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/datab
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
 import { createSyncRouter } from './syncRouter';
-import { rotateInstance } from '../../../backend/src/core/sync/instance';
+import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
 import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
 
@@ -75,6 +75,8 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
   // able to mark this journal's work as delivered.
   if (consumeSyncInstanceReset()) await rotateInstance(db);
+  // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done
+  await resetJournalWindow(db);
   bootStage = 'FTS_PROBE';
   const fts5Trigram = await platform.probeFts5Trigram(db);
   const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
