@@ -55,6 +55,7 @@ export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
+  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const skipped: SyncSkipped[] = lastSyncResult()?.skipped ?? [];
@@ -76,6 +77,19 @@ export function SyncCard() {
       await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restore = async (id: number): Promise<void> => {
+    setBusy(id);
+    try {
+      await syncApi.restoreDropped(id);
+      toast.success('تم تسجيلها دفعة تانية');
+      await qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الدفعة');
     } finally {
       setBusy(null);
     }
@@ -109,6 +123,25 @@ export function SyncCard() {
         <p className="mt-3 rounded-xl bg-warning-soft px-3 py-2 text-xs leading-6 text-warning">
           وصل {skipped.length === 1 ? 'حاجة واحدة' : `${skipped.length} حاجات`} الكومبيوتر شالها أو مش موجودة هنا، ومحدش غيّرها عندك. هتلاقيها تحت في «الكومبيوتر شال».
         </p>
+      ) : null}
+
+      {(dropped.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />دفعات متكررة</h3>
+          <ul className="mt-2 space-y-3">
+            {(dropped.data ?? []).map((d) => (
+              <li key={`d${d.id}`} className="rounded-xl border border-border p-3">
+                <p className="text-sm font-bold">{TABLE_LABEL[d.tbl] ?? 'دفعة'}{d.label ? `: ${d.label}` : ''} — {formatEgp(d.amount)}</p>
+                <p className="mt-1 text-xs leading-6 text-muted">
+                  الدفعة دي طلعت نفس دفعة تانية بنفس المبلغ ونفس الوقت، فاتحسبت مرة واحدة. لو دي كانت دفعة حقيقية، سجّلها تاني.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>دي كانت دفعة تانية</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       {(notices.data ?? []).length ? (

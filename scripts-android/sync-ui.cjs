@@ -5,6 +5,10 @@
  */
 const { boot, chrome } = require('./lib/harness.cjs');
 
+const DROPPED = [
+  { id: 5, tbl: 'repair_payments', at: '2026-12-13T20:30:00.000Z', amount: 20000, label: 'PC-0001', note: null },
+];
+
 const NOTICES = [
   { id: 11, tbl: 'customers', remoteId: 9, localId: 4, at: '2026-12-13T20:20:00.000Z', label: 'سيد' },
 ];
@@ -35,6 +39,7 @@ const CONFLICTS = [
     page.on('pageerror', (e) => errors.push(String(e.message)));
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     let resolved = [];
+    const restored = [];
     const noticesAnswered = [];
     await page.setRequestInterception(true);
     page.on('request', (r) => {
@@ -44,10 +49,12 @@ const CONFLICTS = [
       const json = (body) => r.respond({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
       if (url.endsWith('/sync/conflicts')) json({ success: true, data: CONFLICTS });
       else if (url.endsWith('/sync/notices')) json({ success: true, data: NOTICES });
+      else if (url.endsWith('/sync/dropped')) json({ success: true, data: DROPPED });
+      else if (url.endsWith('/sync/dropped/restore')) { try { restored.push(JSON.parse(r.postData() || '{}')); } catch { restored.push({}); } json({ success: true, data: { createdId: 9 } }); }
       else if (url.endsWith('/sync/notices/resolve')) { try { noticesAnswered.push(JSON.parse(r.postData() || '{}')); } catch { noticesAnswered.push({}); } json({ success: true, data: { resolved: true } }); }
       else if (url.endsWith('/sync/conflicts/resolve')) { try { resolved.push(JSON.parse(r.postData() || '{}')); } catch { resolved.push({}); } json({ success: true, data: { resolved: true } }); }
       else if (url.endsWith('/sync/run')) json({ success: true, data: { sent: 3, acknowledged: 2, received: 1, updated: 0, questions: 2, pending: 1, conflicts: 2, notices: 1, skipped: [{ tbl: 'customers', remoteId: 9, why: 'deleted on the other device' }] } });
-      else if (url.endsWith('/sync')) json({ success: true, data: { pending: 3, conflicts: 2, notices: 1 } });
+      else if (url.endsWith('/sync')) json({ success: true, data: { pending: 3, conflicts: 2, notices: 1, dropped: 1 } });
       else if (url.endsWith('/settings/backups')) json({ success: true, data: [] });
       else if (url.endsWith('/settings/safety-copies')) json({ success: true, data: [] });
       else r.continue();
@@ -65,6 +72,10 @@ const CONFLICTS = [
     if (!(await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('the row is not named for him');
     if (!(await text()).includes('الكومبيوتر شال')) throw Error('the delete notice is not shown');
     if (!(await text()).includes('عميل: سيد')) throw Error('the deleted row is not named for him');
+    if (!(await text()).includes('دفعات متكررة')) throw Error('the dropped payment is not shown');
+    if (!(await text()).includes('دفعة على جهاز: PC-0001')) throw Error('the dropped payment is not named for him');
+    if (!(await text()).includes('200 ج.م')) throw Error('the dropped amount is not formatted');
+    if (!(await text()).includes('لو دي كانت دفعة حقيقية')) throw Error('the note does not say what he can do');
     if ((await text()).includes('deleted on the other device')) throw Error('a raw reason reached the screen');
     await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-conflicts-390.png' });
@@ -86,6 +97,11 @@ const CONFLICTS = [
     if (!clickedKeepRow) throw Error('«سيبها» is missing');
     await new Promise((r) => setTimeout(r, 300));
     if (noticesAnswered.length !== 1 || noticesAnswered[0].choice !== 'kept') throw Error('the notice answer is wrong: ' + JSON.stringify(noticesAnswered));
+    // «دي كانت دفعة تانية» sends exactly one restore, for that payment
+    const clickedRestore = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'دي كانت دفعة تانية'); if (!b) return false; b.click(); return true; });
+    if (!clickedRestore) throw Error('«دي كانت دفعة تانية» is missing');
+    await new Promise((r) => setTimeout(r, 300));
+    if (restored.length !== 1 || restored[0].id !== 5) throw Error('the restore sent is wrong: ' + JSON.stringify(restored));
 
     for (const width of [320, 360, 390]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true });
@@ -94,13 +110,14 @@ const CONFLICTS = [
       const overflow = await page.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth > m.clientWidth + 2; });
       if (overflow) throw Error(`settings overflows at ${width}`);
       const order = await page.evaluate(() => {
-        const card = [...document.querySelectorAll('li')].find((li) => li.textContent.includes('PC-0001'));
+        // the question card, not the dropped-payment note (both mention PC-0001)
+        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'بعدين'));
         if (!card) return 'missing';
         return [...card.querySelectorAll('button')].map((b) => b.textContent.trim()).join(' | ');
       });
       if (order !== 'احتفظ بقيمة الموبايل | خد قيمة الكومبيوتر | بعدين') throw Error(`buttons are out of order at ${width}: ${order}`);
       const tall = await page.evaluate(() => {
-        const card = [...document.querySelectorAll('li')].find((li) => li.textContent.includes('PC-0001'));
+        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'بعدين'));
         if (!card) return -1;
         return [...card.querySelectorAll('button')].some((b) => b.offsetHeight > 40);
       });
