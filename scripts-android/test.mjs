@@ -43,5 +43,6 @@ try {
 { const r=spawnSync(process.execPath,['scripts-android/sync-ui.cjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('sync screen failed'); }
 
 { const r=spawnSync(process.execPath,['scripts-android/drawer-bridge-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('drawer bridge regression failed'); }
+{ const r=spawnSync(process.execPath,['scripts-android/launch-reminder-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('launch / reminder proof failed'); }
 
 { const r=spawnSync(process.execPath,['scripts-android/pc-pull-same-proof.mjs'],{cwd:root,stdio:'inherit'});if(r.status!==0)throw new Error('same-content proof failed'); }

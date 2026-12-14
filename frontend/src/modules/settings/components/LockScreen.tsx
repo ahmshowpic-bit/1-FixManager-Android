@@ -164,7 +164,10 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
   };
 
   const choose = (w: Who): void => { reset(); setError(''); setForgot(false); setPicked(w); };
-  const compact = who !== undefined && who !== null;      // a person is chosen: the screen tightens so the keypad fits without scrolling
+  // The screen tightens as soon as there is no «who are you?» tree to show. While the people list is still loading that is
+  // the tight layout too: the first paint must not be a different size than the settled one, or the whole column jumps
+  // (it did — 0.09 of layout shift — for every shop with a single manager, which is most of them).
+  const compact = who !== null;
   const name = who && who !== 'manager' ? who.name : 'المدير';
   const showTeaser = !!info.data?.teaser && (info.data.ready > 0 || info.data.late > 0);
   const subtitle = forgot ? 'اكتب مفتاح الاسترجاع المحفوظ لإلغاء القفل'

@@ -31,7 +31,7 @@ function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: Re
   return (
     <Link to={to} className={tile} aria-label={typeof value === 'string' ? `${title}: ${value}` : title}>
       <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}{now && <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">الآن</span>}</span>
-      {typeof value === 'string' ? <span className={cn('text-xl font-extrabold', tone)}>{value}</span> : value}
+      {typeof value === 'string' ? <span className={cn('flex min-h-8 items-center whitespace-nowrap text-xl font-extrabold', tone)}>{value}</span> : value}
       {sub && <span className="text-xs text-muted">{sub}</span>}
     </Link>
   );
