@@ -7,7 +7,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, resolveConflict, resolveNotice, restoreDropped } from '../../../backend/src/core/sync/conflicts';
+import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
@@ -43,7 +43,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const r = new MiniRouter();
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
-    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) } });
+    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) + await suspectCount(db) } });
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
@@ -85,12 +85,35 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         ? await db.get<Record<string, unknown>>('SELECT device_code, code_prefix, code_number FROM repairs WHERE id = ?', Number(d.row.repair_id ?? 0))
         : await db.get<Record<string, unknown>>('SELECT name FROM suppliers WHERE id = ?', Number(d.row.supplier_id ?? 0));
       out.push({
-        id: d.id, tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0),
+        id: d.id, kind: 'folded', tbl: d.tbl, at: d.at, amount: Number(d.row.amount ?? 0),
         label: labelOf(d.tbl === 'repair_payments' ? 'repairs' : 'suppliers', parent ?? null),
         note: typeof d.row.note === 'string' ? d.row.note : null,
       });
     }
+    // two payments that MIGHT be one: information only, both times, nothing changed
+    for (const s2 of await openSuspects(db)) {
+      const parent = s2.tbl === 'repair_payments'
+        ? await db.get<Record<string, unknown>>('SELECT device_code, code_prefix, code_number FROM repairs WHERE id = (SELECT repair_id FROM repair_payments WHERE id = ?)', s2.localId)
+        : await db.get<Record<string, unknown>>('SELECT name FROM suppliers WHERE id = (SELECT supplier_id FROM supplier_payments WHERE id = ?)', s2.localId);
+      out.push({
+        id: s2.id, kind: 'suspect', tbl: s2.tbl, at: s2.at, amount: s2.amount,
+        label: labelOf(s2.tbl === 'repair_payments' ? 'repairs' : 'suppliers', parent ?? null),
+        note: null, aAt: s2.aAt, bAt: s2.bAt,
+      });
+    }
     res.json({ success: true, data: out });
+  });
+
+  /** «دي دفعتين»: the note closes and nothing else happens — no payment touched, no total moved. */
+  r.post('/dropped/dismiss', async (req: MiniRequest, res: MiniResponse) => {
+    const b = bodyOf(req);
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'التنبيه مش موجود', 422);
+    try {
+      res.json({ success: true, data: await dismissSuspect(db, id) });
+    } catch {
+      throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتقفل قبل كده', 422);
+    }
   });
 
   /** «دي كانت دفعة تانية»: recorded again as its own payment, through the same path a typed payment takes. */

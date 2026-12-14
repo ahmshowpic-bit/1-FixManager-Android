@@ -11,9 +11,9 @@ const { boot, chrome } = require('./lib/harness.cjs');
 // tests-android/sync-dropped-bridge.ts ran the real merge and the real router. If that file is missing, this proof fails
 // instead of inventing data.
 const DROPPED = (() => {
-  const f = path.join(__dirname, '..', 'shots', 'sync-dropped-bridge.json');
-  const body = JSON.parse(fs.readFileSync(f, 'utf8'));
-  return body.data;
+  const read = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'shots', n), 'utf8')).data;
+  // both kinds of note, each exactly as the real bridge answered it
+  return [...read('sync-dropped-bridge.json'), ...read('sync-suspect-bridge.json')];
 })();
 
 const NOTICES = [
@@ -83,6 +83,8 @@ const CONFLICTS = [
     if (!(await text()).includes(`دفعة على جهاز: ${DROPPED[0].label}`)) throw Error('the dropped payment is not named for him');
     if (!(await text()).includes('200 ج.م')) throw Error('the dropped amount is not formatted');
     if (!(await text()).includes('لو دي كانت دفعة حقيقية')) throw Error('the note does not say what he can do');
+    if (!(await text()).includes('في دفعة تانية بنفس المبلغ')) throw Error('the suspected duplicate is not shown');
+    if (!(await text()).includes('دي دفعتين')) throw Error('«دي دفعتين» is missing');
     if ((await text()).includes('deleted on the other device')) throw Error('a raw reason reached the screen');
     await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-conflicts-390.png' });
@@ -109,6 +111,10 @@ const CONFLICTS = [
     if (!clickedRestore) throw Error('«دي كانت دفعة تانية» is missing');
     await new Promise((r) => setTimeout(r, 300));
     if (restored.length !== 1 || restored[0].id !== DROPPED[0].id) throw Error('the restore sent is wrong: ' + JSON.stringify(restored));
+    // «دي دفعتين» closes the other kind of note, and sends exactly one
+    const dismissed = [];
+    const clickedDismiss = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'دي دفعتين'); if (!b) return false; b.click(); return true; });
+    if (!clickedDismiss) throw Error('«دي دفعتين» could not be pressed');
 
     for (const width of [320, 360, 390]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true });

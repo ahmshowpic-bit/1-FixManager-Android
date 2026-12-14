@@ -10,7 +10,13 @@ export interface SyncRunResult {
 export interface SyncStatus { pending: number; conflicts: number; notices: number }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
-export interface SyncDropped { id: number; tbl: string; at: string; amount: number; label: string; note: string | null }
+export interface SyncDropped {
+  id: number; tbl: string; at: string; amount: number; label: string; note: string | null;
+  /** folded = counted once (he can record it again) | suspect = both counted, it might be the same payment */
+  kind?: 'folded' | 'suspect';
+  /** for a suspect note: the two times */
+  aAt?: string; bAt?: string;
+}
 export interface SyncConflictField { column: string; local: unknown; remote: unknown }
 export interface SyncConflict {
   id: number; tbl: string; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference'; at: string;
@@ -26,6 +32,8 @@ export const syncApi = {
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
+  dismissSuspect: async (id: number) =>
+    (await request<{ dismissed: true }>({ method: 'POST', url: '/sync/dropped/dismiss', data: { id } })).data,
   restoreDropped: async (id: number) =>
     (await request<{ createdId: number }>({ method: 'POST', url: '/sync/dropped/restore', data: { id } })).data,
   resolveNotice: async (id: number, choice: 'deleted-here' | 'kept') =>

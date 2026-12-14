@@ -93,9 +93,31 @@ check('the payment is journaled, so the computer will get it', (PHONE.db.prepare
 const twice = await call('POST', '/sync/dropped/restore', { id: note[0]!.id });
 check('the same note cannot be restored twice', twice.status === 422 && payments.length === 1, `status=${twice.status}`);
 
+// ---- and the other kind of note: the same payment typed four minutes later is NOT an exact match, so both are counted
+// and he is told they might be one. Nothing is changed by the note.
+const at2 = '2026-12-13T10:04:00.000Z';
+const PCREP = (PC.db.prepare('SELECT id FROM repairs LIMIT 1').get() as { id: number }).id;
+PC.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?,20000,?)').run(PCREP, at2);
+// the note is filed where the payment ARRIVES: the computer's copy is applied here
+await applyMergeBundle(phone, await bundleFrom(pc, 'pc'));
+const suspects = await call('GET', '/sync/dropped');
+const suspectNotes = ((suspects.body as { data?: Array<{ kind?: string; aAt?: string; bAt?: string; amount?: number }> }).data ?? []).filter((d) => d.kind === 'suspect');
+check('a payment four minutes from another of the same amount reaches the screen as a NOTE, both counted',
+  suspectNotes.length >= 1 && suspectNotes[0]!.aAt === STAMP && suspectNotes[0]!.bAt === at2, JSON.stringify(suspectNotes));
+const paidBefore = (PHONE.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n;
+const cashBefore = (PHONE.db.prepare("SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'").get() as { n: number }).n;
+const dismissed = await call('POST', '/sync/dropped/dismiss', { id: suspectNotes[0]!.id });
+const after = ((await call('GET', '/sync/dropped')).body as { data?: Array<{ kind?: string }> }).data ?? [];
+check('«دي دفعتين» closes the note and changes nothing',
+  dismissed.status === 200 && !after.some((d) => d.kind === 'suspect')
+  && (PHONE.db.prepare('SELECT COUNT(*) AS n FROM repair_payments').get() as { n: number }).n === paidBefore
+  && (PHONE.db.prepare("SELECT COALESCE(SUM(amount),0) AS n FROM capital_transactions WHERE kind='repair_collection'").get() as { n: number }).n === cashBefore,
+  `payments=${paidBefore} cash=${cashBefore}`);
+
 // what the screen renders, straight from the bridge as it answered BEFORE the restore (used by the render proof, so the
 // note it shows cannot drift from what the real bridge really sends)
 fs.mkdirSync(path.join(process.cwd(), '..', 'shots'), { recursive: true });
 fs.writeFileSync(path.join(process.cwd(), '..', 'shots/sync-dropped-bridge.json'), JSON.stringify(listed.body));
+fs.writeFileSync(path.join(process.cwd(), '..', 'shots/sync-suspect-bridge.json'), JSON.stringify(suspects.body));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
