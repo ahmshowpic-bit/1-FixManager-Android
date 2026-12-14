@@ -70,6 +70,10 @@ export function HomePage() {
 
   if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
   if (!d) return <PageLoader />;
+  // The backup warning sits ABOVE the tiles and its height depends on whether it shows. On the phone build that answer
+  // arrives with a second query, so the page used to paint, then grow by 66px when the warning appeared and push every
+  // tile down (measured: one 66px shift, 0.0688). Waiting for it here means the page paints once, fully laid out.
+  if (PERSONAL_ANDROID && mobileBackups.isPending) return <PageLoader />;
 
   const r = d.repairs;
   const viewing = d.month;

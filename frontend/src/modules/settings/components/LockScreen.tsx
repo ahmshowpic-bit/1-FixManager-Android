@@ -41,7 +41,7 @@ const chunk = <T,>(list: T[], n: number): T[][] => Array.from({ length: Math.cei
 
 /** The hierarchy: the manager on top (fixed), the technicians hanging below him on connector lines. After a choice it shrinks and dims the others. */
 function Hierarchy({ technicians, who, onPick }: { technicians: Tech[]; who: Who | null; onPick: (w: Who) => void }) {
-  const compact = who !== null;
+  const compact = who !== null;   // and the same rule decides the vertical alignment below, so the two cannot disagree
   const isOn = (w: Who): boolean => who !== null && (w === 'manager' ? who === 'manager' : who !== 'manager' && who.id === w.id);
   return (
     <div className="flex flex-col items-center">
@@ -167,7 +167,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
   // The screen tightens as soon as there is no «who are you?» tree to show. While the people list is still loading that is
   // the tight layout too: the first paint must not be a different size than the settled one, or the whole column jumps
   // (it did — 0.09 of layout shift — for every shop with a single manager, which is most of them).
-  const compact = who !== null;
+  const compact = who !== null;   // and the same rule decides the vertical alignment below, so the two cannot disagree
   const name = who && who !== 'manager' ? who.name : 'المدير';
   const showTeaser = !!info.data?.teaser && (info.data.ready > 0 || info.data.late > 0);
   const subtitle = forgot ? 'اكتب مفتاح الاسترجاع المحفوظ لإلغاء القفل'
@@ -178,19 +178,20 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
   return (
     <div className="relative flex h-full overflow-y-auto bg-sidebar bg-[radial-gradient(120%_70%_at_50%_0%,rgba(99,102,241,0.25),transparent_60%)] bg-no-repeat text-white" role="dialog" aria-label="قفل البرنامج">
       <LockBackdrop />
-      <div className={cn('relative z-10 mx-auto flex min-h-full w-full max-w-md flex-col items-center p-4', who && !forgot ? 'justify-start' : 'justify-center', compact ? 'gap-2.5' : 'gap-4')}>
+      <div className={cn('relative z-10 mx-auto flex min-h-full w-full max-w-md flex-col items-center p-4', who !== null && !forgot ? 'justify-start' : 'justify-center', compact ? 'gap-2.5' : 'gap-4')}>
         <BrandHero compact={compact} />
         <div className="mt-1 flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white"><Lock size={18} /></span>
           <h1 className="text-xl font-extrabold" dir="auto">{shopName}</h1>
         </div>
 
-        {showTeaser && (
-          <div className="flex flex-wrap justify-center gap-2 text-xs font-bold" aria-label="ملخص سريع">
-            {info.data!.ready > 0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-emerald-200"><i className="size-1.5 rounded-full bg-current" />{info.data!.ready} جاهزة للتسليم</span>}
-            {info.data!.late > 0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1 text-amber-200"><i className="size-1.5 rounded-full bg-current" />{info.data!.late} متأخرة</span>}
-          </div>
-        )}
+        {/* The «2 جاهزة للتسليم» line arrives with its own query. Its height is reserved here whether or not it has
+            something to say: the column is centred, so a line appearing late re-centred the whole card — the hero jumped
+            305px on the frame it landed. One reserved line, always, and nothing below moves. */}
+        <div className="flex min-h-6 w-full flex-wrap justify-center gap-2 text-xs font-bold" aria-label="ملخص سريع" aria-live="polite">
+          {showTeaser && info.data!.ready > 0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-emerald-200"><i className="size-1.5 rounded-full bg-current" />{info.data!.ready} جاهزة للتسليم</span>}
+          {showTeaser && info.data!.late > 0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1 text-amber-200"><i className="size-1.5 rounded-full bg-current" />{info.data!.late} متأخرة</span>}
+        </div>
 
         <p className="min-h-5 text-sm text-white/70">{subtitle}</p>
 
