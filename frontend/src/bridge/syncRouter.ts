@@ -7,6 +7,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
+import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
@@ -74,6 +75,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         skipped: applied ? applied.skipped : [],
       },
     });
+  });
+
+  /** What moved between the phone and the computer lately, newest first: "is sync actually working?" */
+  r.get('/recent', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await recentChanges(db) });
   });
 
   /** Payments the exchange recognised as the same one and did not count twice: shown, never thrown away. */

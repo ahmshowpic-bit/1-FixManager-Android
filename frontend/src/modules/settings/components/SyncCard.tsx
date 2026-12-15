@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, TriangleAlert } from 'lucide-react';
+import { CloudDownload, History, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { syncApi, type SyncConflict, type SyncSkipped } from '@/api/sync';
+import { syncApi, type SyncConflict, type SyncRecent, type SyncSkipped } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
@@ -22,6 +22,14 @@ const COLUMN_LABEL: Record<string, string> = {
   cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
   code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
 };
+/** Which way a change went, in the words of the device he is holding. */
+const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'من الكومبيوتر', out: 'للكومبيوتر' };
+/** One line of the "what moved lately" list: the row in his words. */
+const recentLine = (r: SyncRecent): string => {
+  const base = TABLE_LABEL[r.tbl] ?? 'بيانات';
+  return r.label ? `${base}: ${r.label}` : base;
+};
+
 const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
   technicians: 'فني', repair_items: 'قطعة في جهاز', repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة',
@@ -56,6 +64,7 @@ export function SyncCard() {
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
+  const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const skipped: SyncSkipped[] = lastSyncResult()?.skipped ?? [];
@@ -216,6 +225,20 @@ export function SyncCard() {
                 <div className="mt-1">
                   <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>
                 </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {(recent.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />آخر اللي اتحرك بين الجهازين</h3>
+          <ul className="mt-2 space-y-1">
+            {(recent.data ?? []).slice(0, 8).map((r) => (
+              <li key={r.key} className="text-xs leading-6">
+                <span className="block">{recentLine(r)}</span>
+                <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>
               </li>
             ))}
           </ul>

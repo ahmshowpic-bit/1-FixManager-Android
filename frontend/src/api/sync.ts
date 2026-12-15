@@ -7,6 +7,10 @@ export interface SyncRunResult {
   /** rows the other device reported and this device did not apply (deleted there, or gone here) */
   skipped: SyncSkipped[];
 }
+/** One row of the "what moved lately" list: which row, in his words, and which way it went. */
+export interface SyncRecent {
+  key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
+}
 export interface SyncStatus { pending: number; conflicts: number; notices: number }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
@@ -29,6 +33,7 @@ export interface SyncConflict {
 export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
+  recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
