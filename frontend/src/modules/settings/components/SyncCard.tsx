@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CloudDownload, History, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 import { syncApi, type SyncConflict, type SyncRecent, type SyncSkipped } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -241,6 +242,8 @@ export function SyncCard() {
           </ul>
         </div>
       ) : null}
+
+      <DuplicateNotice />
 
       {(recent.data ?? []).length ? (
         <div className="mt-4">

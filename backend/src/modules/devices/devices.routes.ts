@@ -36,6 +36,10 @@ export function createDevicesRouter(c: DevicesController): AppRouter {
   r.patch('/:id', validate(S.updateInfo), h(c.updateInfo));
   r.delete('/:id', validate(S.remove), h(c.remove));
 
+  // two copies of the same repair, found by the exchange: he decides, the program never folds them by itself
+  r.post('/duplicates/:id/merge', validate(S.duplicate), h(c.mergeDuplicate));
+  r.post('/duplicates/:id/leave', validate(S.duplicate), h(c.leaveDuplicate));
+
   r.post('/:id/convert-quick', validate(S.convertQuick), h(c.convertQuick));
   r.patch('/:id/pricing', validate(S.updatePricing), h(c.updatePricing));
   r.patch('/:id/status', validate(S.changeStatus), h(c.changeStatus));

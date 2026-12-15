@@ -7,14 +7,16 @@ import { deviceCodeCandidates, deviceCodeNumber, displayDeviceCode, formatDevice
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
 import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
-  RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
+  MergeDuplicateResult, RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
 } from './types';
 import type {
   RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
 } from './devices.repository';
+import type { DuplicateRepository } from './duplicate.repository';
 
 export interface DevicesDeps {
   tx: AsyncTxManager;
+  duplicates: DuplicateRepository;
   /** The prefix this platform stamps on NEW repairs (MB on Android, PC on Windows). */
   codePrefix: DeviceCodePrefix;
   repairs: RepairRepository; repairItems: RepairItemRepository;
@@ -316,6 +318,86 @@ export class DevicesService {
         },
         warnings,
       };
+    });
+  }
+
+  // =========================================================== two copies of one repair
+  /**
+   * «ادمجهم»: the same repair entered on both devices becomes one.
+   *
+   * The copy he made first survives (the earlier received day, then the smaller id), because that is the one the customer
+   * was told about. Everything that belongs to the repair but only the duplicate has — parts, payments, status history —
+   * moves to the survivor, so nothing is left pointing at a row that goes. A part or a payment that is the SAME on both
+   * copies counts once: an identical amount at an identical time is one payment, not two. The surviving customer takes the
+   * phone number the duplicate's customer had. Then the duplicate is removed the same way the delete button removes one:
+   * its remaining parts go back to stock and its money is reversed, so the book keeps one of everything.
+   */
+  async mergeDuplicate(pairId: number): Promise<Result<MergeDuplicateResult>> {
+    return await this.d.tx.run(async () => {
+      const warnings: Warning[] = [];
+      const pair = await this.d.duplicates.get(pairId);
+      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      const a = await this.mustGet(pair.a_id);
+      const b = await this.mustGet(pair.b_id);
+      const [survivor, other] = a.receivedAt < b.receivedAt || (a.receivedAt === b.receivedAt && a.id < b.id) ? [a, b] : [b, a];
+
+      const copied = survivor.customerId && other.customerId && survivor.customerId !== other.customerId
+        ? await this.d.duplicates.copyMissingContact(survivor.customerId, other.customerId) : [];
+
+      const sParts = await this.d.repairItems.listByRepair(survivor.id);
+      const oParts = await this.d.repairItems.listByRepair(other.id);
+      const partIds: number[] = [];
+      let droppedParts = 0;
+      for (const p of oParts) {
+        if (sParts.some((s) => s.itemId === p.itemId && s.quantity === p.quantity)) droppedParts++;
+        else partIds.push(p.id);
+      }
+      const sPays = (await this.d.payments.listByRepair(survivor.id)).filter((p) => !p.deletedAt);
+      const oPays = (await this.d.payments.listByRepair(other.id)).filter((p) => !p.deletedAt);
+      const payIds: number[] = [];
+      let droppedPayments = 0;
+      for (const p of oPays) {
+        if (sPays.some((s) => s.amount === p.amount && s.paidAt === p.paidAt)) droppedPayments++;
+        else payIds.push(p.id);
+      }
+      const sHist = await this.d.history.listByRepair(survivor.id);
+      const histIds = (await this.d.history.listByRepair(other.id))
+        .filter((h) => !sHist.some((s) => s.toStatus === h.toStatus && s.changedAt === h.changedAt))
+        .map((h) => h.id);
+
+      const movedParts = await this.d.duplicates.moveParts(partIds, survivor.id);
+      const movedPayments = await this.d.duplicates.movePayments(payIds, survivor.id);
+      const movedHistory = await this.d.duplicates.moveHistory(histIds, survivor.id);
+
+      const sums = await this.d.repairItems.sumTotals(survivor.id);
+      await this.d.repairs.updateAmounts(survivor.id, { partsTotal: sums.partsTotal, laborCost: survivor.laborCost, discount: survivor.discount });
+      await this.syncLedger(survivor.id, warnings);
+
+      const removed = await this.remove(other.id, { restoreStock: true, reverseMoney: true });
+      warnings.push(...removed.warnings);
+      await this.d.duplicates.decide(pairId, 'merged');
+
+      return {
+        data: {
+          survivorId: survivor.id, survivorCode: survivor.deviceCode,
+          removedId: other.id, removedCode: other.deviceCode,
+          movedParts, movedPayments, movedHistory, droppedParts, droppedPayments, copied,
+          reversed: removed.data.reversed,
+        },
+        warnings,
+      };
+    });
+  }
+
+  /** «سيبهم»: the pair is answered and never raised again. Nothing is changed. */
+  async leaveDuplicate(pairId: number): Promise<Result<{ left: true }>> {
+    return await this.d.tx.run(async () => {
+      const pair = await this.d.duplicates.get(pairId);
+      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      await this.d.duplicates.decide(pairId, 'left');
+      return { data: { left: true as const }, warnings: [] };
     });
   }
 

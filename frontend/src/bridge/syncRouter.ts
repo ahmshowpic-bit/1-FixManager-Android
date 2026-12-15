@@ -8,6 +8,7 @@ import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
+import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
@@ -80,6 +81,12 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** What moved between the phone and the computer lately, newest first: "is sync actually working?" */
   r.get('/recent', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: await recentChanges(db) });
+  });
+
+  /** The same repair entered on both devices: found on every read, answered pairs never raised again. */
+  r.get('/duplicates', async (_req: MiniRequest, res: MiniResponse) => {
+    await detectDuplicates(db);
+    res.json({ success: true, data: await openDuplicates(db) });
   });
 
   /** Payments the exchange recognised as the same one and did not count twice: shown, never thrown away. */
