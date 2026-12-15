@@ -77,5 +77,20 @@ let refused = '';
 try { await devices.mergeDuplicate(pair.id); } catch (e) { refused = (e as { message?: string }).message ?? 'error'; }
 check('merging the same pair twice is refused', !!refused, refused || 'it went through a second time');
 
+
+// 4. the prefix the app actually serves. The devices router is mounted at /repairs (never /devices), so the banner's
+//    call has to be /repairs/duplicates/:id/merge — a client that guesses the prefix gets «المسار غير موجود» and the
+//    merge never happens. The client URL itself is proven end to end on the PC side, where the real HTTP stack runs.
+phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (20,'DV-0020',20,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (21,'DV-0021',21,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+await detectDuplicates(ph);
+const second = (await openDuplicates(ph)).find((p) => [p.aLabel, p.bLabel].includes('DV-0020'))!;
+check('a second pair is open for the route check', !!second, second ? `${second.aLabel}/${second.bLabel}` : 'none');
+const prefixes = Object.keys(c.routers);
+check('the devices router is served at /repairs, not /devices', prefixes.includes('/repairs') && !prefixes.includes('/devices'), prefixes.join(', '));
+check('and merging that pair through the service works from the same database', (await devices.mergeDuplicate(second.id)).data.survivorCode !== '', 'merged');
+check('nothing is left open after both answers', (await detectDuplicates(ph)) === 0, `${await detectDuplicates(ph)} open`);
+
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
