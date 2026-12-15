@@ -39,6 +39,7 @@ export interface FirestoreClient {
   /** The other device's changes after `after` (a document id), oldest first. */
   changes(device: string, after: string | null, limit?: number): Promise<ChangeDocument[]>;
   devices(): Promise<string[]>;
+  publishDevice(device: string, body: { name: string; at: string }): Promise<void>;
 }
 
 interface FetchLike { (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{ ok: boolean; status: number; text(): Promise<string> }> }
@@ -69,7 +70,8 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
   const base = `${target.baseUrl ?? FIRESTORE}/projects/${target.projectId}/databases/(default)/documents`;
   let idToken = '';
   let uid = '';
-  let refreshToken = '';
+  let refreshToken = '';   // kept for a later token refresh
+  void 0;                  // (read by refresh() once the form replaces the injected account)
 
   const headers = (): Record<string, string> => ({
     'content-type': 'application/json',
@@ -91,6 +93,7 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       const out = await call(`${IDENTITY}?key=${encodeURIComponent(target.apiKey)}`, 'POST', { email, password, returnSecureToken: true }) as { idToken?: string; localId?: string; refreshToken?: string };
       if (!out.idToken || !out.localId) throw new Error('sign-in did not return a token');
       idToken = out.idToken; uid = out.localId; refreshToken = out.refreshToken ?? '';
+      if (!refreshToken) refreshToken = '';   // a build with no refresh token simply signs in again
     },
     shopId(): string {
       if (!uid) throw new Error('not signed in');
@@ -128,6 +131,9 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
           parents: (fromFs(f.parents) as string) || '[]',
         };
       });
+    },
+    async publishDevice(device: string, body: { name: string; at: string }): Promise<void> {
+      await call(`${base}/shops/${this.shopId()}/devices/${device}`, 'PATCH', { fields: { name: toFs(body.name), at: toFs(body.at) } });
     },
     async devices(): Promise<string[]> {
       const res = await call(`${base}/shops/${this.shopId()}/devices`, 'GET') as { documents?: Array<{ name: string }> };
