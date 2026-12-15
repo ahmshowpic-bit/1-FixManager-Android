@@ -18,7 +18,7 @@ import { pendingChanges } from '../backend/src/core/database/changeLog';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-ledger-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-ledger-android-'));
 const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
 const dir = path.join(process.cwd(), 'src/migrations');
 const openDb = (n: string) => { const o = openDatabase({ path: path.join(tmp, n), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return o; };
@@ -65,7 +65,14 @@ check('the repair that came back mapped onto the one already here instead of a c
 // ---- a genuinely different payment on the other device is a second real payment ---------------------------------
 pay(B.db, phoneRepairOnB, 5000, '2026-12-13T12:30:00.000Z');
 const second = await applyMergeBundle(a, await bundleFrom(b, 'computer'));
-check('a different payment of the same repair is kept as its own row', (second.deduped.repair_payments ?? 0) === 0 && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2);
+// that repair is under a question here, so the money waits with it rather than landing on a repair that has not settled
+// (DV-0167: a payment landing on a held repair made the card say «nothing left to pay» about one still in الصيانة)
+check('a payment for a repair still waiting on his answer waits with it', second.deferred.some((d) => d.tbl === 'repair_payments')
+  && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 1, JSON.stringify(second.deferred));
+const waiting = (await openConflicts(a)).find((c) => c.tbl === 'repairs' && c.localId === 1);
+check('the question it waits on is on the card', !!waiting, waiting ? `#${waiting.id} ${waiting.reason}` : 'none');
+if (waiting) await resolveConflict(a, waiting.id, 'local');
+check('a different payment of the same repair is kept as its own row', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2);
 check('the two payments add up', count(A.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments') === 25000);
 
 // ---- the ledger total for a repair, and the compensating entry he can post ---------------------------------------

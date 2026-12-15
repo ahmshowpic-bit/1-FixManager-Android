@@ -15,6 +15,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, bundleFrom } from '../backend/src/core/sync/merge';
+import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { dispatch, MiniRouter } from '../backend/src/bridge/miniexpress';
 import { createSyncRouter } from '../frontend/src/bridge/syncRouter';
 import { sessionTokenGuard } from '../backend/src/core/middleware/auth';
@@ -98,7 +99,10 @@ check('the same note cannot be restored twice', twice.status === 422 && payments
 const at2 = '2026-12-13T10:04:00.000Z';
 const PCREP = (PC.db.prepare('SELECT id FROM repairs LIMIT 1').get() as { id: number }).id;
 PC.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?,20000,?)').run(PCREP, at2);
-// the note is filed where the payment ARRIVES: the computer's copy is applied here
+// the note is filed where the payment ARRIVES: the computer's copy is applied here. The repair itself is under a question
+// in this fixture, so the payment waits for that answer first (money never lands on a repair that has not settled).
+const repairQ = (await openConflicts(phone)).find((c) => c.tbl === 'repairs');
+if (repairQ) await resolveConflict(phone, repairQ.id, 'local');
 await applyMergeBundle(phone, await bundleFrom(pc, 'pc'));
 const suspects = await call('GET', '/sync/dropped');
 const suspectNotes = ((suspects.body as { data?: Array<{ kind?: string; aAt?: string; bAt?: string; amount?: number }> }).data ?? []).filter((d) => d.kind === 'suspect');
