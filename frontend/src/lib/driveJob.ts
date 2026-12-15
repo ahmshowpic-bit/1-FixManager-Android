@@ -32,7 +32,7 @@ const writePending = (name: string | null) => { try { if (name) localStorage.set
 
 export interface DriveJobOptions { /** a scheduled backup (not tapped by the owner): the local copy is removed after a good upload and the failure notice shows once a day */ auto?: boolean }
 
-/** After a verified upload: keep the newest 2 phone copies (older android copies on Drive are removed one by one; PC copies are never touched). */
+/** After a verified upload: keep only this copy (older android copies on Drive are removed one by one; PC copies are never touched). */
 async function applyRetention(keepName: string): Promise<void> {
   try {
     const files = (await DriveBackup.list()).files;

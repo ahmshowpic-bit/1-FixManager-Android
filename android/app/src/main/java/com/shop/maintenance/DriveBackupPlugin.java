@@ -24,7 +24,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name="DriveBackup", permissions={@Permission(alias="notifications",strings={android.Manifest.permission.POST_NOTIFICATIONS})})
 public class DriveBackupPlugin extends Plugin {
  static final String SCOPE="https://www.googleapis.com/auth/drive.appdata";
- static final int KEEP=40;   // safety cap only: the real retention (7 daily + 4 weekly) is decided by the app after a verified upload and removes files with remove()
+ static final int KEEP=1;   // one copy: the app keeps exactly one backup on Drive and removes the previous one after a verified upload (this is the native safety cap too)
  static final Pattern NAME=Pattern.compile("^backup-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.msbak$");
  static final Pattern DRIVE_NAME=Pattern.compile("^(android|pc)-backup-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.msbak$");
  static final String PLATFORM="android",FORMAT="msbak-v2";

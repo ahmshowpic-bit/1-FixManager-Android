@@ -1,10 +1,11 @@
 /**
- * Which Drive backups to delete: this app keeps only the newest KEEP_PER_PLATFORM (2) phone backups ('android') on Drive.
- * PC files are never considered. Nothing is deleted unless the file just uploaded (keepId) is present in the list: it is the
- * verified one (the upload checked its size) and always counts as one of the kept copies. Pure, so it is testable.
+ * Which Drive backups to delete: this app keeps exactly one phone backup ('android') on Drive — the one just uploaded,
+ * because his instruction is a daily copy that replaces the previous one. PC files are never considered. Nothing is
+ * deleted unless the file just uploaded (keepId) is present in the list: it is the verified one (the upload checked its
+ * size), so an interrupted upload can never cost the copy that is already there. Pure, so it is testable.
  */
 export interface RetentionFile { id: string; createdTime: string; platform?: string }
-export const KEEP_PER_PLATFORM = 2;
+export const KEEP_PER_PLATFORM = 1;
 
 export function selectToDelete(files: RetentionFile[], _now: number, keepId?: string): string[] {
   if (!keepId) return [];
