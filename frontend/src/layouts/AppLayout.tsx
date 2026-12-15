@@ -49,6 +49,36 @@ function useBootData(enabled: boolean): boolean {
 }
 
 /** Sidebar on the right (RTL), content on the left. Sections that are not built yet are visible but disabled. */
+/**
+ * The codes the local backend can fail with before the shop row loads, each with the one thing he should do. A code that
+ * is not here still shows as-is: a screen that says UNKNOWN turns one bad minute into an evening of guessing.
+ */
+const START_HINT: Record<string, string> = {
+  DB_TOO_NEW: 'قاعدة البيانات أحدث من النسخة دي من البرنامج. نزّل أحدث نسخة وسيب بياناتك زي ما هي.',
+  MIGRATION_FAILED: 'تجهيز قاعدة البيانات مكملش. بياناتك ما اتلمستش: اقفل البرنامج وافتحه، ولو رجع ابعت الصورة دي.',
+  DB_KEY_INVALID: 'البرنامج مش قادر يفتح قاعدة البيانات بمفتاحها. بياناتك لسه على الموبايل: متمسحش بيانات التطبيق، واسترجع من نسخة احتياطية.',
+  KEY_MISSING: 'مفتاح قاعدة البيانات مش موجود على الجهاز. بياناتك لسه على الموبايل: متمسحش بيانات التطبيق، واسترجع من نسخة احتياطية.',
+  KEY_UNAVAILABLE: 'مفتاح قاعدة البيانات مش متاح دلوقتي. اقفل البرنامج وافتحه، ولو رجع متمسحش بيانات التطبيق.',
+  UNAUTHORIZED: 'الجلسة انتهت. اقفل البرنامج وافتحه تاني.',
+  INTERNAL_ERROR: 'حصل خطأ داخلي قبل ما البيانات تتحمّل. اقفل البرنامج وافتحه تاني.',
+  NETWORK_ERROR: 'خدمة البرنامج المحلية مش بترد. اقفل البرنامج وافتحه تاني.',
+  BRIDGE_UNAVAILABLE: 'خدمة البرنامج المحلية ماقدرتش تبدأ. اقفل البرنامج وافتحه تاني، وبياناتك ما اتلمستش.',
+  LICENSE_EXPIRED: 'الترخيص انتهى.',
+};
+
+function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const code = error instanceof ApiError ? error.code : 'UNKNOWN';
+  const hint = START_HINT[code];
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+      <p role="alert">تعذّر التحقق من حالة قفل البرنامج. لن تُعرض البيانات حتى يكتمل التحقق.</p>
+      <p className="font-mono text-xs" dir="ltr">START-{code}</p>
+      {hint ? <p className="max-w-xs text-xs leading-6 text-muted">{hint}</p> : null}
+      <Button onClick={onRetry}>إعادة المحاولة</Button>
+    </div>
+  );
+}
+
 export function AppLayout() {
   const shop = useSettings();
   // Only when the app opens straight into the shell (no PIN): the lock screen has its own screen and must not wait.
@@ -91,7 +121,7 @@ export function AppLayout() {
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
   if (shop.data && !(shop.data.pinEnabled ?? false) && !bootReady) return <StartupSplash />;
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
-  if (!shop.data) return <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center"><p role="alert">تعذّر التحقق من حالة قفل البرنامج. لن تُعرض البيانات حتى يكتمل التحقق.</p><p className="font-mono text-xs" dir="ltr">{shop.error instanceof ApiError && ['BRIDGE_UNAVAILABLE','NETWORK_ERROR','LICENSE_EXPIRED','INTERNAL_ERROR'].includes(shop.error.code) ? `START-${shop.error.code}` : 'START-UNKNOWN'}</p><Button onClick={() => void shop.refetch()}>إعادة المحاولة</Button></div>;
+  if (!shop.data) return <StartupBlocked error={shop.error} onRetry={() => void shop.refetch()} />;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={unlock} allowGuest />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;

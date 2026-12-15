@@ -62,6 +62,10 @@ export const shownValue = (column: string, value: unknown): string => {
 };
 
 /** Which row the question is about, in his words: «جهاز في الإصلاح: PC-0001», «عميل: محمد». */
+/** The computer delivered this repair and the phone did not: that delivery stands, so only one answer is offered. */
+const deliveredThere = (c: SyncConflict): boolean =>
+  c.tbl === 'repairs' && c.fields.some((f) => f.column === 'status' && f.remote === 'delivered' && f.local !== 'delivered');
+
 const subject = (c: SyncConflict): string => {
   const base = TABLE_LABEL[c.tbl] ?? 'بيانات';
   return c.label ? `${base}: ${c.label}` : base;
@@ -229,9 +233,17 @@ export function SyncCard() {
                     </div>
                   ))}
                 </dl>
-                {/* the two real choices stay together; «بعدين» is always last and on its own */}
+                {/* the two real choices stay together; «بعدين» is always last and on its own. One exception: when the
+                    computer already delivered this repair, keeping the phone's version would undo a delivery that cannot
+                    be undone, so that choice is not offered — he gets the one direction that moves him forward and a
+                    plain line saying why. */}
+                {deliveredThere(c) ? (
+                  <p className="mt-3 rounded-lg bg-muted/40 p-2 text-xs leading-6">
+                    الكومبيوتر سلّم الفاتورة ومسجل الفلوس. التسليم مش بيترجع، فمفيش اختيار تاني هنا.
+                  </p>
+                ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>
+                  {deliveredThere(c) ? null : <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>}
                   <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الكومبيوتر</Button>
                 </div>
                 <div className="mt-1">

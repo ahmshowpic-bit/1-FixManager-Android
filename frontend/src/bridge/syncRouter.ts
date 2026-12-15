@@ -195,6 +195,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       const code = String((e as Error).message);
       if (code === 'ALREADY_RESOLVED') throw new AppError('VALIDATION_ERROR', 'السؤال ده اتجاوب قبل كده', 422);
       if (code === 'CONFLICT_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'السؤال ده مش موجود', 422);
+      if (code === 'DELIVERED_ELSEWHERE') throw new AppError('CONFLICT', 'الكومبيوتر سلّم الفاتورة ومسجل الفلوس. اختار «خد قيمة الكومبيوتر».', 409);
+      if (code === 'DELIVERY_STANDS') throw new AppError('CONFLICT', 'التسليم مش بيترجع. الفاتورة مسلّمة على الكومبيوتر وفلوسها متسجلة.', 409);
       throw e;
     }
   });
