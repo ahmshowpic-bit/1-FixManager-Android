@@ -42,10 +42,21 @@ const changed = (n: number): string =>
   n === 1 ? 'فيه حاجة واحدة اتغيرت على الجهازين' : `فيه ${n === 2 ? 'حاجتين' : `${n} حاجات`} اتغيروا على الجهازين`;
 
 const money = (v: unknown): string => (typeof v === 'number' ? formatEgp(v) : String(v ?? ''));
-const shownValue = (column: string, value: unknown): string => {
+
+/** Something that looks like a stored timestamp, so a raw ISO string never reaches the screen. */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** What he reads instead of a column name. An unknown column never shows its own name. */
+export const columnLabel = (column: string): string => COLUMN_LABEL[column] ?? 'قيمة';
+
+/** What he reads instead of a raw stored value: money as money, a status as its name, a date as a date. */
+export const shownValue = (column: string, value: unknown): string => {
+  if (column === 'deleted_at') return value ? 'اتشال' : 'موجود';
   if (value === null || value === undefined || value === '') return 'فاضي';
   if (column === 'status' || column === 'to_status') return REPAIR_STATUS_LABEL[value as RepairStatus] ?? String(value);
   if (MONEY.has(column)) return money(value);
+  if (typeof value === 'boolean') return value ? 'آه' : 'لأ';
+  if (typeof value === 'string' && ISO.test(value)) return formatDateTime(value);
   return String(value);
 };
 
@@ -208,7 +219,7 @@ export function SyncCard() {
                 <dl className="mt-2 space-y-2">
                   {c.fields.map((f) => (
                     <div key={f.column}>
-                      <dt className="text-xs font-bold">{COLUMN_LABEL[f.column] ?? f.column}</dt>
+                      <dt className="text-xs font-bold">{columnLabel(f.column)}</dt>
                       <dd className="mt-1 text-xs leading-6">
                         <span className="text-muted">على الموبايل:</span> {shownValue(f.column, f.local)}
                         <br />

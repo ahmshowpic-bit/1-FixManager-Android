@@ -28,6 +28,8 @@ run('../tests-android/sync-dropped-bridge.ts', root + 'backend');
 run('../tests-android/adversarial-proof.ts', root + 'backend');
 run('../tests-android/sync-baseline-proof.ts', root + 'backend');
 run('../tests-android/sync-recent-proof.ts', root + 'backend');
+run('../tests-android/sync-delete-proof.ts', root + 'backend');
+run('../tests-android/sync-session-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';

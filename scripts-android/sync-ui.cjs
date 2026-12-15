@@ -31,6 +31,9 @@ const CONFLICTS = [
     fields: [
       { column: 'labor_cost', local: 25000, remote: 30000 },
       { column: 'total', local: 25000, remote: 30000 },
+      // a stored timestamp and a delete flag: neither may ever be printed as it is stored
+      { column: 'received_at', local: '2026-12-15T19:17:00.210Z', remote: '2026-12-15T18:02:00.000Z' },
+      { column: 'deleted_at', local: '2026-12-15T19:17:00.210Z', remote: null },
     ],
   },
   {
@@ -91,6 +94,11 @@ const CONFLICTS = [
     if (!(await text()).includes('في دفعة تانية بنفس المبلغ')) throw Error('the suspected duplicate is not shown');
     if (!(await text()).includes('دي دفعتين')) throw Error('«دي دفعتين» is missing');
     if ((await text()).includes('deleted on the other device')) throw Error('a raw reason reached the screen');
+    // never a raw column name, never a stored timestamp
+    if ((await text()).includes('deleted_at') || (await text()).includes('received_at')) throw Error('a raw column name reached the screen');
+    if ((await text()).includes('2026-12-15T')) throw Error('a raw ISO timestamp reached the screen');
+    if (!(await text()).includes('اتشال')) throw Error('a delete is not shown as a word');
+    if (!(await text()).includes('موجود')) throw Error('the live side of a delete is not shown as a word');
     // the "what moved lately" list: both directions, in the phone's words, with no raw table names
     if (!(await text()).includes('آخر اللي اتحرك بين الجهازين')) throw Error('the recent-changes list is missing');
     if (!(await text()).includes('من الكومبيوتر')) throw Error('an arriving change is not named in his words');
