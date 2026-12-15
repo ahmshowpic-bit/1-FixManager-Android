@@ -18,8 +18,13 @@ const CONFLICTS = [
   {
     id: 2, tbl: 'customers', remoteId: 7, localId: 3, reason: 'changed-here', at: '2026-12-16T19:12:00.000Z',
     label: 'محمد',
-    fields: [{ column: 'phone', local: '01000000001', remote: '01000000002' }],
+    fields: [
+      { column: 'phone', local: '01000000001', remote: '01000000002' },
+      { column: 'notes', local: null, remote: 'يفضل الاتصال بعد الظهر' },
+    ],
   },
+  // the question he actually had: both devices touched the row, nothing he can read differs
+  { id: 3, tbl: 'customers', remoteId: 9, localId: 4, reason: 'changed-here', at: '2026-12-16T18:12:00.000Z', label: 'سيد', fields: [] },
 ];
 
 (async () => {
@@ -53,6 +58,13 @@ const CONFLICTS = [
     const buttons = () => page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent.trim()));
     const t = await text();
     if (!t.includes('الكومبيوتر سلّم الفاتورة ومسجل الفلوس')) throw Error('the reason is not on the card');
+    // a customer question shows what differs, side by side
+    if (!t.includes('01000000001') || !t.includes('01000000002')) throw Error('the customer phone values are not both shown');
+    if (!t.includes('يفضل الاتصال بعد الظهر')) throw Error('the customer note is not shown');
+    if (!t.includes('على الموبايل:') || !t.includes('على الكومبيوتر:')) throw Error('the two sides are not labelled');
+    // a question with nothing to choose offers one way to close it, not two blind buttons
+    if (!t.includes('مفيش فرق ظاهر بين الجهازين')) throw Error('the empty question does not say why');
+    if ((await buttons()).filter((x) => x === 'خلاص').length !== 1) throw Error('«خلاص» is missing on the empty question');
     if (t.includes('مش بيترجع، فمفيش اختيار تاني هنا') === false) throw Error('the line does not say the delivery cannot be undone');
     const b = await buttons();
     // the ordinary customer question keeps both answers; the delivered repair offers only the safe one
@@ -62,6 +74,9 @@ const CONFLICTS = [
     if (t.includes('in_repair') || t.includes('delivered_at') || t.includes('2026-12-16T')) throw Error('a raw value reached the screen');
     await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-delivered-question-390.png' });
+    // the customer question and the one with nothing to choose, in the same frame
+    await page.evaluate(() => { const el = [...document.querySelectorAll('p')].find((x) => x.textContent.startsWith('عميل: محمد')); el?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.screenshot({ path: 'shots/sync-customer-question-390.png' });
     if (errors.length) throw Error('page errors: ' + errors.join(' | '));
     console.log('sync-delivered-ui: OK — shots/sync-delivered-question-390.png');
   } finally {

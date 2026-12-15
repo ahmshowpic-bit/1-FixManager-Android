@@ -2,27 +2,19 @@
  "success": true,
  "data": [
   {
-   "key": "in:repairs:1",
-   "tbl": "repairs",
-   "label": "DV-0001",
+   "key": "customers:1",
+   "tbl": "customers",
+   "label": "محمد",
    "op": "update",
-   "at": "2026-12-15T19:05:04.193Z",
+   "at": "2026-12-15T22:31:14.799Z",
    "direction": "in"
   },
   {
-   "key": "out:customers:1",
-   "tbl": "customers",
-   "label": "محمد",
-   "op": "insert",
-   "at": "2026-12-15T19:05:04.181Z",
-   "direction": "out"
-  },
-  {
-   "key": "out:repairs:1",
+   "key": "repairs:1",
    "tbl": "repairs",
    "label": "DV-0001",
-   "op": "insert",
-   "at": "2026-12-15T19:05:04.181Z",
+   "op": "update",
+   "at": "2026-12-15T22:31:14.795Z",
    "direction": "out"
   }
  ]

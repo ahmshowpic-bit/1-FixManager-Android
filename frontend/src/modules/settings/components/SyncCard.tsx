@@ -237,14 +237,25 @@ export function SyncCard() {
                     computer already delivered this repair, keeping the phone's version would undo a delivery that cannot
                     be undone, so that choice is not offered — he gets the one direction that moves him forward and a
                     plain line saying why. */}
+                {c.fields.length === 0 ? (
+                  <p className="mt-3 rounded-lg bg-muted/40 p-2 text-xs leading-6">
+                    مفيش فرق ظاهر بين الجهازين في البيانات دي — الاتنين شايفين نفس الحاجة.
+                  </p>
+                ) : null}
                 {deliveredThere(c) ? (
                   <p className="mt-3 rounded-lg bg-muted/40 p-2 text-xs leading-6">
                     الكومبيوتر سلّم الفاتورة ومسجل الفلوس. التسليم مش بيترجع، فمفيش اختيار تاني هنا.
                   </p>
                 ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {deliveredThere(c) ? null : <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>}
-                  <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الكومبيوتر</Button>
+                  {c.fields.length === 0 ? (
+                    <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>خلاص</Button>
+                  ) : (
+                    <>
+                      {deliveredThere(c) ? null : <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'local')}>احتفظ بقيمة الموبايل</Button>}
+                      <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => void answer(c, 'remote')}>خد قيمة الكومبيوتر</Button>
+                    </>
+                  )}
                 </div>
                 <div className="mt-1">
                   <Button size="sm" variant="ghost" disabled={busy === c.id} onClick={() => setLater((x) => [...x, c.id])}>بعدين</Button>

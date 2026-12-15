@@ -1,0 +1,45 @@
+{
+ "success": true,
+ "data": [
+  {
+   "id": 1,
+   "tbl": "repairs",
+   "remoteId": 1,
+   "localId": 2,
+   "reason": "changed-here",
+   "at": "2026-12-15T22:31:15.428Z",
+   "localRow": {
+    "id": 2,
+    "repair_number": 2,
+    "device_code": "DV-0173",
+    "customer_id": 2,
+    "device_type": "موبايل",
+    "device_model": null,
+    "problem": "شاشة A51",
+    "parts_total": 0,
+    "labor_cost": 60000,
+    "discount": 0,
+    "total": 60000,
+    "status": "ready",
+    "received_at": "2026-12-15T22:31:15.379Z",
+    "delivered_at": null,
+    "notes": "ملاحظة الموبايل",
+    "created_at": "2026-12-15T22:31:15.379Z",
+    "updated_at": "2026-12-15T22:31:15.379Z",
+    "deleted_at": null,
+    "is_quick": 0,
+    "warranty_days": 0,
+    "code_prefix": "PC",
+    "updated_by": null,
+    "code_number": 173
+   },
+   "fields": [
+    {
+     "column": "notes",
+     "local": "ملاحظة الموبايل",
+     "remote": "ملاحظة الكومبيوتر"
+    }
+   ]
+  }
+ ]
+}
