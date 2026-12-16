@@ -7,11 +7,14 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
+import { applyRemote } from '../../../backend/src/core/sync/firestore';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, exchangeOverQueue, ensureQueueClient, type SyncPlatform } from '../lib/syncExchange';
-import { watchQueue, type QueueWatch } from '../../../backend/src/core/sync/watch';
+import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
+import { pruneQueue } from '../../../backend/src/core/sync/prune';
+import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -48,15 +51,20 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
    * goes, and a resumed watch catches up from the cursor in one read.
    */
-  let watch: QueueWatch | null = null;
+  let watch: QueueListener | null = null;
   const startWatch = async (): Promise<boolean> => {
     if (watch?.running()) return true;
+    const cfg = loadFirestoreConfig();
+    if (!cfg) return false;                          // no config: the run-on-open path is all there is
     const client = await ensureQueueClient();
-    if (!client) return false;                       // no config or no session: the run-on-open path is all there is
-    watch = watchQueue(db, client, mine);
-    return true;
+    if (!client) return false;
+    const peers = (await client.devices()).filter((d) => d !== mine);
+    // A real listener, billed only when a document changes. No shop account in the config (or the SDK cannot attach): the
+    // run-on-open path carries it, silently, and he clicks nothing.
+    watch = await listenQueue({ config: cfg, db, device: mine, peers }).catch(() => null);
+    return watch !== null;
   };
-  const stopWatch = (): void => { watch?.stop(); watch = null; };
+  const stopWatch = (): void => { void watch?.stop(); watch = null; };
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) + await suspectCount(db) } });
@@ -69,7 +77,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       // of the two is missing. Not a second switch in a file — the transport follows what the build actually has.
       const queued = await exchangeOverQueue(db, mine);
       if (queued) {
-        void startWatch();                            // now that the queue works, keep it watched while the app is open
+        void startWatch();                            // now that the queue works, listen while the app is in front
+        void pruneQueue(db).catch(() => undefined);   // history he will never read is not free on his plan
         res.json({
           success: true,
           data: {
@@ -118,7 +127,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const b = bodyOf(req);
     if (b.on === false) { stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
     const started = await startWatch();
-    if (started && watch) await watch.tick();         // a resume is a catch-up, not a wait for the next tick
+    if (started) await applyRemote(db, (await ensureQueueClient())!, mine).catch(() => undefined);   // catch up from the cursor
     res.json({ success: true, data: { watching: started } });
   });
 
