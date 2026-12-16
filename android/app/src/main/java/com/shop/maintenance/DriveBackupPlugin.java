@@ -7,7 +7,14 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.*;
+import android.content.Intent;
+import com.google.android.gms.auth.GoogleAuthUtil;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.Scope;
@@ -30,6 +37,9 @@ public class DriveBackupPlugin extends Plugin {
  static final String PLATFORM="android",FORMAT="msbak-v2";
  static final Pattern ID=Pattern.compile("^[A-Za-z0-9_-]{5,200}$");
  static ActivityResultLauncher<IntentSenderRequest> launcher;
+ /** The Sign in with Google screen: it is what mints the id_token the queue signs in with. */
+ static ActivityResultLauncher<Intent> googleLauncher;
+ static volatile PluginCall pendingGoogle;
  static volatile PluginCall pendingConnect;
  static volatile DriveBackupPlugin instance;
 
@@ -97,7 +107,65 @@ public class DriveBackupPlugin extends Plugin {
   call.reject(m,e instanceof DriveError?((DriveError)e).code:(e instanceof IOException?"NETWORK":"FAILED"));
  }
 
- @PluginMethod public void status(PluginCall call){JSObject r=new JSObject();r.put("connected",prefs().getBoolean("linked",false));call.resolve(r);}
+ @PluginMethod public void status(PluginCall call){JSObject r=new JSObject();r.put("connected",prefs().getBoolean("linked",false));r.put("lastError",prefs().getString("lastError",null));call.resolve(r);}
+
+ /**
+  * One Google screen for both things: Sign in with Google with the web client id (that is what mints an id_token) and the
+  * Drive app-data scope on the same request. The id_token signs the queue in; the access token is what the backup already uses.
+  * The Authorization API alone cannot do this: it returns no id_token, and identity scopes are not what it grants.
+  */
+ @PluginMethod public void signInWithGoogle(PluginCall call){
+  String web=call.getString("webClientId",null);
+  Activity act=getActivity();
+  if(web==null||web.isEmpty()){call.reject("النسخة دي مش متظبطة: مفيش webClientId في إعدادات المزامنة. بياناتك على الجهاز زي ما هي. [webClientId]", "NO_WEB_CLIENT_ID");return;}
+  if(act==null||googleLauncher==null){call.reject("تعذّر فتح شاشة Google. افتح التطبيق وأعد المحاولة. [no activity]", "NO_ACTIVITY");return;}
+  if(pendingGoogle!=null){call.reject("تسجيل الدخول جارٍ بالفعل.", "BUSY");return;}
+  try{
+   GoogleSignInOptions opts=new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+     .requestIdToken(web).requestEmail().requestScopes(new Scope(SCOPE)).build();
+   pendingGoogle=call;
+   googleLauncher.launch(GoogleSignIn.getClient(act,opts).getSignInIntent());
+  }catch(Exception e){pendingGoogle=null;call.reject("تعذّر بدء تسجيل الدخول بجوجل. ["+e.getClass().getSimpleName()+"]", "AUTH");}
+ }
+
+ /** Called by MainActivity's launcher when the Sign in with Google screen returns. */
+ static void onGoogleSignInResult(ActivityResult result){
+  PluginCall call=pendingGoogle;pendingGoogle=null;DriveBackupPlugin p=instance;
+  if(call==null||p==null)return;
+  Task<GoogleSignInAccount> task=GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+  try{
+   GoogleSignInAccount acc=task.getResult(ApiException.class);
+   final String idToken=acc==null?null:acc.getIdToken();
+   final String email=acc==null?null:acc.getEmail();
+   if(idToken==null||acc.getAccount()==null){
+    p.rememberError("no id token ["+(email==null?"no email":email)+"]");
+    call.reject("جوجل رجّع الحساب من غير id token. اتأكد إن الـ webClientId بتاع نفس مشروع Firebase. [no_id_token]", "NO_ID_TOKEN");return;
+   }
+   // the Drive half of the same consent, off the main thread: GoogleAuthUtil blocks
+   new Thread(()->{
+    try{
+     String access=GoogleAuthUtil.getToken(p.getContext(),acc.getAccount(),"oauth2:"+SCOPE);
+     p.prefs().edit().putBoolean("linked",true).remove("lastError").apply();
+     JSObject r=new JSObject();r.put("connected",true);r.put("idToken",idToken);r.put("accessToken",access);r.put("email",email);
+     call.resolve(r);
+    }catch(Exception e){p.rememberError("drive token ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
+     call.reject("تم تسجيل الدخول، بس تصريح Drive ما جمش. ["+e.getClass().getSimpleName()+"]", "DRIVE_TOKEN");}
+   }).start();
+  }catch(ApiException e){
+   int st=e.getStatusCode();
+   p.rememberError("google sign-in ["+st+"] "+brief(e.getStatusMessage()));
+   // 12501: he closed the screen. Everything else is Google's own code, and it is worth reading out.
+   if(st==12501){JSObject r=new JSObject();r.put("connected",p.prefs().getBoolean("linked",false));r.put("cancelled",true);call.resolve(r);return;}
+   call.reject("موافقة Google ما كملتش. [google "+st+(e.getStatusMessage()==null?"":": "+brief(e.getStatusMessage()))+"]", "AUTH");
+  }catch(Exception e){
+   p.rememberError("sign-in ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
+   call.reject("تعذّر إكمال تسجيل الدخول. ["+e.getClass().getSimpleName()+"]", "AUTH");
+  }
+ }
+
+ /** The last Google failure, kept so the card can show it after the toast is gone. */
+ void rememberError(String detail){try{prefs().edit().putString("lastError",detail==null?null:(detail.length()>300?detail.substring(0,300):detail)).apply();}catch(Exception e){}}
+
 
  @PluginMethod public void connect(PluginCall call){
   if(launcher==null||getActivity()==null){call.reject("تعذّر فتح تسجيل الدخول.","FAILED");return;}

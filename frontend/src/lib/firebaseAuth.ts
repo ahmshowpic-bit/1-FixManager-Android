@@ -94,6 +94,26 @@ export async function restoreQueueSession(cfg: FirestoreConfig, deps: RestoreDep
   return { uid: user.uid };
 }
 
+/**
+ * The queue's sign-in from an **id_token**: what Sign in with Google returns on the phone, and what the Windows consent
+ * returns. Firebase accepts it directly, so there is no access-token exchange and no second screen.
+ */
+export async function signInQueueWithGoogleIdToken(cfg: FirestoreConfig, token: string): Promise<{ ok: true; uid: string }> {
+  auth = getAuth(appFor(cfg));
+  const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(token));
+  const client = createFirestoreClient(cfg);
+  idToken = await cred.user.getIdToken();
+  client.useToken(idToken, cred.user.uid);
+  setQueueSession(client);
+  onIdTokenChanged(auth, async (u) => {
+    if (!u) { idToken = null; setQueueSession(null); return; }
+    idToken = await u.getIdToken();
+    client.useToken(idToken, u.uid);
+    setQueueSession(client);
+  });
+  return { ok: true, uid: cred.user.uid };
+}
+
 /** Signing out turns the queue off; the app keeps working locally, exactly as it did before signing in. */
 export async function signOutQueue(): Promise<void> {
   if (auth) await signOut(auth).catch(() => undefined);

@@ -24,7 +24,20 @@ export interface FirestoreConfig {
   appId?: string;
   /** the emulator's REST base, for proofs only */
   baseUrl?: string;
+  /**
+   * The OAuth **web** client id of the same project. Android needs it for Sign in with Google (it is what the id token is
+   * minted for), and it is not the app id: both come from the same Firebase project.
+   */
+  webClientId?: string;
 }
+
+/**
+ * A config handed to the app at runtime, from somewhere the platform can actually reach — on Android the copy injected into
+ * the web bundle at build time (there is no home folder and no environment variable on a phone). Wins over every file.
+ */
+let injected: FirestoreConfig | null = null;
+export const setFirestoreConfig = (cfg: FirestoreConfig | null): void => { injected = cfg; };
+export const injectedFirestoreConfig = (): FirestoreConfig | null => injected;
 
 export const CONFIG_FILE = 'firebase.config.json';
 
@@ -46,8 +59,9 @@ export function loadFirestoreConfig(env: NodeJS.ProcessEnv = process.env, readFi
     let parsed: Partial<FirestoreConfig>;
     try { parsed = JSON.parse(raw) as Partial<FirestoreConfig>; } catch { throw new Error(`Firebase config is not valid JSON (${from})`); }
     if (!parsed.projectId || !parsed.apiKey) throw new Error(`Firebase config is missing projectId or apiKey (${from})`);
-    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl };
+    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl, webClientId: parsed.webClientId };
   };
+  if (injected) return injected;
   if (env.FM_FIREBASE_CONFIG) return parse(env.FM_FIREBASE_CONFIG, 'FM_FIREBASE_CONFIG');
   for (const p of configPaths(env)) {
     try { return parse(readFile(p), p); } catch (e) {

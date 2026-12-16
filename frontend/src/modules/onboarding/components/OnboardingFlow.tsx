@@ -181,6 +181,8 @@ export function OnboardingFlow() {
   const cardRef = useRef<HTMLDivElement>(null);
   const panel = PANELS[index] ?? PANELS[0]!;
   const zoom = useFitZoom(cardRef, `${panel.key}:${license.data ? 'ready' : 'loading'}`);
+  /** His order: the link comes AFTER activation, and only once it has gone through. Nothing Google-related before it. */
+  const activated = license.data?.state === 'active';
   // The intro header is what sits at the top of the screen, so the status bar strip takes its indigo and white icons.
   // The plain activation card (returning device) is a light page and takes the light surface with dark icons.
   useStatusBarTone('onboarding', seen ? TONE_LIGHT : TONE_INTRO);
@@ -192,7 +194,10 @@ export function OnboardingFlow() {
 
   if (seen) return (
     <main className="h-full overflow-y-auto bg-background px-3 py-5">
-      <div className="mx-auto w-full max-w-md space-y-3"><LicenseCard standalone /><SignInCard /></div>
+      <div className="mx-auto w-full max-w-md space-y-3">
+        <LicenseCard standalone />
+        {activated ? <SignInCard /> : null}
+      </div>
     </main>
   );
 
@@ -216,9 +221,9 @@ export function OnboardingFlow() {
         ) : panel.key === 'activation' ? (
           <div ref={cardRef} data-onboarding-activation className="ob-activation" style={zoom < 1 ? { zoom } : undefined}>
             <LicenseCard standalone embedded />
-            {/* right after activation, the optional Google link: one consent for identity and Drive, and the queue turns on.
-                Nothing below this line is required — the app works fully on the device without it. */}
-            <div className="mt-3"><SignInCard /></div>
+            {/* AFTER activation, and only then: the optional Google link (one consent for identity and Drive, which turns the
+                queue on). Before this the card is not on the screen at all — he tried to link on an unactivated device. */}
+            {activated ? <div className="mt-3"><SignInCard /></div> : null}
           </div>
         ) : (
           <Cards items={panel.cards ?? []} />

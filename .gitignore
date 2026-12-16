@@ -1,0 +1,3 @@
+
+# injected at build time from a repository secret; never committed (this repo is public)
+frontend/public/firebase.config.json

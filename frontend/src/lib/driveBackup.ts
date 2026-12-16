@@ -4,9 +4,11 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 /** name = the Drive file name (platform prefix, e.g. android-backup-DATE.msbak); localName = the .msbak name the app uses locally. */
 export interface DriveFile { id: string; name: string; localName: string; platform: 'android' | 'pc' | string; format: string; size: number; createdTime: string }
 export interface DriveBackupPlugin {
-  status(): Promise<{ connected: boolean }>;
+  status(): Promise<{ connected: boolean; lastError?: string | null }>;
   /** the same consent also signs the queue in: the access token covers the Drive scope AND the identity scopes */
   connect(): Promise<{ connected: boolean; cancelled?: boolean; accessToken?: string }>;
+  /** One Google screen for identity and Drive: an id_token (what the queue signs in with) plus a Drive access token. */
+  signInWithGoogle?(data: { webClientId: string }): Promise<{ connected: boolean; cancelled?: boolean; idToken?: string; accessToken?: string; email?: string }>;
   disconnect(): Promise<{ connected: boolean }>;
   list(): Promise<{ files: DriveFile[] }>;
   backup(data: { name: string; notifyFail?: boolean }): Promise<DriveFile>;
@@ -26,6 +28,7 @@ const native = registerPlugin<DriveBackupPlugin>('DriveBackup');
 const impl = (): DriveBackupPlugin => (typeof window !== 'undefined' && (window as unknown as { __FM_DRIVE__?: DriveBackupPlugin }).__FM_DRIVE__) || native;
 export const DriveBackup: DriveBackupPlugin = {
   status: () => impl().status(), connect: () => impl().connect(), disconnect: () => impl().disconnect(),
+  signInWithGoogle: async (d) => (impl().signInWithGoogle ? impl().signInWithGoogle!(d) : { connected: false, cancelled: true }),
   addListener: (async (e: string, fn: unknown) => (impl().addListener ? (impl().addListener as (e: string, fn: unknown) => Promise<{ remove: () => Promise<void> }>)(e, fn) : { remove: async () => undefined })) as DriveBackupPlugin['addListener'],
   list: () => impl().list(), backup: (d) => impl().backup(d), download: (d) => impl().download(d),
   remove: async (d) => (impl().remove ? impl().remove!(d) : { removed: false }),
@@ -36,10 +39,18 @@ export const DriveBackup: DriveBackupPlugin = {
   ensureNotifications: async () => (impl().ensureNotifications ? impl().ensureNotifications!() : { granted: false }),
 };
 
-/** Native errors carry a formal Arabic message; anything else gets a safe generic one. */
+/**
+ * The reason, never thrown away.
+ *
+ * A native error carries a formal Arabic sentence; anything else (a Firebase error, a network error from the SDK) used to be
+ * replaced by one generic sentence, which told him nothing and hid which step failed. Now the technical detail always travels
+ * in brackets, in the same line, so he can read it back to us.
+ */
 export function driveErrorMessage(e: unknown): string {
-  const m = (e as { message?: string } | null)?.message;
-  return m && /[\u0600-\u06FF]/.test(m) ? m : 'تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.';
+  const raw = String((e as { message?: string } | null)?.message ?? (e as { error?: string } | null)?.error ?? e ?? '').replace(/\s+/g, ' ').trim();
+  const detail = raw ? ` (${raw.length > 200 ? raw.slice(0, 200) + '…' : raw})` : '';
+  if (raw && /[\u0600-\u06FF]/.test(raw)) return raw;   // already his language, and already specific
+  return `تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.${detail}`;
 }
 /** Linked, but Google wants the owner to confirm the permission again (the link itself is never erased by this). */
 export const driveNeedsReconnect = (e: unknown): boolean => { const c = (e as { code?: string } | null)?.code; return c === 'NOT_CONNECTED' || c === 'NEEDS_CONSENT'; };
