@@ -20,6 +20,8 @@ export function BackupActionsCard() {
   const [busy, setBusy] = useState<'backup' | 'restore' | null>(null);
   const [asking, setAsking] = useState<'backup' | 'restore' | null>(null);
   const [pin, setPin] = useState('');
+  /** the file he saved through the system picker, so the card can say where the reachable copy is */
+  const [savedName, setSavedName] = useState<string | null>(null);
 
   const needPin = async (): Promise<string | null> => {
     try { const p = await SecretStore.get(); if (isBackupPin(p)) return p; } catch { /* fall through to asking */ }
@@ -27,13 +29,25 @@ export function BackupActionsCard() {
     return null;
   };
 
+  /**
+   * Take a copy, then hand him one he can actually reach.
+   *
+   * The copy the app writes lives inside the app's own storage, which no file manager can open — so on a phone that is lost the
+   * copy is lost with it. After every manual copy the same file is offered to the system's own Save-to-Files picker (SAF: the
+   * right way on Android 11+, no storage permission, no invisible app-specific folder), and the card then says where it went.
+   */
   const take = async (): Promise<void> => {
     const stored = await needPin();
     if (!stored) return;
     setBusy('backup');
     try {
-      await settingsApi.createBackup(stored);
+      const created = await settingsApi.createBackup(stored);
       toast.success('تم عمل نسخة احتياطية.');
+      try {
+        const saved = await settingsApi.download(created.name);
+        if (saved) { setSavedName(created.name); toast.success('النسخة اتحفظت في الملفات كمان.'); }
+        else setSavedName(null);
+      } catch { setSavedName(null); }
     } catch (e) {
       toast.error(`تعذّر عمل النسخة. ${(e as Error)?.message ?? ''}`);
     } finally { setBusy(null); }
@@ -77,6 +91,11 @@ export function BackupActionsCard() {
           <RotateCcw size={16} aria-hidden="true" />استعادة
         </Button>
       </div>
+      {savedName ? (
+        <p className="mt-2 text-xs leading-6 text-muted">
+          آخر نسخة حفظتها في الملفات: <span dir="ltr">{savedName}</span> — تلاقيها من تطبيق «الملفات» على الموبايل.
+        </p>
+      ) : null}
       {asking ? (
         <div className="mt-3 rounded-xl border border-border p-3">
           <p className="text-xs leading-6 text-muted">
