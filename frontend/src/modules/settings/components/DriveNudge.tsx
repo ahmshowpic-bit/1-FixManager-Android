@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DialogShell } from '@/components/ui/dialog';
 import { DriveBackup, driveErrorMessage } from '@/lib/driveBackup';
+import { linkGoogleAccount } from '@/lib/linkAccount';
 import { afterLinkDismissed, afterNever, afterWeekly, daysAgo, decideNudge, loadNudge, saveNudge } from '@/lib/driveNudge';
 
 /**
@@ -40,9 +41,14 @@ export function DriveNudge() {
   const linkNow = async () => {
     setBusy(true);
     try {
-      const r = await DriveBackup.connect();
-      if (r.connected) { toast.success('تم ربط حساب Google'); setMode(null); } else toast('لم يتم ربط الحساب. هنذكّرك بعد فترة.');
-    } catch (e) { toast.error(driveErrorMessage(e)); }
+      // the SAME link the sync card makes: identity for the queue and the Drive scope in one consent. Before this the prompt
+      // linked only the backup and still said «تم ربط حساب Google», while the sync card rightly said the account was not linked.
+      const r = await linkGoogleAccount();
+      if (r.ok) { toast.success('تم ربط حساب Google. المزامنة شغالة.'); setMode(null); }
+    } catch (e) {
+      if ((e as Error)?.message === 'cancelled') { toast('لم يتم ربط الحساب. هنذكّرك بعد فترة.'); return; }
+      toast.error(driveErrorMessage(e));
+    }
     finally { setBusy(false); if (!(await DriveBackup.status().catch(() => ({ connected: false }))).connected) close((s) => afterLinkDismissed(s, Date.now())); }
   };
 

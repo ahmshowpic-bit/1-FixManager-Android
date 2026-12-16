@@ -47,6 +47,8 @@ export function rejectionReason(tbl: string, message: string): string {
     if (m.includes('amount')) return 'المبلغ مش مقبول';
     return 'القيمة مش مقبولة عندك';
   }
+  // our own trigger refusals carry a code; he needs the reason, not the code
+  if (m.includes('profit_overdraw')) return 'السحب أكبر من رصيد الأرباح على الجهاز اللي بيستقبل — هيتطبّق لما توصل الحركة اللي موّلت الرصيد';
   if (m.includes('not null')) return 'فيه خانة مطلوبة فاضية';
   if (m.includes('foreign key')) return 'السجل اللي بيتكلم عنه مش موجود عندك';
   return 'مقدرتش أطبّق السطر';
