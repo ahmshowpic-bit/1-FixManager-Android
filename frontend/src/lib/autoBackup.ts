@@ -2,7 +2,7 @@ import { onWriteSuccess } from '@/api/client';
 import { isBackupPin } from '../../../shared/backupPin';
 import { DriveBackup } from './driveBackup';
 import { driveJobBusy, startDriveBackup } from './driveJob';
-import { loadNudge, saveNudge } from './driveNudge';
+import { loadNudge } from './driveNudge';
 import { SecretStore } from './secretStore';
 
 /**
@@ -11,6 +11,12 @@ import { SecretStore } from './secretStore';
  * If Android kills the app, the next opening catches up. State lives on the device (never inside a backup).
  */
 export const DAY_MS = 86_400_000;
+
+/** «the daily copy needs its four-digit number»: set the first time a backup is due with none stored, cleared when he picks one. */
+const PIN_NEEDED = 'fm.backupPin.needed';
+export const markBackupPinNeeded = (): void => { try { localStorage.setItem(PIN_NEEDED, '1'); } catch { /* the prompt then waits for the next open */ } };
+export const clearBackupPinNeeded = (): void => { try { localStorage.removeItem(PIN_NEEDED); } catch { /* nothing to clear */ } };
+export const backupPinNeeded = (): boolean => { try { return localStorage.getItem(PIN_NEEDED) === '1'; } catch { return false; } };
 export interface AutoState { dirtyAt: number; lastOkStart: number; lastOkAt: number; failures: number; nextTryAt: number; failNoticeDay: string }
 const KEY = 'fm.autoBackup.v1';
 const initial = (): AutoState => ({ dirtyAt: 0, lastOkStart: 0, lastOkAt: 0, failures: 0, nextTryAt: 0, failNoticeDay: '' });
@@ -52,8 +58,9 @@ export async function maybeAutoBackup(onDone: () => void = () => undefined): Pro
     let pin: string;
     try { pin = await SecretStore.get(); if (!isBackupPin(pin)) throw new Error('bad'); }
     catch {
-      saveNudge({ ...loadNudge(), autoOn: false });
-      await SecretStore.clear().catch(() => undefined);
+      // No number yet, and no backup card to set one in any more: the app asks ONCE, at the moment it first needs it, and the
+      // daily copy keeps its schedule instead of switching itself off for good.
+      markBackupPinNeeded();
       return;
     }
     startDriveBackup(pin, onDone, { auto: true });

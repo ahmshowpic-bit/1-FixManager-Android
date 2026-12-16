@@ -21,6 +21,8 @@ import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlerts
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
 import { DriveJobBar } from '@/components/DriveJobBar';
+import { BackupPinPrompt } from '@/modules/settings/components/BackupPinPrompt';
+import { backupPinNeeded, maybeAutoBackup } from '@/lib/autoBackup';
 import { TONE_LIGHT, TONE_SHELL, useStatusBarTone } from '@/lib/statusBarTone';
 import { recompressOldPhotos, sweepExpiredPhotos } from '@/lib/devicePhotos';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
@@ -92,6 +94,8 @@ export function AppLayout() {
   const { pathname } = useLocation();
   const [helpOpen, setHelpOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  // the daily copy's four-digit number: asked once, by itself, when a backup is first due without one
+  const [pinPromptOpen, setPinPromptOpen] = useState(false);
   const pinEnabled = shop.data?.pinEnabled ?? false;
   const { actor, alert, setAlert, summaryOpen, setSummaryOpen, role, doLock, requestLock, unlock } = useSession(pinEnabled, shop.data?.autoLockMinutes ?? 0);
   useEffect(() => installRewardSounds(), []);
@@ -103,6 +107,8 @@ export function AppLayout() {
     syncedOnce.current = true;
     // the injected config first (on the phone it is the only way it exists), then the launch exchange and the watch
     void primeFirebaseConfig().then(() => runSyncOnOpen());
+    // the daily copy asks for its four-digit number once, here, the first time it is due with none stored
+    void maybeAutoBackup().then(() => { if (backupPinNeeded()) setPinPromptOpen(true); });
   }, [shop.data]);
   // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
   const photosSwept = useRef(false);
@@ -150,6 +156,7 @@ export function AppLayout() {
       <FundShortfallHost />
       {(isPhoneBuild()) && current === 'manager' && <DriveNudge />}
       {(isPhoneBuild()) && current === 'manager' && <DriveJobBar />}
+      {isPhoneBuild() && pinPromptOpen ? <BackupPinPrompt onDone={() => setPinPromptOpen(false)} /> : null}
     </div>
     </QuickActionsProvider>
     </ActorContext.Provider>

@@ -1,0 +1,47 @@
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
+import { SecretStore } from '@/lib/secretStore';
+import { clearBackupPinNeeded, maybeAutoBackup } from '@/lib/autoBackup';
+
+/**
+ * The one question the daily backup still asks: a four-digit number to protect it with. It appears by itself, once, the first
+ * time a backup is due — there is no backup panel any more, so this is where the number is chosen, and the number is what the
+ * recovery screen asks for if the data ever has to be put back.
+ */
+export function BackupPinPrompt({ onDone }: { onDone: () => void }) {
+  const [pin, setPin] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (): Promise<void> => {
+    if (!isBackupPin(pin) || pin !== again) return;
+    setBusy(true);
+    try {
+      await SecretStore.set(pin);
+      clearBackupPinNeeded();
+      toast.success('تم. النسخة الاحتياطية هتتاخد لوحدها كل يوم.');
+      onDone();
+      void maybeAutoBackup();
+    } catch (e) {
+      toast.error(`تعذّر حفظ الرقم. ${(e as Error)?.message ?? ''}`);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" dir="rtl" role="dialog" aria-modal="true">
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-5">
+        <h2 className="text-lg font-bold">رقم سري للنسخة الاحتياطية</h2>
+        <p className="mt-2 text-xs leading-6 text-muted">
+          النسخة الاحتياطية بتتاخد لوحدها كل يوم. اختار ٤ أرقام تحميها بيهم — هما اللي هنسألك عليهم لو احتجنا نرجّع بياناتك.
+        </p>
+        <input value={pin} onChange={(e) => setPin(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4} placeholder="٤ أرقام"
+          className="mt-3 w-full rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
+        <input value={again} onChange={(e) => setAgain(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4} placeholder="تأكيد الرقم"
+          className="mt-2 w-full rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
+        <Button className="mt-3 w-full" disabled={busy || !isBackupPin(pin) || pin !== again} onClick={() => void save()}>
+          {busy ? 'جارٍ الحفظ…' : 'احفظ الرقم'}
+        </Button>
+      </div>
+    </div>
+  );
+}

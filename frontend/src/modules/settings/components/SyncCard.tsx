@@ -162,7 +162,7 @@ export function SyncCard() {
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكومبيوتر</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل، كل مرة تفتح التطبيق. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل — وهي مفتوحة على الجهازين، بتوصل لوحدها من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
       {/* the old transport's counts («اتبعت X، ووصل Y») are gone with it; a FAILED exchange still says so, because silence
           is exactly what he spent an afternoon on */}

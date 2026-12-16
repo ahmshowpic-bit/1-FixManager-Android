@@ -58,6 +58,8 @@ export class BridgeError extends Error {
 export const bridgeError = (status: number, body: unknown): BridgeError => new BridgeError(status, body);
 
 let bootStage = 'START';
+/** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
+import { setBootFailure } from './bootState';
 let platform: BridgePlatform | null = null;
 let initPromise: Promise<{ app: MiniRouter; container: Container }> | null = null;
 
@@ -67,6 +69,16 @@ export function configureBridge(p: BridgePlatform): void {
 }
 
 async function init(): Promise<{ app: MiniRouter; container: Container }> {
+  try {
+    return await initOnce();
+  } catch (e) {
+    // kept, not swallowed: the app shows the recovery screen instead of an empty shell
+    setBootFailure({ stage: bootStage, message: String((e as Error)?.message ?? e).slice(0, 200) });
+    throw e;
+  }
+}
+
+async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   if (!platform) throw new Error('bridge not configured');
   bootStage = 'DB_OPEN';
   const db = await platform.openDb();
