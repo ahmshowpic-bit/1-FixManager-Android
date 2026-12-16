@@ -12,8 +12,8 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, type SyncPlatform } from '../lib/syncExchange';
-import { queueApp, queueIdToken } from '../lib/firebaseAuth';
-import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
+import { queueIdToken } from '../lib/firebaseAuth';
+import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
@@ -52,8 +52,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
    * goes, and a resumed watch catches up from the cursor in one read.
    */
-  let watch: QueueListener | null = null;
-  /** Why there is no listener, in a word the card can turn into his language. Null when there is one. */
+  let watch: RestFeed | null = null;
+  /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
     if (watch?.running()) return true;
@@ -61,19 +61,20 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: the run-on-open path is all there is
     const client = await ensureQueueClient();
     if (!client) { watchWhy = 'no-session'; return false; }
-    const peers = (await client.devices()).filter((d) => d !== mine);
-    // The app that is already signed in, not a token: after a restart the session comes back as a FIREBASE id token, and
-    // handing that to GoogleAuthProvider.credential() is what produced «Invalid id_token in IdP response» on his phone.
-    const signedIn = queueApp();
-    if (!signedIn && !queueIdToken()) { watchWhy = 'no-token'; return false; }
-    // A real listener, billed only when a document changes. When the SDK cannot attach, the reason is kept: a dead listener
-    // must never look alive on the card again.
-    watch = await listenQueue({ config: cfg, db, device: mine, peers, app: signedIn, idToken: signedIn ? null : queueIdToken() })
-      .catch((e: unknown) => { watchWhy = 'sdk'; lastWatchError = String((e as Error)?.message ?? e).slice(0, 160); return null; });
-    if (watch) { watchWhy = null; lastWatchError = null; }
-    return watch !== null;
+    // The feed is the SAME drain the launch exchange runs, on a five-second timer while the app is in front: the SDK listener
+    // cannot attach on this build (two copies of the Firebase SDK), and this path is proven by the run-on-open exchange.
+    watch = startRestFeed({
+      drain: async () => {
+        const r = await applyRemote(db, client, mine);
+        const ins = r.applied ? Object.values(r.applied.inserted).reduce((s, n) => s + n, 0) : 0;
+        const upd = r.applied ? Object.values(r.applied.updated).reduce((s, n) => s + n, 0) : 0;
+        return ins + upd;
+      },
+    });
+    watchWhy = null; lastWatchError = null;
+    return true;
   };
-  const stopWatch = (): void => { void watch?.stop(); watch = null; };
+  const stopWatch = (): void => { watch?.stop(); watch = null; };
   let lastWatchError: string | null = null;
   /**
    * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
