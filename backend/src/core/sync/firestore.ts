@@ -6,6 +6,7 @@
  */
 import type { ADb } from '../database/adb';
 import { markSent, pendingChanges } from '../database/changeLog';
+import { isSynced } from './transport';
 import { noteDeletedElsewhere } from './merge';
 import { ensureInstance } from './instance';
 import { applyMergeBundle, POLYMORPHIC, snapshotOf, type MergeResult, type Row } from './merge';
@@ -74,9 +75,12 @@ async function outgoing(db: ADb, tbl: string, rowId: number): Promise<{ row: Row
  * The document id is `<device>_<seq>`: a retry after a network failure overwrites the same document instead of adding a
  * second copy of the same change, so a flaky connection cannot duplicate money.
  */
-export async function publishPending(db: ADb, client: FirestoreClient, device: string): Promise<number> {
-  const entries = await pendingChanges(db, 200);
+export async function publishPending(db: ADb, client: FirestoreClient, device: string, budgetMs = 8000): Promise<number> {
+  // Only the tables the shop shares. The journal also records local-only rows (settings, the activity log, technicians and
+  // their PIN hashes); publishing them would put a technician's pin_hash in the shop's queue for no reason at all.
+  const entries = (await pendingChanges(db, 200)).filter((e) => isSynced(e.tbl));
   if (!entries.length) return 0;
+  const until = Date.now() + budgetMs;
   const instance = await ensureInstance(db);
   const done: number[] = [];
   for (const e of entries) {
@@ -87,6 +91,7 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
       op: out.row ? e.op : 'delete', at: e.at,
       row: out.row ? JSON.stringify(out.row) : null, uid: out.uid, agreed: out.agreed, parents: JSON.stringify(parents),
     };
+    if (Date.now() > until && done.length) { /* out of time: the rest goes on the next run, in order */ break; }
     await client.publish(doc);
     // A row that has never been agreed gets its baseline here, exactly as the file transport did when it built a packet:
     // without it the other device's echo of our own row comes back looking like a change and turns into a question.
@@ -202,26 +207,39 @@ export async function announce(db: ADb, client: FirestoreClient, device: string,
  * One exchange: publish ours, then take everything the shop's other devices published. Safe to run as often as he likes.
  * The peers are discovered, not configured: the shop is the account, and every device signed in as that shop is a peer.
  */
+/** Fold one run's merge result into the running total, so a drained catch-up is reported as one exchange. */
+function mergeInto(total: MergeResult | null, one: MergeResult): MergeResult {
+  if (!total) return one;
+  for (const [k, v] of Object.entries(one.inserted)) total.inserted[k] = (total.inserted[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(one.updated)) total.updated[k] = (total.updated[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(one.deduped)) total.deduped[k] = (total.deduped[k] ?? 0) + v;
+  total.unchanged += one.unchanged;
+  total.conflicts.push(...one.conflicts);
+  total.skipped.push(...one.skipped);
+  total.deferred.push(...one.deferred);
+  return total;
+}
+
 export async function firestoreExchange(db: ADb, client: FirestoreClient, device: string, peers?: string[]): Promise<FirestoreRunSummary> {
   await announce(db, client, device, device);
-  const sent = await publishPending(db, client, device);
+  // A device that was off for days must catch up in ONE open, so both directions drain in a loop with a time budget
+  // instead of stopping at a single page. Order is preserved because each pass continues from the cursor.
+  let sent = 0;
+  const budget = Date.now() + 15_000;
+  for (;;) {
+    const n = await publishPending(db, client, device, 6000);
+    sent += n;
+    if (n === 0 || Date.now() > budget) break;
+  }
   const list = peers ?? (await client.devices()).filter((d) => d !== device);
   let read = 0;
   let applied: MergeResult | null = null;
   for (const peer of list) {
-    const one = await applyRemote(db, client, peer);
-    read += one.read;
-    if (one.applied) {
-      if (!applied) applied = one.applied;
-      else {
-        for (const [k, v] of Object.entries(one.applied.inserted)) applied.inserted[k] = (applied.inserted[k] ?? 0) + v;
-        for (const [k, v] of Object.entries(one.applied.updated)) applied.updated[k] = (applied.updated[k] ?? 0) + v;
-        for (const [k, v] of Object.entries(one.applied.deduped)) applied.deduped[k] = (applied.deduped[k] ?? 0) + v;
-        applied.unchanged += one.applied.unchanged;
-        applied.conflicts.push(...one.applied.conflicts);
-        applied.skipped.push(...one.applied.skipped);
-        applied.deferred.push(...one.applied.deferred);
-      }
+    for (;;) {
+      const one = await applyRemote(db, client, peer);
+      if (one.read === 0 || Date.now() > budget) break;
+      read += one.read;
+      if (one.applied) applied = mergeInto(applied, one.applied);
     }
   }
   const sum = (m: Record<string, number> | undefined): number => Object.values(m ?? {}).reduce((s, n) => s + n, 0);
