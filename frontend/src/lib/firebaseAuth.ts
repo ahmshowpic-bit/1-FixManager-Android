@@ -15,6 +15,8 @@ import { createFirestoreClient } from '../../../backend/src/core/sync/firestoreC
 import { setQueueSession } from './syncExchange';
 
 let app: FirebaseApp | null = null;
+/** The app whose Auth holds the signed-in user, for the feed: it uses this app as it is, with no credential exchange. */
+export const queueApp = (): FirebaseApp | null => app;
 let auth: Auth | null = null;
 /** The consent's id_token, kept beside the session: the listener signs in with it, and it is the only way in. */
 let idToken: string | null = null;

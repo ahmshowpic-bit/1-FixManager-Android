@@ -63,28 +63,49 @@ function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
  * Watch one device's queue while the program is open. Throws when there is no signed-in session — the caller then keeps the
  * run-on-open path and says nothing to him.
  */
+/**
+ * Which way into the feed this caller needs.
+ *
+ * `app` means the SDK already holds a signed-in user (the phone after a restart restores it), so the feed simply uses that
+ * app — no credential exchange, and therefore no way to hand Google's credential helper the wrong kind of token. That mix-up
+ * is what produced «Invalid id_token in IdP response» on his phone: a restored FIREBASE id token was fed to
+ * GoogleAuthProvider.credential(), which only accepts a GOOGLE id token.
+ *
+ * `idToken` is the Windows path: a fresh consent, no SDK user yet, so the Google id token is exchanged once.
+ */
+export function queueIdentity(a: { app?: unknown; idToken?: string | null }): 'app' | 'credential' | 'none' {
+  if (a.app) return 'app';
+  return a.idToken ? 'credential' : 'none';
+}
+
 export async function listenQueue(a: {
   config: FirestoreConfig;
   db: ADb;
   device: string;
   peers: string[];
-  /** the id_token from the Google consent. It is the only way in: no account password exists in a build. */
+  /** an app whose Auth already holds the signed-in user: the feed uses it exactly as it is */
+  app?: FirebaseApp | null;
+  /** the GOOGLE id_token from the consent (Windows). Never a Firebase id token. */
   idToken?: string | null;
   onApplied?: (n: number) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
-  if (!a.idToken) throw new Error('no signed-in session: link the Google account first');
-  const app: FirebaseApp = initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
+  const identity = queueIdentity(a);
+  if (identity === 'none') throw new Error('no signed-in session: link the Google account first');
+  const ownsApp = identity === 'app' ? false : true;
+  const app: FirebaseApp = a.app ?? initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const health: QueueHealth = { state: 'attaching', delivered: 0, lastAt: null, reason: null };
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
     const auth = getAuth(app);
-    // one consent already happened: the id_token from it signs the queue in, and there is no other way in
-    const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken));
+    // A restored session already has its user in this app: nothing to exchange. The Windows consent has no user yet, so its
+    // GOOGLE id token is exchanged once here.
+    const cred = identity === 'credential' ? await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken!)) : null;
     const fs = getFirestore(app);
-    const shop = cred.user.uid;
+    const shop = (cred?.user ?? auth.currentUser)?.uid ?? '';
+    if (!shop) throw new Error('no signed-in session: link the Google account first');
     for (const peer of a.peers) {
       // which journal the peer is on now: a reinstalled device starts its sequence again, and its new journal is a new feed
       const deviceDoc = await getDoc(doc(fs, 'shops', shop, 'devices', peer));
@@ -121,15 +142,16 @@ export async function listenQueue(a: {
       async stop(): Promise<void> {
         stopped = true;
         for (const u of unsubs) { try { u(); } catch { /* already gone */ } }
-        await deleteApp(app).catch(() => undefined);
+        // the app we did not create belongs to the sign-in screen: deleting it would take his session with it
+        if (ownsApp) await deleteApp(app).catch(() => undefined);
       },
       async token(): Promise<string | null> {
-        try { return await cred.user.getIdToken(); } catch { return null; }
+        try { return await (cred?.user ?? auth.currentUser)?.getIdToken() ?? null; } catch { return null; }
       },
       uid: () => shop,
     };
   } catch (e) {
-    await deleteApp(app).catch(() => undefined);
+    if (ownsApp) await deleteApp(app).catch(() => undefined);
     throw e;
   }
 }

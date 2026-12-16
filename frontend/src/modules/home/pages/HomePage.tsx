@@ -69,7 +69,16 @@ export function HomePage() {
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
-  if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
+  // A raw message must never be able to blank the screen again: an unbroken server string (a JWT, a JSON body) overflowed
+  // both edges and pushed everything else off it. The sentence stays his, the detail is clipped and wraps.
+  if (q.isError) return (
+    <div role="alert" className="p-6 text-center text-danger">
+      <p className="font-bold">تعذّر تحميل اللوحة.</p>
+      <p className="mt-2 break-words text-xs leading-6 text-muted" dir="auto">
+        {String(q.error?.message ?? '').slice(0, 160) || 'حاول تاني، ولو رجع ابعت الصورة دي.'}
+      </p>
+    </div>
+  );
   if (!d) return <PageLoader />;
   // The backup warning sits ABOVE the tiles and its height depends on whether it shows. On the phone build that answer
   // arrives with a second query, so the page used to paint, then grow by 66px when the warning appeared and push every
