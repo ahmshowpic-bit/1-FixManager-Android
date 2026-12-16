@@ -14,7 +14,7 @@ const TABLE_LABEL: Record<string, string> = {
 
 /** The other device, in the words he uses for it. */
 export const deviceWord = (peer: string | null | undefined): string =>
-  peer === 'phone' ? 'الموبايل' : peer === 'pc' ? 'الكمبيوتر' : (peer ? peer : 'الجهاز التاني');
+  peer === 'phone' || peer === 'android' ? 'الموبايل' : peer === 'pc' || peer === 'windows' ? 'الكمبيوتر' : (peer ? peer : 'الجهاز التاني');
 
 /** How the row is named: the same values the questions use. */
 export function rowLabel(tbl: string, row: Row | null): string {
