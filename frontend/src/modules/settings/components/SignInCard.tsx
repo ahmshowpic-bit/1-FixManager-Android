@@ -2,10 +2,8 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { DriveBackup, driveErrorMessage } from '@/lib/driveBackup';
-import { loadFirestoreConfig } from '../../../../../backend/src/core/sync/firestoreConfig';
-import { signInQueueWithGoogle, signInQueueWithGoogleIdToken, signOutQueue, signedInUser } from '@/lib/firebaseAuth';
-import { primeFirebaseConfig } from '@/lib/firebaseConfigBoot';
+import { signOutQueue, signedInUser } from '@/lib/firebaseAuth';
+import { linkGoogleAccount } from '@/lib/linkAccount';
 
 /**
  * «اربط حساب Google»: one consent, and it does both things he needs — who he is, and the Drive folder the backup goes to.
@@ -19,46 +17,13 @@ export function SignInCard() {
   const connect = async (): Promise<void> => {
     setBusy(true);
     try {
-      // step 0: the build's own configuration, before anything asks Google for anything
-      await primeFirebaseConfig();
-      const cfg = loadFirestoreConfig();
-      if (!cfg) { toast.error('النسخة دي مش متظبطة للمزامنة: مفيش إعدادات Firebase جوه التطبيق. بياناتك شغالة على الجهاز عادي.'); return; }
-      // step 1: Sign in with Google. It mints an id_token for the queue and carries the Drive scope on the same screen.
-      if (cfg.webClientId) {
-        let g: { cancelled?: boolean; idToken?: string };
-        try {
-          g = await (DriveBackup.signInWithGoogle?.({ webClientId: cfg.webClientId }) ?? Promise.resolve({ cancelled: true }));
-        } catch (e) {
-          toast.error(`موافقة Google ما كملتش. ${driveErrorMessage(e)}`);
-          return;
-        }
-        if (g.cancelled) return;
-        if (!g.idToken) { toast.error('جوجل ما رجّعتش الـ id token اللي المزامنة بتدخل بيه. جرّب تاني.'); return; }
-        try {
-          const s = await signInQueueWithGoogleIdToken(cfg, g.idToken);
-          toast.success(`تم الربط. المزامنة شغالة يا ${s.uid.slice(0, 6)}`);
-        } catch (e) {
-          toast.error(`الموافقة تمت، بس تسجيل الدخول للمزامنة فشل. ${driveErrorMessage(e)}`);
-        }
-        return;
-      }
-      // no web client id in this build: the older path, a Drive access token that Firebase exchanges itself
-      let r: { cancelled?: boolean; accessToken?: string };
-      try {
-        r = await DriveBackup.connect();
-      } catch (e) {
-        toast.error(`موافقة Google ما كملتش. ${driveErrorMessage(e)}`);
-        return;
-      }
-      if (r.cancelled) return;
-      if (!r.accessToken) { toast.error('جوجل ما رجّعتش التصريح اللي بيدخل بيه للمزامنة. جرّب تاني.'); return; }
-      // step 3: Firebase accepting that token. Its errors are English, and they are the ones worth reading out.
-      try {
-        const s = await signInQueueWithGoogle(cfg, r.accessToken);
-        toast.success(`تم الربط. المزامنة شغالة يا ${s.uid.slice(0, 6)}`);
-      } catch (e) {
-        toast.error(`الموافقة تمت، بس تسجيل الدخول للمزامنة فشل. ${driveErrorMessage(e)}`);
-      }
+      // the same one link the sync card and the home prompt use: consent, queue sign-in, backup scope
+      const r = await linkGoogleAccount();
+      toast.success(`تم ربط حساب Google. المزامنة شغالة. (${r.uid.slice(0, 6)})`);
+    } catch (e) {
+      const m = (e as Error)?.message ?? '';
+      if (m === 'cancelled') toast('اتلغى الربط. تقدر تجرب تاني في أي وقت.');
+      else toast.error(`ما قدرناش نربط الحساب. ${m}`);
     } finally { setBusy(false); }
   };
 

@@ -10,6 +10,8 @@ import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
 import { lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
+import { linkGoogleAccount } from '@/lib/linkAccount';
+import { signOutQueue } from '@/lib/firebaseAuth';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -99,12 +101,41 @@ export function SyncCard() {
     if (lh?.state === 'live') return { text: `المستمع شغال — وصل ${lh.delivered} تغيير من غير ما تعمل حاجة`, tone: 'ok' };
     if (lh?.state === 'attaching') return { text: `المستمع بيوصل دلوقتي… (${lh.delivered} تغيير لحد الآن)`, tone: 'ok' };
     if (lh?.state === 'error') return { text: `المستمع واقف: ${lh.reason ?? 'خطأ'} — التغييرات هتوصل لما تفتح التطبيق تاني`, tone: 'warn' };
-    if (why === 'no-session') return { text: 'المستمع واقف: الحساب مش مربوط. اربط حساب Google فوق عشان التغييرات توصل لوحدها.', tone: 'warn' };
+    if (why === 'no-session') return { text: 'المستمع واقف: الحساب مش مربوط. اربط من الزرار اللي تحت ده، والتغييرات هتوصل لوحدها.', tone: 'warn' };
     if (why === 'no-token') return { text: 'المستمع واقف: التصريح من جوجل مش موجود. افصل الحساب واربطه تاني.', tone: 'warn' };
     if (why === 'no-config') return { text: 'المستمع واقف: النسخة دي مش متظبطة للمزامنة.', tone: 'warn' };
     if (why === 'sdk') return { text: `المستمع واقف: ${status.data?.listenerError ?? 'تعذّر الاتصال'} — التغييرات هتوصل لما تفتح التطبيق تاني`, tone: 'warn' };
     return null;
   })();
+
+  const [linking, setLinking] = useState(false);
+  /**
+   * One function for both (lib/linkAccount): the Google consent, the queue sign-in, and the backup scope. The success line is
+   * shown only after Firebase has actually returned a user — the old toast came from the Drive-only call, which returned before
+   * anything was signed in, and that is why it could say «تم ربط» while this card still said «مش مربوط».
+   */
+  const linkNow = async (): Promise<void> => {
+    setLinking(true);
+    try {
+      const r = await linkGoogleAccount();
+      toast.success(`تم ربط حساب Google. المزامنة شغالة. (${r.uid.slice(0, 6)})`);
+      await qc.invalidateQueries({ queryKey: ['sync'] });
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } catch (e) {
+      const m = (e as Error)?.message ?? '';
+      if (m === 'cancelled') toast('اتلغى الربط. تقدر تجرب تاني في أي وقت.');
+      else toast.error(`ما قدرناش نربط الحساب. ${m}`);
+    } finally { setLinking(false); }
+  };
+
+  const signOut = async (): Promise<void> => {
+    setLinking(true);
+    try {
+      await signOutQueue();
+      toast.success('تم فصل الحساب. البرنامج شغال على الجهاز لوحده.');
+      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } finally { setLinking(false); }
+  };
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
     setBusy(id);
@@ -168,6 +199,26 @@ export function SyncCard() {
           is exactly what he spent an afternoon on */}
       {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مزامنة ما كملتش: {errorLine}</p> : null}
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
+
+      {/* The link, here, always visible. It was only in the first-run onboarding, so a man who had passed that screen had no
+          way to sign in at all — and this card told him to press a button «فوق» that did not exist. */}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {status.data?.signedIn ? (
+          <>
+            <span className="text-xs leading-6 text-muted">مربوط بحساب Google</span>
+            <Button size="sm" variant="outline" disabled={linking} onClick={() => void signOut()}>فصل الحساب</Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" disabled={linking} onClick={() => void linkNow()}>
+              {linking ? 'جارٍ الربط…' : 'ربط حساب Google'}
+            </Button>
+            <span className="text-[11px] leading-6 text-muted">
+              موافقة واحدة من جوجل: مين حضرتك، والنسخة على Drive. من غير ربط، البرنامج شغال على الجهاز ده لوحده.
+            </span>
+          </>
+        )}
+      </div>
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 
