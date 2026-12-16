@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DriveBackup, driveErrorMessage } from '@/lib/driveBackup';
-import { loadFirestoreConfig } from '../../../../backend/src/core/sync/firestoreConfig';
+import { loadFirestoreConfig } from '../../../../../backend/src/core/sync/firestoreConfig';
 import { signInQueueWithGoogle, signOutQueue, signedInUser } from '@/lib/firebaseAuth';
 
 /**
@@ -11,7 +11,7 @@ import { signInQueueWithGoogle, signOutQueue, signedInUser } from '@/lib/firebas
  * Nothing here is required: the app works fully on the device without it, and this card is what turns the queue on.
  * His words, not ours: the button says what it does, and the line under it says what happens if he never taps it.
  */
-export function SignInCard(): JSX.Element {
+export function SignInCard() {
   const [busy, setBusy] = useState(false);
   const user = signedInUser();
 

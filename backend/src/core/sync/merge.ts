@@ -12,7 +12,7 @@
  */
 import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
-import { rejectionDetail, deviceWord, rowLabel } from './syncWords';
+import { rejectionDetail, deviceWord } from './syncWords';
 import { withJournalPaused } from '../database/changeLog';
 import { noteRecent } from './recent';
 
