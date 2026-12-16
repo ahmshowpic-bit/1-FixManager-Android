@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
+import { SignInCard } from '@/modules/settings/components/SignInCard';
 import { useLicense } from '@/modules/license/hooks/useLicense';
 import { cn } from '@/lib/cn';
 import { TONE_INTRO, TONE_LIGHT, useStatusBarTone } from '@/lib/statusBarTone';
@@ -187,7 +188,11 @@ export function OnboardingFlow() {
   // Reaching the activation step counts as having seen the intro: a relaunch goes straight to the activation card.
   useEffect(() => { if (index === LAST) markOnboardingSeen(); }, [index]);
 
-  if (seen) return <main className="h-full overflow-y-auto bg-background px-3 py-5"><div className="mx-auto w-full max-w-md"><LicenseCard standalone /></div></main>;
+  if (seen) return (
+    <main className="h-full overflow-y-auto bg-background px-3 py-5">
+      <div className="mx-auto w-full max-w-md space-y-3"><LicenseCard standalone /><SignInCard /></div>
+    </main>
+  );
 
   return (
     <main data-onboarding data-onboarding-panel={panel.key} className="flex h-full flex-col overflow-hidden bg-background" aria-label="جولة تعريفية">
@@ -209,6 +214,9 @@ export function OnboardingFlow() {
         ) : panel.key === 'activation' ? (
           <div ref={cardRef} data-onboarding-activation className="ob-activation" style={zoom < 1 ? { zoom } : undefined}>
             <LicenseCard standalone embedded />
+            {/* right after activation, the optional Google link: one consent for identity and Drive, and the queue turns on.
+                Nothing below this line is required — the app works fully on the device without it. */}
+            <div className="mt-3"><SignInCard /></div>
           </div>
         ) : (
           <Cards items={panel.cards ?? []} />

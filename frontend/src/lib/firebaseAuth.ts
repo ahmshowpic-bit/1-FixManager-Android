@@ -1,0 +1,54 @@
+/**
+ * The shop's sign-in: one Google consent that covers who he is and the Drive folder the backup goes to.
+ *
+ * Nothing here is needed for the app to work — it opens and runs fully local without it. Signing in is what turns the queue
+ * on: it gives the app a Firebase identity, and from then on the exchange uses the queue instead of the Drive files.
+ *
+ * The access token comes from the same consent the backup already asks for (Android: DriveBackupPlugin, Windows: the Google
+ * OAuth flow), with the identity scopes added. Firebase accepts it directly, so there is no second screen and no password
+ * kept anywhere on the device.
+ */
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, onIdTokenChanged, signInWithCredential, signOut, type Auth, type User } from 'firebase/auth';
+import type { FirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
+import { createFirestoreClient } from '../../../backend/src/core/sync/firestoreClient';
+import { setQueueSession } from './syncExchange';
+
+let app: FirebaseApp | null = null;
+let auth: Auth | null = null;
+
+const appFor = (cfg: FirestoreConfig): FirebaseApp => {
+  if (app) return app;
+  app = getApps().length ? getApps()[0]! : initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, 'fixmanager-auth');
+  return app;
+};
+
+/** Who is signed in, or null. The card reads this; nothing else needs to know. */
+export const signedInUser = (): User | null => auth?.currentUser ?? null;
+
+/**
+ * Sign the queue in with the Google access token the consent returned. The REST client is handed the Firebase id token, so
+ * the exchange and the listener share one identity; the token is refreshed by the SDK and re-handed each time it changes.
+ */
+export async function signInQueueWithGoogle(cfg: FirestoreConfig, accessToken: string): Promise<{ ok: true; uid: string }> {
+  auth = getAuth(appFor(cfg));
+  const cred = GoogleAuthProvider.credential(accessToken);
+  const result = await signInWithCredential(auth, cred);
+  const client = createFirestoreClient(cfg);
+  const token = await result.user.getIdToken();
+  client.useToken(token, result.user.uid);
+  setQueueSession(client);
+  // the SDK refreshes the token by itself; the queue client must follow it or the exchange starts failing quietly
+  onIdTokenChanged(auth, async (u) => {
+    if (!u) { setQueueSession(null); return; }
+    client.useToken(await u.getIdToken(), u.uid);
+    setQueueSession(client);
+  });
+  return { ok: true, uid: result.user.uid };
+}
+
+/** Signing out turns the queue off; the app keeps working locally, exactly as it did before signing in. */
+export async function signOutQueue(): Promise<void> {
+  if (auth) await signOut(auth).catch(() => undefined);
+  setQueueSession(null);
+}

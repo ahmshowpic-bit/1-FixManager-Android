@@ -73,7 +73,11 @@ public class DriveBackupPlugin extends Plugin {
  @Override public void load(){instance=this;}
  @Override protected android.os.Bundle saveInstanceState(){return new android.os.Bundle();}
  private SharedPreferences prefs(){return getContext().getSharedPreferences("drive_backup",Context.MODE_PRIVATE);}
- private AuthorizationRequest request(){return AuthorizationRequest.builder().setRequestedScopes(Arrays.asList(new Scope(SCOPE))).build();}
+ // ONE consent for both things he is signing in to: the Drive folder this app backs up to, and the identity the queue
+ // signs in with. Adding the identity scopes here is what makes a single Google screen enough — the access token that comes
+ // back covers both, and Firebase accepts it through GoogleAuthProvider.
+ private AuthorizationRequest request(){return AuthorizationRequest.builder().setRequestedScopes(Arrays.asList(
+   new Scope(SCOPE),new Scope("openid"),new Scope("email"),new Scope("profile"))).build();}
 
  static volatile boolean uploading=false;
  static volatile boolean notifyFail=true;
@@ -115,7 +119,10 @@ public class DriveBackupPlugin extends Plugin {
    AuthorizationResult ar=Identity.getAuthorizationClient(p.getContext()).getAuthorizationResultFromIntent(result.getData());
    if(ar.getAccessToken()==null)throw new Exception();
    p.prefs().edit().putBoolean("linked",true).apply();
-   JSObject r=new JSObject();r.put("connected",true);call.resolve(r);
+   JSObject r=new JSObject();r.put("connected",true);
+   // the queue's sign-in: the same token, handed to the app so Firebase can accept it. Never stored here.
+   r.put("accessToken",ar.getAccessToken());
+   call.resolve(r);
   }catch(Exception e){call.reject("لم تكتمل الموافقة على الصلاحية.","AUTH");}
  }
 

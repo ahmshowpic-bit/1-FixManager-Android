@@ -5,7 +5,8 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 export interface DriveFile { id: string; name: string; localName: string; platform: 'android' | 'pc' | string; format: string; size: number; createdTime: string }
 export interface DriveBackupPlugin {
   status(): Promise<{ connected: boolean }>;
-  connect(): Promise<{ connected: boolean; cancelled?: boolean }>;
+  /** the same consent also signs the queue in: the access token covers the Drive scope AND the identity scopes */
+  connect(): Promise<{ connected: boolean; cancelled?: boolean; accessToken?: string }>;
   disconnect(): Promise<{ connected: boolean }>;
   list(): Promise<{ files: DriveFile[] }>;
   backup(data: { name: string; notifyFail?: boolean }): Promise<DriveFile>;
