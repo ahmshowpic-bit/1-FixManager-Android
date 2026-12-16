@@ -32,7 +32,10 @@ repositories {
 
 dependencies {
     implementation 'androidx.biometric:biometric:1.1.0'
-    implementation 'com.google.android.gms:play-services-auth:22.0.0'
+    // 21.6.0, NOT 22.0.0: the 22 line dropped the Google Sign-In classes (com.google.android.gms.auth.api.signin.*) that the
+    // one-consent sign-in needs — I checked the published artifacts: play-services-auth-22.0.0.aar contains no GoogleSignIn at
+    // all, play-services-auth-21.6.0.aar does, and it still carries Identity, which the Drive token path uses.
+    implementation 'com.google.android.gms:play-services-auth:21.6.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
