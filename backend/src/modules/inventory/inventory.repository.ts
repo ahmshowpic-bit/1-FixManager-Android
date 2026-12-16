@@ -269,10 +269,11 @@ export class StockMovementRepository extends ABaseRepository {
     if (!Number.isSafeInteger(m.changeQty) || m.changeQty === 0) throw new AppError('VALIDATION_ERROR', 'changeQty must be a non-zero integer', 422);
     if (m.priceAtTime != null) assertPiastres(m.priceAtTime, 'priceAtTime');
     return Number((await this.db.run(`
-      INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time, ref_type, ref_id, note, created_at)
-      VALUES (@itemId, @changeQty, @reason, @priceAtTime, @refType, @refId, @note, @createdAt)`, {
+      INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time, ref_type, ref_id, note, created_at, counted_qty, book_qty)
+      VALUES (@itemId, @changeQty, @reason, @priceAtTime, @refType, @refId, @note, @createdAt, @countedQty, @bookQty)`, {
       itemId: m.itemId, changeQty: m.changeQty, reason: m.reason, priceAtTime: m.priceAtTime ?? null,
       refType: m.refType ?? null, refId: m.refId ?? null, note: m.note ?? null, createdAt: m.createdAt ?? nowIso(),
+      countedQty: m.countedQty ?? null, bookQty: m.bookQty ?? null,
     })).lastId);
   }
   async countByItem(itemId: number): Promise<number> {
