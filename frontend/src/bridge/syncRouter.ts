@@ -10,7 +10,7 @@ import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
-import { exchangeOnce, type SyncPlatform } from '../lib/syncExchange';
+import { exchangeOnce, exchangeOverQueue, type SyncPlatform } from '../lib/syncExchange';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -51,6 +51,26 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
     let summary;
     try {
+      // The queue first, exactly as the computer does it: a config plus a session means the queue, and Drive only when one
+      // of the two is missing. Not a second switch in a file — the transport follows what the build actually has.
+      const queued = await exchangeOverQueue(db, mine);
+      if (queued) {
+        res.json({
+          success: true,
+          data: {
+            sent: queued.sent,
+            acknowledged: 0,
+            received: queued.received,
+            updated: 0,
+            questions: queued.questions,
+            pending: await pendingCount(db),
+            conflicts: await openConflictCount(db),
+            notices: await openNoticeCount(db),
+            skipped: [],
+          },
+        });
+        return;
+      }
       summary = await exchangeOnce(db, mine);
     } catch (e) {
       if (e instanceof PacketTooLargeError) {

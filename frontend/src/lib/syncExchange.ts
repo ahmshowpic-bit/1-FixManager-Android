@@ -18,15 +18,31 @@ export async function exchangeOnce(db: ADb, mine: SyncPlatform): Promise<SyncSum
   return syncOnce(db, { device: mine, peer: otherPlatform(mine), store: drivePacketStore() });
 }
 
+/** A signed-in queue session, when the app already has one (the sign-in screen sets it). */
+let session: ReturnType<typeof createFirestoreClient> | null = null;
+
+/** The sign-in screen hands the signed-in client here; the exchange then uses it without asking again. */
+export function setQueueSession(client: ReturnType<typeof createFirestoreClient> | null): void {
+  session = client;
+}
+
+export const hasQueueSession = (): boolean => session !== null;
+
 /**
- * The same exchange over the queue, when the build carries a Firebase config with the shop account. The Drive path above
- * stays exactly as it is: the switch is an injected config, not a flag, so one build can be tested both ways.
+ * The same exchange over the queue, when the build carries a Firebase config and there is a session. The Drive path above
+ * stays exactly as it is. There is no second choice in a config file: if the config is here and there is a session, the
+ * queue is used; if either is missing, this returns null and the caller falls back to Drive.
  */
 export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ sent: number; received: number; questions: number } | null> {
   const cfg = loadFirestoreConfig();
-  if (!cfg?.email || !cfg.password) return null;
-  const client = createFirestoreClient(cfg);
-  await client.signIn(cfg.email, cfg.password);
+  if (!cfg) return null;
+  // a session from the sign-in screen wins; a build whose config carries the shop account signs in with it
+  let client = session;
+  if (!client) {
+    if (!cfg.email || !cfg.password) return null;
+    client = createFirestoreClient(cfg);
+    await client.signIn(cfg.email, cfg.password);
+  }
   const summary = await firestoreExchange(db, client, mine);
   return { sent: summary.sent, received: summary.received, questions: summary.applied?.conflicts.length ?? 0 };
 }
