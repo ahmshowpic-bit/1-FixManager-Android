@@ -1,6 +1,6 @@
 import appIcon from '@/assets/app-icon.png';
 import {
-  AlertTriangle, ArrowLeft, Bell, Camera, CloudUpload, FileText, Globe, Lock, MessageCircle,
+  AlertTriangle, ArrowLeft, Bell, Camera, CloudUpload, FileText, Globe, Lock, MessageCircle, RefreshCw,
   Package, PackageCheck, Share2, ShieldCheck, TrendingUp, Truck, Users, Wallet, WifiOff, Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -79,10 +79,12 @@ const PANELS: Panel[] = [
   {
     key: 'safety',
     title: 'بياناتك في أمان',
-    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، وقفل برمز.',
+    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، ومزامنة مع الموبايل، وقفل برمز.',
     cta: 'التالي',
     cards: [
       { icon: CloudUpload, label: 'نسخة احتياطية', tone: 'primary' },
+      // what it does for him, not how: the same repairs, the same answers, on whichever device is in his hand
+      { icon: RefreshCw, label: 'مزامنة مع الموبايل', tone: 'success' },
       { icon: Lock, label: 'قفل بالرمز', tone: 'info' },
       { icon: WifiOff, label: 'بدون إنترنت', tone: 'warning' },
     ],
