@@ -77,6 +77,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       // of the two is missing. Not a second switch in a file — the transport follows what the build actually has.
       const queued = await exchangeOverQueue(db, mine);
       if (queued) {
+        void detectDuplicates(db).catch(() => undefined);   // L9: the scan runs once per exchange, not on every read
         void startWatch();                            // now that the queue works, listen while the app is in front
         void pruneQueue(db).catch(() => undefined);   // history he will never read is not free on his plan
         res.json({
@@ -105,6 +106,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّرت المزامنة مع الكومبيوتر. بياناتك على الجهاز لم تتغير.'), 422);
     }
     const applied = summary.applied;
+    if (applied) void detectDuplicates(db).catch(() => undefined);   // L9: once per exchange, whichever transport carried it
     res.json({
       success: true,
       data: {
@@ -137,8 +139,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   });
 
   /** The same repair entered on both devices: found on every read, answered pairs never raised again. */
+  /** L9: the scan runs with the exchange now; reading the list only reads what it found (the card polls this). */
   r.get('/duplicates', async (_req: MiniRequest, res: MiniResponse) => {
-    await detectDuplicates(db);
     res.json({ success: true, data: await openDuplicates(db) });
   });
 
