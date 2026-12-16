@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
 import { SecretStore } from '@/lib/secretStore';
-import { clearBackupPinNeeded, maybeAutoBackup } from '@/lib/autoBackup';
+import { clearBackupPinNeeded, maybeAutoBackup, maybeLocalCopy } from '@/lib/autoBackup';
 
 /**
  * The one question the daily backup still asks: a four-digit number to protect it with. It appears by itself, once, the first
@@ -22,6 +22,7 @@ export function BackupPinPrompt({ onDone }: { onDone: () => void }) {
       clearBackupPinNeeded();
       toast.success('تم. النسخة الاحتياطية هتتاخد لوحدها كل يوم.');
       onDone();
+      void maybeLocalCopy();          // the copy the prompt promised is taken now, with or without Drive
       void maybeAutoBackup();
     } catch (e) {
       toast.error(`تعذّر حفظ الرقم. ${(e as Error)?.message ?? ''}`);

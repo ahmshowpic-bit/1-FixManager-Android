@@ -1,5 +1,7 @@
 import { onWriteSuccess } from '@/api/client';
+import { settingsApi } from '@/api/settings';
 import { isBackupPin } from '../../../shared/backupPin';
+import { selectLocalCopiesToDelete } from './backupRetention';
 import { DriveBackup } from './driveBackup';
 import { driveJobBusy, startDriveBackup } from './driveJob';
 import { loadNudge } from './driveNudge';
@@ -19,11 +21,17 @@ export const clearBackupPinNeeded = (): void => { try { localStorage.removeItem(
 export const backupPinNeeded = (): boolean => { try { return localStorage.getItem(PIN_NEEDED) === '1'; } catch { return false; } };
 export interface AutoState { dirtyAt: number; lastOkStart: number; lastOkAt: number; failures: number; nextTryAt: number; failNoticeDay: string }
 const KEY = 'fm.autoBackup.v1';
+/** The phone's own copy keeps its own schedule: it must never wait for Drive, and it must not spend the Drive attempt's state. */
+const LOCAL_KEY = 'fm.localBackup.v1';
 const initial = (): AutoState => ({ dirtyAt: 0, lastOkStart: 0, lastOkAt: 0, failures: 0, nextTryAt: 0, failNoticeDay: '' });
-export function loadAuto(): AutoState {
-  try { return { ...initial(), ...(JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<AutoState> | null ?? {}) }; } catch { return initial(); }
-}
-export function saveAuto(s: AutoState): void { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* the rule then repeats at the next check */ } }
+const readState = (key: string): AutoState => {
+  try { return { ...initial(), ...(JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<AutoState> | null ?? {}) }; } catch { return initial(); }
+};
+const writeState = (key: string, s: AutoState): void => { try { localStorage.setItem(key, JSON.stringify(s)); } catch { /* the rule then repeats at the next check */ } };
+export function loadAuto(): AutoState { return readState(KEY); }
+export function saveAuto(s: AutoState): void { writeState(KEY, s); }
+export function loadLocal(): AutoState { return readState(LOCAL_KEY); }
+export function saveLocal(s: AutoState): void { writeState(LOCAL_KEY, s); }
 export const markDirty = (now = Date.now()): void => { const s = loadAuto(); saveAuto({ ...s, dirtyAt: now }); };
 const dayOf = (t: number): string => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 
@@ -68,12 +76,70 @@ export async function maybeAutoBackup(onDone: () => void = () => undefined): Pro
   finally { running = false; }
 }
 
+/**
+ * The phone's own daily copy, in the app's backups folder, the previous one replaced.
+ *
+ * The card promises this, and it was not true: the only automatic copy was a Drive upload, so with Drive not linked nothing
+ * was ever taken by itself. This asks the same question the Drive job asks (a day has passed and something changed), reads
+ * the same four-digit number, writes the copy where Restore looks for it, and never asks whether Drive is connected.
+ * The number is only read here: nothing in this path can set or change it.
+ */
+export interface LocalCopyDeps {
+  now: number;
+  load: () => AutoState;
+  save: (s: AutoState) => void;
+  pin: () => Promise<string>;
+  create: (pin: string) => Promise<{ name: string }>;
+  list: () => Promise<Array<{ name: string; createdAt: string }>>;
+  remove: (name: string) => Promise<void>;
+}
+export type LocalCopyOutcome = 'made' | 'not-due' | 'no-pin' | 'failed';
+
+export async function runLocalCopy(d: LocalCopyDeps): Promise<LocalCopyOutcome> {
+  let s = d.load();
+  if (s.dirtyAt === 0) { s = { ...s, dirtyAt: d.now }; d.save(s); }        // a device with no record yet counts as «changed»
+  if (!autoDue(s, d.now)) return 'not-due';
+  let pin: string;
+  try { pin = await d.pin(); if (!isBackupPin(pin)) throw new Error('no number'); } catch { return 'no-pin'; }
+  const startedAt = d.now;
+  try {
+    const created = await d.create(pin);
+    // one copy: whatever was there before is replaced by this one
+    const list = await d.list().catch(() => [] as Array<{ name: string; createdAt: string }>);
+    for (const name of selectLocalCopiesToDelete(list, created.name, d.now)) await d.remove(name).catch(() => undefined);
+    d.save(afterBackupOk(d.load(), startedAt, d.now));
+    return 'made';
+  } catch {
+    d.save(afterBackupFail(d.load(), d.now));
+    return 'failed';
+  }
+}
+
+let localRunning = false;
+/** Never throws. Says nothing to him: the card states the rule, and a failure simply retries on the backoff. */
+export async function maybeLocalCopy(now = Date.now()): Promise<LocalCopyOutcome | 'busy'> {
+  if (localRunning) return 'busy';
+  localRunning = true;
+  try {
+    const out = await runLocalCopy({
+      now, load: loadLocal, save: saveLocal,
+      pin: () => SecretStore.get(),
+      create: (pin) => settingsApi.createBackup(pin),
+      list: () => settingsApi.backups(),
+      remove: (name) => settingsApi.remove(name),
+    });
+    if (out === 'no-pin') markBackupPinNeeded();
+    return out;
+  } catch { return 'failed'; }
+  finally { localRunning = false; }
+}
+
 let installed = false;
 /** Installs the write watcher, the 15-minute timer and the resume / background triggers (once). */
 export function installAutoBackup(onDone: () => void): void {
   if (installed) return; installed = true;
   onWriteSuccess((_m, url) => { if (!url.startsWith('/settings/backups')) markDirty(); });
-  const check = () => void maybeAutoBackup(onDone);
+  const check = () => { void maybeLocalCopy(); void maybeAutoBackup(onDone); };
   setInterval(check, 15 * 60_000);
   document.addEventListener('visibilitychange', check);   // visible: catch up; hidden: last chance while the app is still alive
   void check();

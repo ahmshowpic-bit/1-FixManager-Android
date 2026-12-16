@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DatabaseBackup, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -6,14 +6,16 @@ import { Card } from '@/components/ui/card';
 import { settingsApi } from '@/api/settings';
 import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
 import { SecretStore } from '@/lib/secretStore';
-import { clearBackupPinNeeded, maybeAutoBackup } from '@/lib/autoBackup';
+import { clearBackupPinNeeded } from '@/lib/autoBackup';
+import { takeOnce } from './backupTake';
 
 /**
  * Two buttons, nothing else.
  *
  * His instruction: no list, no dates, no history, no Drive panel. The daily copy runs by itself in the background, one copy,
- * the previous one replaced. This card is only the manual pair he asked to keep: take one now, or put one back. The number
- * that protects the backups is asked here the first time and kept in the device keystore; it is also what the recovery screen
+ * the previous one replaced — and now that is true on the phone itself, not only when Drive is linked (lib/autoBackup.ts,
+ * maybeLocalCopy). This card is only the manual pair he asked to keep: take one now, or put one back. The number that
+ * protects the backups is asked here the first time and kept in the device keystore; it is also what the recovery screen
  * asks for if the data ever has to be restored without him opening this card.
  */
 export function BackupActionsCard() {
@@ -22,44 +24,52 @@ export function BackupActionsCard() {
   const [pin, setPin] = useState('');
   /** the file he saved through the system picker, so the card can say where the reachable copy is */
   const [savedName, setSavedName] = useState<string | null>(null);
+  /** the question «which four digits?» is answered by the panel below, so the press can wait for it and then carry on */
+  const askResolve = useRef<((value: string | null) => void) | null>(null);
 
-  const needPin = async (): Promise<string | null> => {
-    try { const p = await SecretStore.get(); if (isBackupPin(p)) return p; } catch { /* fall through to asking */ }
-    setAsking('backup'); setPin('');
-    return null;
+  const askForPin = (): Promise<string | null> => new Promise((resolve) => {
+    askResolve.current = resolve;
+    setPin('');
+    setAsking('backup');
+  });
+  const answer = (value: string | null): void => {
+    const resolve = askResolve.current;
+    askResolve.current = null;
+    setAsking(null);
+    setPin('');
+    resolve?.(value);
   };
 
   /**
    * Take a copy, then hand him one he can actually reach.
+   *
+   * One press means one copy, including the very first press on a fresh install: the number is asked for, saved, and the
+   * same press goes on to write the copy. It used to stop there, and Restore then answered «مفيش نسخة احتياطية».
    *
    * The copy the app writes lives inside the app's own storage, which no file manager can open — so on a phone that is lost the
    * copy is lost with it. After every manual copy the same file is offered to the system's own Save-to-Files picker (SAF: the
    * right way on Android 11+, no storage permission, no invisible app-specific folder), and the card then says where it went.
    */
   const take = async (): Promise<void> => {
-    const stored = await needPin();
-    if (!stored) return;
     setBusy('backup');
     try {
-      const created = await settingsApi.createBackup(stored);
+      const result = await takeOnce({
+        storedPin: async () => {
+          try { const stored = await SecretStore.get(); return isBackupPin(stored) ? stored : null; } catch { return null; }
+        },
+        askPin: askForPin,
+        savePin: async (chosen) => { await SecretStore.set(chosen); clearBackupPinNeeded(); },
+        create: (withPin) => settingsApi.createBackup(withPin),
+        saveOut: (created) => settingsApi.download(created.name),
+      });
+      if (!result.made) {
+        if (result.reason === 'failed') toast.error(`تعذّر عمل النسخة. ${result.error?.message ?? ''}`);
+        return;
+      }
       toast.success('تم عمل نسخة احتياطية.');
-      try {
-        const saved = await settingsApi.download(created.name);
-        if (saved) { setSavedName(created.name); toast.success('النسخة اتحفظت في الملفات كمان.'); }
-        else setSavedName(null);
-      } catch { setSavedName(null); }
-    } catch (e) {
-      toast.error(`تعذّر عمل النسخة. ${(e as Error)?.message ?? ''}`);
+      setSavedName(result.saved ? result.name : null);
+      if (result.saved) toast.success('النسخة اتحفظت في الملفات كمان.');
     } finally { setBusy(null); }
-  };
-
-  const savePin = async (): Promise<void> => {
-    if (!isBackupPin(pin)) return;
-    await SecretStore.set(pin);
-    clearBackupPinNeeded();
-    setAsking(null);
-    toast.success('تم حفظ الرقم. النسخة الاحتياطية هتتاخد لوحدها كل يوم.');
-    void maybeAutoBackup();
   };
 
   const restore = async (): Promise<void> => {
@@ -81,7 +91,7 @@ export function BackupActionsCard() {
     <Card className="p-4">
       <h2 className="text-lg font-bold">النسخة الاحتياطية</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        النسخة بتتاخد لوحدها كل يوم وتحل محل اللي قبلها. لو عايز نسخة دلوقتي، أو ترجّع اللي موجودة، الاتنين هنا.
+        النسخة بتتاخد لوحدها كل يوم لما يكون فيه جديد، وبتاخد مكان اللي قبلها. لو عايز نسخة دلوقتي، أو ترجّع اللي موجودة، الاتنين هنا.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" disabled={busy !== null} onClick={() => void take()}>
@@ -104,10 +114,10 @@ export function BackupActionsCard() {
           <input value={pin} onChange={(e) => setPin(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4}
             className="mt-2 w-32 rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
           <div className="mt-2 flex gap-2">
-            <Button size="sm" disabled={!isBackupPin(pin)} onClick={() => void (asking === 'backup' ? savePin() : restore())}>
-              {asking === 'backup' ? 'احفظ الرقم' : 'استرجع'}
+            <Button size="sm" disabled={!isBackupPin(pin)} onClick={() => void (asking === 'backup' ? answer(pin) : restore())}>
+              {asking === 'backup' ? 'خد النسخة' : 'استرجع'}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => { setAsking(null); setPin(''); }}>إلغاء</Button>
+            <Button size="sm" variant="ghost" onClick={() => (asking === 'backup' ? answer(null) : (setAsking(null), setPin('')))}>إلغاء</Button>
           </div>
         </div>
       ) : null}
