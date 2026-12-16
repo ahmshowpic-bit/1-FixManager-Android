@@ -87,7 +87,6 @@ export function SyncCard() {
   const skipped: SyncSkipped[] = lastSyncResult()?.skipped ?? [];
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
-  const last = lastSyncResult();
   const errorLine = lastSyncError();
   /**
    * The listener, in one line with one number he can read out: «المستمع» and how many changes it delivered since the app
@@ -106,11 +105,6 @@ export function SyncCard() {
     if (why === 'sdk') return { text: `المستمع واقف: ${status.data?.listenerError ?? 'تعذّر الاتصال'} — التغييرات هتوصل لما تفتح التطبيق تاني`, tone: 'warn' };
     return null;
   })();
-  const resultLine = last
-    ? last.sent === 0 && last.received === 0 && last.updated === 0
-      ? 'آخر مرة فتحت التطبيق: مفيش جديد على الجهازين'
-      : `آخر مرة فتحت التطبيق: اتبعت ${last.sent} تغيير، ووصل ${last.received + last.updated}`
-    : null;
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
     setBusy(id);
@@ -170,8 +164,9 @@ export function SyncCard() {
       <p className="mt-1 text-xs leading-6 text-muted">
         التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل، كل مرة تفتح التطبيق. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
-      {resultLine ? <p className="mt-2 text-xs text-muted">{resultLine}</p> : null}
-      {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مرة فتحت التطبيق: {errorLine}</p> : null}
+      {/* the old transport's counts («اتبعت X، ووصل Y») are gone with it; a FAILED exchange still says so, because silence
+          is exactly what he spent an afternoon on */}
+      {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مزامنة ما كملتش: {errorLine}</p> : null}
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
