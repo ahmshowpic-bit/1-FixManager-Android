@@ -89,6 +89,23 @@ export function SyncCard() {
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const last = lastSyncResult();
   const errorLine = lastSyncError();
+  /**
+   * The listener, in one line with one number he can read out: «المستمع» and how many changes it delivered since the app
+   * opened. Zero with a live listener means nothing has changed yet; zero with a dead one means sync is not instant, and the
+   * line says which of the reasons it is and what to do about it.
+   */
+  const lh = status.data?.listener;
+  const why = status.data?.listenerWhy;
+  const listenerLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
+    if (lh?.state === 'live') return { text: `المستمع شغال — وصل ${lh.delivered} تغيير من غير ما تعمل حاجة`, tone: 'ok' };
+    if (lh?.state === 'attaching') return { text: `المستمع بيوصل دلوقتي… (${lh.delivered} تغيير لحد الآن)`, tone: 'ok' };
+    if (lh?.state === 'error') return { text: `المستمع واقف: ${lh.reason ?? 'خطأ'} — التغييرات هتوصل لما تفتح التطبيق تاني`, tone: 'warn' };
+    if (why === 'no-session') return { text: 'المستمع واقف: الحساب مش مربوط. اربط حساب Google فوق عشان التغييرات توصل لوحدها.', tone: 'warn' };
+    if (why === 'no-token') return { text: 'المستمع واقف: التصريح من جوجل مش موجود. افصل الحساب واربطه تاني.', tone: 'warn' };
+    if (why === 'no-config') return { text: 'المستمع واقف: النسخة دي مش متظبطة للمزامنة.', tone: 'warn' };
+    if (why === 'sdk') return { text: `المستمع واقف: ${status.data?.listenerError ?? 'تعذّر الاتصال'} — التغييرات هتوصل لما تفتح التطبيق تاني`, tone: 'warn' };
+    return null;
+  })();
   const resultLine = last
     ? last.sent === 0 && last.received === 0 && last.updated === 0
       ? 'آخر مرة فتحت التطبيق: مفيش جديد على الجهازين'
@@ -155,6 +172,7 @@ export function SyncCard() {
       </p>
       {resultLine ? <p className="mt-2 text-xs text-muted">{resultLine}</p> : null}
       {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مرة فتحت التطبيق: {errorLine}</p> : null}
+      {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
 

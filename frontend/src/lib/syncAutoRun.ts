@@ -1,4 +1,6 @@
 import { syncApi, type SyncRunResult } from '@/api/sync';
+import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
+import { restoreQueueSession } from './firebaseAuth';
 
 /**
  * The one moment the phone talks to the computer: when the app opens. He chose that, so there is no button and no run
@@ -18,12 +20,17 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   if (inFlight) return inFlight;
   if (ran) return Promise.resolve(last);
   ran = true;
-  watchWithTheApp();
-  inFlight = syncApi
+  inFlight = (async (): Promise<SyncRunResult | null> => {
+    // the session comes back before anything asks for it: no tap from him after a restart
+    const cfg = loadFirestoreConfig();
+    if (cfg) await restoreQueueSession(cfg).catch(() => null);
+    watchWithTheApp();
+    return null;
+  })().then(() => syncApi
     .run()
     .then((r) => { last = r; lastError = null; return r; })
     .catch((e: unknown) => { lastError = e instanceof Error ? e.message : 'تعذّرت المزامنة مع الكومبيوتر'; return null; })
-    .finally(() => { inFlight = null; });
+    .finally(() => { inFlight = null; }));
   return inFlight;
 }
 

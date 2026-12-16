@@ -52,6 +52,48 @@ export async function signInQueueWithGoogle(cfg: FirestoreConfig, accessToken: s
   return { ok: true, uid: result.user.uid };
 }
 
+/** The parts of the restore that a proof can stand in for, so the rule is testable without a Google account. */
+export interface RestoreDeps {
+  authFor?: (cfg: FirestoreConfig) => Auth;
+  clientFor?: (cfg: FirestoreConfig) => ReturnType<typeof createFirestoreClient>;
+  waitForUser?: (auth: Auth) => Promise<User | null>;
+}
+
+/** The SDK's own answer to "is somebody signed in": the first auth-state callback after launch, or null. */
+const firstUser = (a: Auth, ms = 4000): Promise<User | null> => new Promise((resolve) => {
+  let done = false;
+  const timer = setTimeout(() => { if (!done) { done = true; unsub(); resolve(null); } }, ms);
+  const unsub = onIdTokenChanged(a, (u) => { if (done) return; done = true; clearTimeout(timer); unsub(); resolve(u); });
+});
+
+/**
+ * Bring the queue back after a restart, with no tap from him.
+ *
+ * The consent he gave is the permission, and the Firebase SDK keeps the signed-in user itself, so after a restart the first
+ * auth-state callback IS the session. This mints a fresh id token from it, hands it to the queue client and starts the watch.
+ * Before this existed the session lived only in memory: the queue came back only in the run where he pressed the button.
+ */
+export async function restoreQueueSession(cfg: FirestoreConfig, deps: RestoreDeps = {}): Promise<{ uid: string } | null> {
+  const authFor = deps.authFor ?? ((c: FirestoreConfig) => getAuth(appFor(c)));
+  const clientFor = deps.clientFor ?? ((c: FirestoreConfig) => createFirestoreClient(c));
+  const a = authFor(cfg);
+  auth = a;
+  const user = await (deps.waitForUser ? deps.waitForUser(a) : firstUser(a));
+  if (!user) { idToken = null; setQueueSession(null); return null; }
+  const token = await user.getIdToken();
+  const client = clientFor(cfg);
+  client.useToken(token, user.uid);
+  idToken = token;
+  setQueueSession(client);
+  onIdTokenChanged(a, async (u) => {
+    if (!u) { idToken = null; setQueueSession(null); return; }
+    idToken = await u.getIdToken();
+    client.useToken(idToken, u.uid);
+    setQueueSession(client);
+  });
+  return { uid: user.uid };
+}
+
 /** Signing out turns the queue off; the app keeps working locally, exactly as it did before signing in. */
 export async function signOutQueue(): Promise<void> {
   if (auth) await signOut(auth).catch(() => undefined);

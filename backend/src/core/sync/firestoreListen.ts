@@ -21,9 +21,26 @@ import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
 
+/**
+ * How the feed is doing, in words the card can print. `live` is only true once the SDK has actually delivered a snapshot: an
+ * attached query that never answers is not alive, and the old code called it alive anyway.
+ */
+export type QueueHealthState = 'attaching' | 'live' | 'error';
+export interface QueueHealth {
+  state: QueueHealthState;
+  /** documents applied through the feed since the app started: 0 while it is attaching, and 0 forever when it is dead */
+  delivered: number;
+  /** when the last one arrived, ISO, or null */
+  lastAt: string | null;
+  /** why it is not working, as the SDK said it (permission-denied, unavailable, ...), or null */
+  reason: string | null;
+}
+
 export interface QueueListener {
   stop(): Promise<void>;
   running(): boolean;
+  /** what the card shows: alive, attaching, or dead with a reason */
+  health(): QueueHealth;
   /** the SDK's own id token, so the REST client can share one sign-in instead of opening a second */
   token(): Promise<string | null>;
   uid(): string | null;
@@ -59,6 +76,7 @@ export async function listenQueue(a: {
   if (!a.idToken) throw new Error('no signed-in session: link the Google account first');
   const app: FirebaseApp = initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
+  const health: QueueHealth = { state: 'attaching', delivered: 0, lastAt: null, reason: null };
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
@@ -78,6 +96,8 @@ export async function listenQueue(a: {
         orderBy('__name__'), startAt(changeName(peer, instance, cursor + 1)),
       );
       unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
+        // the first snapshot, even an empty one, is the proof the query attached: from here the feed is live
+        health.state = 'live'; health.reason = null;
         const docs = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
           .map((c: DocumentChange) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
@@ -86,13 +106,18 @@ export async function listenQueue(a: {
         chain = chain.then(() => applyDocuments(a.db, peer, docs))
           .then((r) => {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
-            if (n && a.onApplied) a.onApplied(n);
+            if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }
           })
-          .catch(() => undefined);      // a dead feed is silent: the run-on-open path is still there
-      }, () => { /* permission or network: silent, and the next open catches up from the cursor */ }));
+          .catch((e: unknown) => { health.state = 'error'; health.reason = String((e as Error)?.message ?? e).slice(0, 160); });
+      }, (e: unknown) => {
+        // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
+        health.state = 'error';
+        health.reason = String((e as { code?: string })?.code ?? (e as Error)?.message ?? e).slice(0, 160);
+      }));
     }
     return {
       running: () => !stopped,
+      health: () => ({ ...health }),
       async stop(): Promise<void> {
         stopped = true;
         for (const u of unsubs) { try { u(); } catch { /* already gone */ } }

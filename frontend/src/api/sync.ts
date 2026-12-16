@@ -20,7 +20,15 @@ export interface MergeDuplicateResult {
   movedParts: number; movedPayments: number; movedHistory: number; droppedParts: number; droppedPayments: number;
   copied: string[]; reversed: { capital: number; profit: number } | null;
 }
-export interface SyncStatus { pending: number; conflicts: number; notices: number }
+export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
+export interface SyncStatus {
+  pending: number; conflicts: number; notices: number;
+  /** the feed that makes sync instant; null when it is not running at all */
+  listener?: SyncListenerHealth | null;
+  listenerWhy?: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null;
+  listenerError?: string | null;
+  signedIn?: boolean;
+}
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
 export interface SyncDropped {

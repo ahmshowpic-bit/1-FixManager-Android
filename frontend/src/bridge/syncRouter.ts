@@ -11,7 +11,7 @@ import { applyRemote } from '../../../backend/src/core/sync/firestore';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
-import { exchangeOnce, exchangeOverQueue, ensureQueueClient, type SyncPlatform } from '../lib/syncExchange';
+import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, type SyncPlatform } from '../lib/syncExchange';
 import { queueIdToken } from '../lib/firebaseAuth';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
@@ -53,22 +53,48 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    * goes, and a resumed watch catches up from the cursor in one read.
    */
   let watch: QueueListener | null = null;
+  /** Why there is no listener, in a word the card can turn into his language. Null when there is one. */
+  let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
     if (watch?.running()) return true;
     const cfg = loadFirestoreConfig();
-    if (!cfg) return false;                          // no config: the run-on-open path is all there is
+    if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: the run-on-open path is all there is
     const client = await ensureQueueClient();
-    if (!client) return false;
+    if (!client) { watchWhy = 'no-session'; return false; }
     const peers = (await client.devices()).filter((d) => d !== mine);
-    // A real listener, billed only when a document changes. No signed-in session (or the SDK cannot attach): the run-on-open
-    // path carries it, silently, and he clicks nothing.
-    watch = await listenQueue({ config: cfg, db, device: mine, peers, idToken: queueIdToken() }).catch(() => null);
+    const token = queueIdToken();
+    if (!token) { watchWhy = 'no-token'; return false; }
+    // A real listener, billed only when a document changes. When the SDK cannot attach, the reason is kept: a dead listener
+    // must never look alive on the card again.
+    watch = await listenQueue({ config: cfg, db, device: mine, peers, idToken: token })
+      .catch((e: unknown) => { watchWhy = 'sdk'; lastWatchError = String((e as Error)?.message ?? e).slice(0, 160); return null; });
+    if (watch) { watchWhy = null; lastWatchError = null; }
     return watch !== null;
   };
   const stopWatch = (): void => { void watch?.stop(); watch = null; };
+  let lastWatchError: string | null = null;
+  /**
+   * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
+   * before anything has tried to watch, and "not started yet" is not an answer he can act on.
+   */
+  const whyNoListener = (): typeof watchWhy => {
+    if (watch?.running()) return null;
+    if (!loadFirestoreConfig()) return 'no-config';
+    if (!hasQueueSession()) return 'no-session';
+    if (!queueIdToken()) return 'no-token';
+    return watchWhy ?? null;
+  };
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
-    res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) + await suspectCount(db) } });
+    res.json({ success: true, data: {
+      pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      dropped: await droppedCount(db) + await suspectCount(db),
+      // the listener, so a dead feed can never look alive: state, how many changes it delivered, and why it stopped
+      listener: watch?.health() ?? null,
+      listenerWhy: whyNoListener(),
+      listenerError: lastWatchError,
+      signedIn: hasQueueSession(),
+    } });
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
