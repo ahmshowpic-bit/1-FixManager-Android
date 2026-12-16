@@ -16,6 +16,9 @@ import { setQueueSession } from './syncExchange';
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
+/** The consent's id_token, kept beside the session: the listener signs in with it, and it is the only way in. */
+let idToken: string | null = null;
+export const queueIdToken = (): string | null => idToken;
 
 const appFor = (cfg: FirestoreConfig): FirebaseApp => {
   if (app) return app;
@@ -36,12 +39,14 @@ export async function signInQueueWithGoogle(cfg: FirestoreConfig, accessToken: s
   const result = await signInWithCredential(auth, cred);
   const client = createFirestoreClient(cfg);
   const token = await result.user.getIdToken();
+  idToken = token;
   client.useToken(token, result.user.uid);
   setQueueSession(client);
   // the SDK refreshes the token by itself; the queue client must follow it or the exchange starts failing quietly
   onIdTokenChanged(auth, async (u) => {
-    if (!u) { setQueueSession(null); return; }
-    client.useToken(await u.getIdToken(), u.uid);
+    if (!u) { idToken = null; setQueueSession(null); return; }
+    idToken = await u.getIdToken();
+    client.useToken(idToken, u.uid);
     setQueueSession(client);
   });
   return { ok: true, uid: result.user.uid };
@@ -50,5 +55,6 @@ export async function signInQueueWithGoogle(cfg: FirestoreConfig, accessToken: s
 /** Signing out turns the queue off; the app keeps working locally, exactly as it did before signing in. */
 export async function signOutQueue(): Promise<void> {
   if (auth) await signOut(auth).catch(() => undefined);
+  idToken = null;
   setQueueSession(null);
 }

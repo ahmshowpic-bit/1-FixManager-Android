@@ -10,7 +10,7 @@
  * The plain reads and writes stay on the REST client. This file is only the feed.
  */
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, signInWithEmailAndPassword } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import {
   getFirestore, collection, doc, getDoc, onSnapshot, orderBy, query, startAt, where,
   type DocumentChange, type QuerySnapshot, type Unsubscribe,
@@ -43,25 +43,28 @@ function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
 }
 
 /**
- * Watch one device's queue while the program is open. Throws when there is no config or no shop account — the caller then
- * keeps the run-on-open path and says nothing to him.
+ * Watch one device's queue while the program is open. Throws when there is no signed-in session — the caller then keeps the
+ * run-on-open path and says nothing to him.
  */
 export async function listenQueue(a: {
   config: FirestoreConfig;
   db: ADb;
   device: string;
   peers: string[];
+  /** the id_token from the Google consent. It is the only way in: no account password exists in a build. */
+  idToken?: string | null;
   onApplied?: (n: number) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
-  if (!cfg.email || !cfg.password) throw new Error('no shop account in the config');
+  if (!a.idToken) throw new Error('no signed-in session: link the Google account first');
   const app: FirebaseApp = initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
     const auth = getAuth(app);
-    const cred = await signInWithEmailAndPassword(auth, cfg.email, cfg.password);
+    // one consent already happened: the id_token from it signs the queue in, and there is no other way in
+    const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken));
     const fs = getFirestore(app);
     const shop = cred.user.uid;
     for (const peer of a.peers) {

@@ -1,6 +1,5 @@
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { syncOnce, type SyncSummary } from '../../../backend/src/core/sync/transport';
-import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { createFirestoreClient } from '../../../backend/src/core/sync/firestoreClient';
 import { firestoreExchange } from '../../../backend/src/core/sync/firestore';
 import { drivePacketStore } from './driveSync';
@@ -32,13 +31,8 @@ export function setQueueSession(client: ReturnType<typeof createFirestoreClient>
  */
 export async function ensureQueueClient(): Promise<ReturnType<typeof createFirestoreClient> | null> {
   if (session) return session;
-  const cfg = loadFirestoreConfig();
-  if (!cfg) return null;
-  if (!cfg.email || !cfg.password) return null;
-  const client = createFirestoreClient(cfg);
-  await client.signIn(cfg.email, cfg.password);
-  session = client;
-  return client;
+  // no session means no queue: a config can no longer sign the app in by itself, and no password exists in a build
+  return session;
 }
 
 export const hasQueueSession = (): boolean => session !== null;

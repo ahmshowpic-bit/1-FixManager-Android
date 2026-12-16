@@ -28,10 +28,19 @@ const open = (n: string) => { const o = openDatabase({ path: path.join(tmp, n), 
 const ph = open('ph.db'); const pc = open('pc.db');
 const fake = await fakeFirestore();
 const pcClient = createFirestoreClient({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url });
-await pcClient.signIn('s@e.test', 'pw');
+await pcClient.useToken('owner', 'emulator-shop');
 
-// the build's injected config: the shop project, and the shop account for this pair
-process.env.FM_FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url, email: 's@e.test', password: 'pw' });
+// the build's injected config: the shop project, and nothing else — a config carries no account and no password
+process.env.FM_FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url });
+
+// the rule that replaced the account: a config alone opens nothing. Without a session the queue is not used at all.
+const noSession = await exchangeOverQueue(ph.adb, 'android');
+check('a config alone does not open the queue', noSession === null, JSON.stringify(noSession));
+
+// the sign-in screen's client: a token from the Google consent, and the only way in
+const phClient = createFirestoreClient({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url });
+phClient.useToken('owner', 'emulator-shop');
+setQueueSession(phClient);
 
 // the phone's own bridge, exactly what the settings screen calls
 const router = new MiniRouter();

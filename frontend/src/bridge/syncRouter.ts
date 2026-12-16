@@ -12,6 +12,7 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, exchangeOverQueue, ensureQueueClient, type SyncPlatform } from '../lib/syncExchange';
+import { queueIdToken } from '../lib/firebaseAuth';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
@@ -59,9 +60,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const client = await ensureQueueClient();
     if (!client) return false;
     const peers = (await client.devices()).filter((d) => d !== mine);
-    // A real listener, billed only when a document changes. No shop account in the config (or the SDK cannot attach): the
-    // run-on-open path carries it, silently, and he clicks nothing.
-    watch = await listenQueue({ config: cfg, db, device: mine, peers }).catch(() => null);
+    // A real listener, billed only when a document changes. No signed-in session (or the SDK cannot attach): the run-on-open
+    // path carries it, silently, and he clicks nothing.
+    watch = await listenQueue({ config: cfg, db, device: mine, peers, idToken: queueIdToken() }).catch(() => null);
     return watch !== null;
   };
   const stopWatch = (): void => { void watch?.stop(); watch = null; };
