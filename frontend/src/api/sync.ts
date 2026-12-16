@@ -42,6 +42,8 @@ export interface SyncConflict {
 export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
+  /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
+  watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,
   recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,

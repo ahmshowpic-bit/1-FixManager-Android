@@ -16,7 +16,7 @@ import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { MiniRouter, dispatch } from '../backend/src/bridge/miniexpress';
 import { createErrorHandler } from '../backend/src/core/errors/errorHandler';
 import { createSyncRouter } from '../frontend/src/bridge/syncRouter';
-import { exchangeOverQueue, type SyncPlatform } from '../frontend/src/lib/syncExchange';
+import { exchangeOverQueue, setQueueSession, type SyncPlatform } from '../frontend/src/lib/syncExchange';
 import { fakeFirestore } from './firestore-fake';
 
 let pass = 0, fail = 0;
@@ -63,10 +63,15 @@ await run();
 check('a second change from the computer arrives too',
   (ph.db.prepare("SELECT COUNT(*) AS n FROM categories WHERE name = 'قسم من الكومبيوتر'").get() as { n: number }).n === 1);
 
-// no config: the queue is not used, so the phone falls back to Drive exactly as before
+// a session from the sign-in screen keeps the queue working even with no config file on the device
 delete process.env.FM_FIREBASE_CONFIG;
+const withSession = await exchangeOverQueue(ph.adb, 'android');
+check('a signed-in session alone is enough: the queue still runs', withSession !== null, JSON.stringify(withSession));
+
+// and with neither a config nor a session the phone falls back to Drive exactly as before
+setQueueSession(null);
 const fallback = await exchangeOverQueue(ph.adb, 'android');
-check('with no config the queue is not used at all', fallback === null);
+check('with no config and no session the queue is not used at all', fallback === null);
 
 await fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);

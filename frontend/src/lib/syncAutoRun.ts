@@ -18,10 +18,24 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   if (inFlight) return inFlight;
   if (ran) return Promise.resolve(last);
   ran = true;
+  watchWithTheApp();
   inFlight = syncApi
     .run()
     .then((r) => { last = r; lastError = null; return r; })
     .catch((e: unknown) => { lastError = e instanceof Error ? e.message : 'تعذّرت المزامنة مع الكومبيوتر'; return null; })
     .finally(() => { inFlight = null; });
   return inFlight;
+}
+
+let watching = false;
+/**
+ * The queue is watched only while the app is in front. Going to the background stops it (battery and data on a shop phone);
+ * coming back starts it again and catches up from the cursor in one read, so nothing is missed and nothing is re-applied.
+ */
+export function watchWithTheApp(): void {
+  if (watching || typeof document === 'undefined') return;
+  watching = true;
+  const sync = (on: boolean): void => { void syncApi.watch(on).catch(() => undefined); };
+  document.addEventListener('visibilitychange', () => sync(!document.hidden));
+  sync(!document.hidden);
 }

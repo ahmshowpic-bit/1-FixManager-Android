@@ -67,8 +67,12 @@ const fromFs = (v: FsValue | undefined): string | number | boolean | null => {
   return null;
 };
 
+const changeName = (device: string, instance: string, seq: number): string => `${device}_${instance}_${String(seq).padStart(12, '0')}`;
 const docName = (base: string, shopId: string, device: string, instance: string, seq: number): string =>
-  `${base}/shops/${shopId}/changes/${device}_${instance}_${String(seq).padStart(12, '0')}`;
+  `${base}/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
+/** The full resource name a cursor points at (it need not exist: a cursor is a position). */
+const namePath = (shopId: string, device: string, instance: string, seq: number): string =>
+  `projects/_/databases/(default)/documents/shops/${shopId}/changes/${changeName(device, instance, seq)}`;
 
 export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl?: FetchLike } = {}): FirestoreClient & { signIn(email: string, password: string): Promise<void>; token(): string } {
   const doFetch = (opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike));
@@ -117,15 +121,16 @@ export function createFirestoreClient(target: FirestoreTarget, opts: { fetchImpl
       // a structured query, so one journal is read in order and only what is new: device == X and instance == I and seq > cursor
       const filters: unknown[] = [
         { fieldFilter: { field: { fieldPath: 'device' }, op: 'EQUAL', value: { stringValue: device } } },
-        { fieldFilter: { field: { fieldPath: 'seq' }, op: 'GREATER_THAN', value: { integerValue: String(after ?? 0) } } },
       ];
       // an older peer's documents carry no instance; reading them is the behaviour from before the journal had an identity
       if (instance !== null) filters.push({ fieldFilter: { field: { fieldPath: 'instance' }, op: 'EQUAL', value: { stringValue: instance } } });
+      const startAt = instance === null ? undefined : { values: [{ referenceValue: namePath(this.shopId(), device, instance, (after ?? 0) + 1) }] };
       const query = {
         structuredQuery: {
           from: [{ collectionId: 'changes' }],
           where: { compositeFilter: { op: 'AND', filters } },
-          orderBy: [{ field: { fieldPath: 'seq' }, direction: 'ASCENDING' }],
+          orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+          ...(startAt ? { startAt } : {}),
           limit,
         },
       };

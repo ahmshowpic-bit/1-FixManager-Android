@@ -10,7 +10,8 @@ import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
-import { exchangeOnce, exchangeOverQueue, type SyncPlatform } from '../lib/syncExchange';
+import { exchangeOnce, exchangeOverQueue, ensureQueueClient, type SyncPlatform } from '../lib/syncExchange';
+import { watchQueue, type QueueWatch } from '../../../backend/src/core/sync/watch';
 import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -43,6 +44,19 @@ export interface PaymentWriter {
 
 export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter): MiniRouter {
   const r = new MiniRouter();
+  /**
+   * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
+   * goes, and a resumed watch catches up from the cursor in one read.
+   */
+  let watch: QueueWatch | null = null;
+  const startWatch = async (): Promise<boolean> => {
+    if (watch?.running()) return true;
+    const client = await ensureQueueClient();
+    if (!client) return false;                       // no config or no session: the run-on-open path is all there is
+    watch = watchQueue(db, client, mine);
+    return true;
+  };
+  const stopWatch = (): void => { watch?.stop(); watch = null; };
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: { pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db), dropped: await droppedCount(db) + await suspectCount(db) } });
@@ -55,6 +69,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       // of the two is missing. Not a second switch in a file — the transport follows what the build actually has.
       const queued = await exchangeOverQueue(db, mine);
       if (queued) {
+        void startWatch();                            // now that the queue works, keep it watched while the app is open
         res.json({
           success: true,
           data: {
@@ -96,6 +111,15 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         skipped: applied ? applied.skipped : [],
       },
     });
+  });
+
+  /** The app came to the front (start watching, and catch up from the cursor) or went to the background (stop). */
+  r.post('/watch', async (req: MiniRequest, res: MiniResponse) => {
+    const b = bodyOf(req);
+    if (b.on === false) { stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
+    const started = await startWatch();
+    if (started && watch) await watch.tick();         // a resume is a catch-up, not a wait for the next tick
+    res.json({ success: true, data: { watching: started } });
   });
 
   /** What moved between the phone and the computer lately, newest first: "is sync actually working?" */

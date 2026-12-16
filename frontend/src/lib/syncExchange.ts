@@ -26,6 +26,21 @@ export function setQueueSession(client: ReturnType<typeof createFirestoreClient>
   session = client;
 }
 
+/**
+ * The signed-in client to use for the queue, or null when this build has no config and no session. One client is shared by
+ * the exchange and by the watch, so the app signs in once.
+ */
+export async function ensureQueueClient(): Promise<ReturnType<typeof createFirestoreClient> | null> {
+  if (session) return session;
+  const cfg = loadFirestoreConfig();
+  if (!cfg) return null;
+  if (!cfg.email || !cfg.password) return null;
+  const client = createFirestoreClient(cfg);
+  await client.signIn(cfg.email, cfg.password);
+  session = client;
+  return client;
+}
+
 export const hasQueueSession = (): boolean => session !== null;
 
 /**
@@ -34,15 +49,8 @@ export const hasQueueSession = (): boolean => session !== null;
  * queue is used; if either is missing, this returns null and the caller falls back to Drive.
  */
 export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ sent: number; received: number; questions: number } | null> {
-  const cfg = loadFirestoreConfig();
-  if (!cfg) return null;
-  // a session from the sign-in screen wins; a build whose config carries the shop account signs in with it
-  let client = session;
-  if (!client) {
-    if (!cfg.email || !cfg.password) return null;
-    client = createFirestoreClient(cfg);
-    await client.signIn(cfg.email, cfg.password);
-  }
+  const client = await ensureQueueClient();
+  if (!client) return null;
   const summary = await firestoreExchange(db, client, mine);
   return { sent: summary.sent, received: summary.received, questions: summary.applied?.conflicts.length ?? 0 };
 }
