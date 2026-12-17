@@ -13,6 +13,7 @@ import { lastSyncAt, lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
 import { syncRunLine } from '@/lib/syncRunLine';
 import { linkGoogleAccount } from '@/lib/linkAccount';
 import { signOutQueue } from '@/lib/firebaseAuth';
+import { runPending } from '@/lib/pendingAction';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -117,26 +118,28 @@ export function SyncCard() {
    * anything was signed in, and that is why it could say «تم ربط» while this card still said «مش مربوط».
    */
   const linkNow = async (): Promise<void> => {
-    setLinking(true);
-    try {
-      const r = await linkGoogleAccount();
-      toast.success(`تم ربط حساب Google. المزامنة شغالة. (${r.uid.slice(0, 6)})`);
-      await qc.invalidateQueries({ queryKey: ['sync'] });
-      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
-    } catch (e) {
-      const m = (e as Error)?.message ?? '';
-      if (m === 'cancelled') toast('اتلغى الربط. تقدر تجرب تاني في أي وقت.');
-      else toast.error(`ما قدرناش نربط الحساب. ${m}`);
-    } finally { setLinking(false); }
+    // The pending flag comes down when the LINK returns, not when the refresh does: it was left on «جارٍ الربط…» after a
+    // link that had already succeeded, because the refetch it awaited had not settled (lib/pendingAction).
+    await runPending(setLinking, async () => {
+      try {
+        const r = await linkGoogleAccount();
+        toast.success(`تم ربط حساب Google. المزامنة شغالة. (${r.uid.slice(0, 6)})`);
+      } catch (e) {
+        const m = (e as Error)?.message ?? '';
+        if (m === 'cancelled') toast('اتلغى الربط. تقدر تجرب تاني في أي وقت.');
+        else toast.error(`ما قدرناش نربط الحساب. ${m}`);
+      }
+    }, () => {
+      void qc.invalidateQueries({ queryKey: ['sync'] });
+      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    });
   };
 
   const signOut = async (): Promise<void> => {
-    setLinking(true);
-    try {
+    await runPending(setLinking, async () => {
       await signOutQueue();
       toast.success('تم فصل الحساب. البرنامج شغال على الجهاز لوحده.');
-      await qc.invalidateQueries({ queryKey: ['sync', 'status'] });
-    } finally { setLinking(false); }
+    }, () => void qc.invalidateQueries({ queryKey: ['sync', 'status'] }));
   };
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
@@ -144,7 +147,7 @@ export function SyncCard() {
     try {
       await syncApi.resolveNotice(id, choice);
       toast.success(choice === 'deleted-here' ? 'تم شيله من عندك كمان' : 'سبناه زي ما هو');
-      await qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
+      void qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
     } finally {
@@ -157,7 +160,7 @@ export function SyncCard() {
     try {
       await syncApi.restoreDropped(id);
       toast.success('تم تسجيلها دفعة تانية');
-      await qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
+      void qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الدفعة');
     } finally {
@@ -170,7 +173,7 @@ export function SyncCard() {
     try {
       await syncApi.dismissSuspect(id);
       toast.success('تمام، دي دفعتين');
-      await qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
+      void qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
     } finally {
@@ -183,7 +186,7 @@ export function SyncCard() {
     try {
       await syncApi.resolve(c.id, choice);
       toast.success(choice === 'remote' ? 'تم أخذ قيمة الكومبيوتر' : 'تم الاحتفاظ بقيمة الموبايل');
-      await qc.invalidateQueries({ queryKey: key });
+      void qc.invalidateQueries({ queryKey: key });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
     } finally {

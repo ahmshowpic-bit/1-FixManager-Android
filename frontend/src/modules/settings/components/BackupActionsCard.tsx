@@ -8,6 +8,7 @@ import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
 import { SecretStore } from '@/lib/secretStore';
 import { clearBackupPinNeeded } from '@/lib/autoBackup';
 import { takeOnce } from './backupTake';
+import { runPending } from '@/lib/pendingAction';
 
 /**
  * Two buttons, nothing else.
@@ -51,7 +52,9 @@ export function BackupActionsCard() {
    * right way on Android 11+, no storage permission, no invisible app-specific folder), and the card then says where it went.
    */
   const take = async (): Promise<void> => {
-    setBusy('backup');
+    // «اعمل نسخة» and «استعادة» hold their pending state the same way the link button does: the flag belongs to the action
+    // (copy, restore), never to a refresh that may not settle.
+    await runPending(() => setBusy('backup'), async () => {
     try {
       const result = await takeOnce({
         storedPin: async () => {
@@ -70,11 +73,12 @@ export function BackupActionsCard() {
       setSavedName(result.saved ? result.name : null);
       if (result.saved) toast.success('النسخة اتحفظت في الملفات كمان.');
     } finally { setBusy(null); }
+    });
   };
 
   const restore = async (): Promise<void> => {
     if (!isBackupPin(pin)) return;
-    setBusy('restore');
+    await runPending(() => setBusy('restore'), async () => {
     try {
       const list = await settingsApi.backups();
       const newest = [...list].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))[0];
@@ -85,6 +89,7 @@ export function BackupActionsCard() {
     } catch (e) {
       toast.error(`تعذّر الاسترجاع. ${(e as Error)?.message ?? ''}`);
     } finally { setBusy(null); }
+    });
   };
 
   return (
