@@ -11,7 +11,7 @@ import { applyRemote } from '../../../backend/src/core/sync/firestore';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
-import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, type SyncPlatform } from '../lib/syncExchange';
+import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, otherPlatform, type SyncPlatform } from '../lib/syncExchange';
 import { queueIdToken } from '../lib/firebaseAuth';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
@@ -65,7 +65,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // cannot attach on this build (two copies of the Firebase SDK), and this path is proven by the run-on-open exchange.
     watch = startRestFeed({
       drain: async () => {
-        const r = await applyRemote(db, client, mine);
+        const r = await applyRemote(db, client, otherPlatform(mine));   // the OTHER device's journal: `mine` is our own name
         const ins = r.applied ? Object.values(r.applied.inserted).reduce((s, n) => s + n, 0) : 0;
         const upd = r.applied ? Object.values(r.applied.updated).reduce((s, n) => s + n, 0) : 0;
         return ins + upd;
@@ -159,7 +159,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const b = bodyOf(req);
     if (b.on === false) { stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
     const started = await startWatch();
-    if (started) await applyRemote(db, (await ensureQueueClient())!, mine).catch(() => undefined);   // catch up from the cursor
+    if (started) await applyRemote(db, (await ensureQueueClient())!, otherPlatform(mine)).catch(() => undefined);   // catch up from the cursor
     res.json({ success: true, data: { watching: started } });
   });
 
