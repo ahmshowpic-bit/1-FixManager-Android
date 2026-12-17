@@ -189,8 +189,10 @@ export class RepairItemRepository extends ABaseRepository {
                                    WHERE ri.repair_id = ? ORDER BY ri.id`, repairId)));
   }
   async sumTotals(repairId: number): Promise<{ partsTotal: number; partsCost: number }>{
+    // A removed part is not a cost: repair_items keeps a tombstone (047), so the sum has to skip it or a deleted line stays
+    // on the books forever and the repair can be priced and paid against a part it no longer has.
     return mapRow((await this.db.get(`SELECT COALESCE(SUM(quantity*price_at_time),0) AS parts_total, COALESCE(SUM(quantity*cost_at_time),0) AS parts_cost
-                             FROM repair_items WHERE repair_id = ?`, repairId)));
+                             FROM repair_items WHERE repair_id = ? AND deleted_at IS NULL`, repairId)));
   }
 }
 
