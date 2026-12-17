@@ -2,6 +2,7 @@ import type { ADb } from '../../../backend/src/core/database/adb';
 import { syncOnce, type SyncSummary } from '../../../backend/src/core/sync/transport';
 import { createFirestoreClient } from '../../../backend/src/core/sync/firestoreClient';
 import { dedupeLedger } from '../../../backend/src/core/sync/compare';
+import { writeSyncDiagnostic } from './syncDiagnostic';
 import { firestoreExchange } from '../../../backend/src/core/sync/firestore';
 import { drivePacketStore } from './driveSync';
 
@@ -58,5 +59,11 @@ export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ 
                   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
       JSON.stringify({ removed: cleaned.rowsBefore - cleaned.rowsAfter, at: new Date().toISOString(), groups: cleaned.groups.length }));
   }
+  // the diagnostic file, written by the app itself after every exchange: the only way to see two devices' tables side by side
+  // without him pressing anything. It never breaks the exchange (the writer swallows its own failures).
+  try {
+    const { pendingCount } = await import('../../../backend/src/core/database/changeLog');
+    await writeSyncDiagnostic({ db, device: mine, money: null, sent: summary.sent, received: summary.received, pending: await pendingCount(db) });
+  } catch { /* diagnostics are never allowed to stop sync */ }
   return { sent: summary.sent, received: summary.received, questions: summary.applied?.conflicts.length ?? 0, failed: summary.failed.length };
 }
