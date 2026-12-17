@@ -11,6 +11,15 @@ export interface SyncRunResult {
 export interface SyncRecent {
   key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
 }
+/** «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows. */
+export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
+export interface SyncCompare {
+  device: string; at: string; month: string;
+  money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
+  tables: SyncCompareTable[];
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+}
+
 export interface SyncDuplicate {
   id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;
   score: 'exact' | 'close'; at: string;
@@ -49,6 +58,8 @@ export interface SyncConflict {
 /** The exchange with the computer (phone build only: the router lives in the Android bridge). */
 export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
+  compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,

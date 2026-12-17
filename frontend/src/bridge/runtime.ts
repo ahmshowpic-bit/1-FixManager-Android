@@ -118,7 +118,13 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   api.use('/settings', container.staffGuard as never);
   api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter, platform.safetyCopies) as never);
   // The exchange with the computer: its own small router, so nothing in the container has to know about it.
-  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }) as never);
+  // The comparison reads the SAME five numbers the home screen shows, from the same service: a comparison that computed them
+  // its own way would be a third opinion, and the whole point is to agree with the card.
+  const compareMoney = async (month?: string) => {
+    const d = await container.services.reports.dashboard(new Date(), month);
+    return { profit: d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
+  };
+  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }, compareMoney) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);

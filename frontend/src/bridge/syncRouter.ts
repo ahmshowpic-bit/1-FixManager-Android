@@ -8,6 +8,7 @@ import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { applyRemote, publishPending } from '../../../backend/src/core/sync/firestore';
+import { tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
@@ -46,7 +47,11 @@ export interface PaymentWriter {
   add(repairId: number, a: { amount: number; note: string | null; paidAt: string }): Promise<unknown> | unknown;
 }
 
-export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter): MiniRouter {
+export interface CompareMoneySource {
+  (month?: string): Promise<{ profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number }>;
+}
+
+export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, money?: CompareMoneySource): MiniRouter {
   const r = new MiniRouter();
   /**
    * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
@@ -89,10 +94,16 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (!loadFirestoreConfig()) return 'no-config';
     if (!hasQueueSession()) return 'no-session';
     if (!queueIdToken()) return 'no-token';
-    return watchWhy ?? null;
+    // The reason an EARLIER attempt failed is not the state now. A session that arrived after that attempt (an upgrade
+    // restoring it, a link completing) used to leave «الحساب مش مربوط» on the card next to «مربوط بحساب Google» — the two
+    // surfaces disagreed because one read a stale string. Only the SDK's own refusal is worth keeping.
+    return watchWhy === 'sdk' ? 'sdk' : null;
   };
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
+    // The feed starts itself the moment the pieces are there. The card polls this route, so a session restored after an
+    // upgrade (or a link that completed a second ago) brings the feed up within one poll, with nothing pressed.
+    if (!watch?.running() && hasQueueSession() && queueIdToken()) void startWatch().catch(() => undefined);
     res.json({ success: true, data: {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
@@ -101,6 +112,28 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: hasQueueSession(),
+    } });
+  });
+
+  /**
+   * «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows.
+   *
+   * He read two different sets of money off his two screens and nothing could tell him which table was short. This is that
+   * answer: every table the exchange carries with its row count, how many of those are tombstones, and how many rows say the
+   * same thing twice — the last one being what separates «never arrived» from «arrived twice».
+   */
+  r.get('/compare', async (_req: MiniRequest, res: MiniResponse) => {
+    const month = String((_req.query as Record<string, string> | undefined)?.month ?? '');
+    const tables = await tableCounts(db);
+    const queue = {
+      pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      dropped: await droppedCount(db) + await suspectCount(db),
+      rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
+    };
+    const money = money ? await money(month || undefined).catch(() => null) : null;
+    res.json({ success: true, data: {
+      device: mine, at: new Date().toISOString(), month: month || 'current', tables, queue,
+      money: money ?? { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
     } });
   });
 
