@@ -37,6 +37,7 @@ run('../tests-android/bootstrap-guard-proof.ts', root + 'backend');
 run('../tests-android/replace-phone-proof.ts', root + 'backend');
 run('../tests-android/pairing-deadlock-proof.ts', root + 'backend');
 run('../tests-android/pairing-loop-proof.ts', root + 'backend');
+run('../tests-android/bootstrap-stall-proof.ts', root + 'backend');
 run('../tests-android/ledger-dedupe-proof.ts', root + 'backend');
 run('../tests-android/sync-session-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');

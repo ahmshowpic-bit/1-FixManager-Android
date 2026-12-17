@@ -71,9 +71,15 @@ export interface BootstrapStatus {
   canReplace: boolean;
   /** phone only: visible-first transfer sections with done/current/pending, once a manifest is known */
   sections: BootstrapSectionProgress[];
+  /** transfer in flight but no chunk/state progress for over 90s: the card says so and offers retry */
+  stalled: boolean;
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
+/** No chunk/state progress for this long while bootstrapping = stalled, said out loud on the card. */
+export const STALL_MS = 90_000;
+const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
+const PROGRESS_SIG_KEY = 'sync_bootstrap_progress_sig';
 const nowIso = (): string => new Date().toISOString();
 
 const setting = async (db: ADb, key: string): Promise<string | null> =>
@@ -83,6 +89,20 @@ const putSetting = async (db: ADb, key: string, value: string): Promise<void> =>
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`, key, value);
 };
 const dropSetting = async (db: ADb, key: string): Promise<void> => { await db.run('DELETE FROM settings WHERE key = ?', key); };
+
+/** Record transfer progress; the timestamp moves only when the signature changes, so a
+ *  waiting-manifest loop cannot keep itself looking fresh forever. */
+async function noteProgress(db: ADb, signature: string): Promise<void> {
+  if ((await setting(db, PROGRESS_SIG_KEY)) === signature) return;
+  await putSetting(db, PROGRESS_SIG_KEY, signature);
+  await putSetting(db, PROGRESS_AT_KEY, nowIso());
+}
+/** Drop a previous generation's progress so no card renders it beside a new state. */
+export async function clearTransferProgress(db: ADb): Promise<void> {
+  for (const key of ['sync_bootstrap_sections', 'sync_bootstrap_applied_rows',
+    'sync_bootstrap_chunks_total', PROGRESS_SIG_KEY]) await dropSetting(db, key);
+  await putSetting(db, PROGRESS_AT_KEY, nowIso());
+}
 
 export async function linkedShopId(db: ADb): Promise<string | null> {
   return await setting(db, 'sync_shop_id');
@@ -110,9 +130,14 @@ async function setLocal(db: ADb, patch: Partial<LocalRow>): Promise<void> {
 
 export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
   const local = await localBootstrap(db);
-  const chunksDone = local.generation
+  const appliedChunks = local.generation
     ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
     : 0;
+  // One source of truth: on the computer chunksDone is what the PHONE confirmed it
+  // received (meta/progress, mirrored by refreshPhoneProgress), not what was uploaded.
+  const chunksDone = role === 'pc'
+    ? Number(await setting(db, 'sync_bootstrap_chunks_done') ?? 0) || 0
+    : appliedChunks;
   const chunksTotal = Number(await setting(db, 'sync_bootstrap_chunks_total') ?? 0) || 0;
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
@@ -124,9 +149,12 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   const snapshotPartial = role === 'android' && phoneHasData
     ? await snapshotDerivedOnly(db).catch(() => false)
     : false;
+  const progressAt = await setting(db, PROGRESS_AT_KEY);
+  const stalled = (local.state === 'bootstrapping' || local.state === 'verifying')
+    && !!progressAt && Date.now() - Date.parse(progressAt) > STALL_MS;
   return {
     state: local.state, generation: local.generation, detail: local.detail,
-    chunksDone, chunksTotal,
+    chunksDone, chunksTotal, stalled,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
@@ -134,7 +162,11 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     canReplace: phoneHasData && !snapshotPartial
       && ['unpaired', 'verify-failed', 'fenced'].includes(local.state)
       && replaceAllowed(local.state, chunksDone),
-    sections: await storedSectionProgress(db),
+    // Section progress belongs to a transfer in flight only. Rendering a previous
+    // generation's sections beside a verify-failed refusal is the flip-flop the owner
+    // saw live (receiving… / phone-has-data, alternating on every poll).
+    sections: (local.state === 'bootstrapping' || local.state === 'verifying' || local.state === 'verified')
+      ? await storedSectionProgress(db) : [],
   };
 }
 
@@ -283,6 +315,7 @@ export async function submitPairingRequest(
   await phoneClient.patchDoc(`pairingRequests/${phoneUid}`, {
     code: code.trim(), instance, device: 'android', at: nowIso(), state: 'pending', approvedGeneration: 0,
   });
+  await clearTransferProgress(db);
   await setLocal(db, { state: 'pairing', device_uid: phoneUid, detail: null });
 }
 
@@ -533,6 +566,10 @@ export async function publishBootstrap(
   }
 
   for (const chunk of chunks) {
+    // A republish after a hang/restart mid-upload must not re-send chunks already there:
+    // same id + same digest = already uploaded, skip it and get the manifest written.
+    const existing = await pcClient.getDoc(`bootstrap/${generation}/chunks/${chunk.id}`).catch(() => null);
+    if (existing && String(existing.fields.digest ?? '') === chunk.digest) continue;
     await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
       generation, index: Number(chunk.id.slice(1)), body: chunk.body, digest: chunk.digest, rows: chunk.rows,
     });
@@ -575,9 +612,15 @@ export async function readManifest(client: FirestoreClient, generation: number):
 const VERIFIED_GENERATION_KEY = 'sync_bootstrap_verified_generation';
 
 export async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
+  const verifiedGen = Number(await setting(db, VERIFIED_GENERATION_KEY) ?? 0) || 0;
+  const local = await localBootstrap(db);
+  // A phone verified under an OLDER generation and re-paired by the owner (code shown on
+  // the PC, typed here) holds the previous snapshot, not un-synced owner work: the new
+  // snapshot replaces it. Refusing phone-has-data there deadlocked the live re-pair.
+  if (verifiedGen > 0 && local.generation > verifiedGen) return true;
   const markers = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk'))?.n ?? 0;
   if (markers === 0) return false;
-  return !(await setting(db, VERIFIED_GENERATION_KEY));
+  return verifiedGen === 0;
 }
 
 /**
@@ -766,6 +809,12 @@ export async function downloadBootstrap(
   const generation = local.generation;
   const manifest = generation ? await readManifest(phoneClient, generation) : null;
   if (!manifest) {
+    // The manifest is written last: chunks may already be uploaded, but nothing is
+    // receivable until it lands. Record the wait (state + progress signature) so the
+    // card can tell a fresh wait from a stall instead of showing stale totals forever.
+    await setLocal(db, { state: 'bootstrapping', detail: 'waiting-manifest' });
+    await noteProgress(db, `${generation}:waiting-manifest`);
+    await writeBootstrapProgress(phoneClient, generation, phoneUid, 0, 0, [], 'waiting-manifest');
     return { state: 'bootstrapping', detail: 'waiting-manifest', chunksDone: 0, chunksTotal: 0 };
   }
   await putSetting(db, 'sync_bootstrap_chunks_total', String(manifest.chunks.length));
@@ -779,6 +828,7 @@ export async function downloadBootstrap(
       // Snapshot-derived partial data is the exception: it came from the computer, the phone was
       // read-only while it arrived, and refusing it loops the owner through replace forever —
       // wipe it below and restart this generation clean.
+      await clearTransferProgress(db);
       await setLocal(db, { state: 'verify-failed', detail: 'phone-has-data' });
       return { state: 'verify-failed', detail: 'phone-has-data', chunksDone: 0, chunksTotal: manifest.chunks.length };
     }
@@ -803,7 +853,10 @@ export async function downloadBootstrap(
     ? [...manifest.chunks].sort((a, b) => sectionRank(a) - sectionRank(b) || a.id.localeCompare(b.id))
     : manifest.chunks;
   const appliedRows = applied.size === 0 ? {} : await storedAppliedRows(db);
-  await updateSectionProgress(db, manifest, appliedRows);
+  const initialSections = await updateSectionProgress(db, manifest, appliedRows);
+  await noteProgress(db, `${generation}:chunks:${applied.size}`);
+  await writeBootstrapProgress(phoneClient, generation, phoneUid,
+    applied.size, manifest.chunks.length, initialSections, 'bootstrapping');
 
   let doneThisRun = 0;
   for (const chunk of orderedChunks) {
@@ -815,6 +868,7 @@ export async function downloadBootstrap(
     const doc = await phoneClient.getDoc(`bootstrap/${generation}/chunks/${chunk.id}`);
     if (!doc) {
       await setLocal(db, { state: 'bootstrapping', detail: 'waiting-chunk' });
+      await noteProgress(db, `${generation}:waiting-chunk:${applied.size}`);
       return { state: 'bootstrapping', detail: 'waiting-chunk', chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
     const body = String(doc.fields.body ?? '');
@@ -836,7 +890,10 @@ export async function downloadBootstrap(
     applied.add(chunk.id);
     doneThisRun += 1;
     for (const entry of entries) appliedRows[entry.tbl] = (appliedRows[entry.tbl] ?? 0) + 1;
-    await updateSectionProgress(db, manifest, appliedRows);
+    const sectionsNow = await updateSectionProgress(db, manifest, appliedRows);
+    await noteProgress(db, `${generation}:chunks:${applied.size}`);
+    await writeBootstrapProgress(phoneClient, generation, phoneUid,
+      applied.size, manifest.chunks.length, sectionsNow, 'bootstrapping');
   }
 
   await setLocal(db, { state: 'verifying', detail: null });
@@ -878,9 +935,57 @@ export async function downloadBootstrap(
     });
   });
   await putSetting(db, VERIFIED_GENERATION_KEY, String(generation));
+  await noteProgress(db, `${generation}:verified`);
+  await writeBootstrapProgress(phoneClient, generation, phoneUid,
+    applied.size, manifest.chunks.length,
+    BOOTSTRAP_SECTIONS.map((s) => ({ key: s.key, label: s.label, state: 'done' as const })), 'verified');
   await updateSectionProgress(db, manifest,
     Object.fromEntries(MERGE_ORDER.map((tbl) => [tbl, manifest.tables[tbl]?.count ?? 0])));
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+}
+
+/**
+ * One source of truth for both progress bars (owner requirement): the PHONE writes what it
+ * has actually received/applied to bootstrap/{generation}/meta/progress after every chunk,
+ * and the computer's card reads that document — never its own staged/uploaded counts, which
+ * ran ahead of the phone (sections "sent" on the PC while the phone still showed 0 of 2,
+ * because the manifest is written last). Same chunksDone/chunksTotal/sections on both.
+ */
+export async function writeBootstrapProgress(
+  client: FirestoreClient, generation: number, phoneUid: string,
+  chunksDone: number, chunksTotal: number, sections: BootstrapSectionProgress[], state: string,
+): Promise<void> {
+  await client.patchDoc(`bootstrap/${generation}/meta/progress`, {
+    generation, phoneUid, chunksDone, chunksTotal,
+    sections: JSON.stringify(sections), state, at: nowIso(),
+  }).catch(() => undefined); // progress reporting must never break the transfer itself
+}
+
+export interface PhoneBootstrapProgress {
+  chunksDone: number; chunksTotal: number; sections: BootstrapSectionProgress[]; state: string;
+}
+export async function readBootstrapProgress(
+  client: FirestoreClient, generation: number,
+): Promise<PhoneBootstrapProgress | null> {
+  const doc = await client.getDoc(`bootstrap/${generation}/meta/progress`).catch(() => null);
+  if (!doc || Number(doc.fields.generation ?? 0) !== generation) return null;
+  let sections: BootstrapSectionProgress[] = [];
+  try { sections = JSON.parse(String(doc.fields.sections ?? '[]')) as BootstrapSectionProgress[]; } catch { sections = []; }
+  return {
+    chunksDone: Number(doc.fields.chunksDone ?? 0),
+    chunksTotal: Number(doc.fields.chunksTotal ?? 0),
+    sections: Array.isArray(sections) ? sections : [],
+    state: String(doc.fields.state ?? ''),
+  };
+}
+
+/** Computer side: mirror the phone-confirmed progress into local status storage. */
+export async function refreshPhoneProgress(db: ADb, pcClient: FirestoreClient, generation: number): Promise<void> {
+  const progress = await readBootstrapProgress(pcClient, generation);
+  if (!progress) return;
+  await putSetting(db, 'sync_bootstrap_chunks_done', String(progress.chunksDone));
+  if (progress.chunksTotal > 0) await putSetting(db, 'sync_bootstrap_chunks_total', String(progress.chunksTotal));
+  await putSetting(db, 'sync_bootstrap_sections', JSON.stringify(progress.sections));
 }
 
 /**

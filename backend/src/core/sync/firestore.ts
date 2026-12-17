@@ -31,8 +31,9 @@ import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import {
   advanceBaselinesFromAck, adoptAuthorisedBootstrap, approvePairingIfAny, checkBootstrapAck,
-  downloadBootstrap, localBootstrap, noteAuthorisationCleared,
-  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, writeAck,
+  clearTransferProgress, downloadBootstrap, localBootstrap, noteAuthorisationCleared,
+  pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest,
+  refreshPhoneProgress, writeAck,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
 
@@ -361,7 +362,34 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
     }
     if (local.state === 'pairing') {
       const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid).catch(() => false);
-      if (!approved) return summary({ state: 'pairing' });
+      if (!approved) {
+        const fresh = await localBootstrap(db);
+        return summary({ state: 'pairing', detail: fresh.detail });
+      }
+    }
+    // Reconcile with the control record before downloading anything: the local generation
+    // can be stale (owner re-paired on the PC while this phone sat in verify-failed, PC
+    // updated/restarted mid-bootstrap, made-up code then real code). Downloading the old
+    // generation's manifest — or refusing phone-has-data against it — while the PC
+    // bootstraps a newer generation with its pairing button disabled was the live stall.
+    if (['bootstrapping', 'verifying', 'verify-failed'].includes((await localBootstrap(db)).state)) {
+      const control = await readControl(ctx.client).catch((e: unknown) => {
+        if (e instanceof Error && /403|PERMISSION_DENIED/.test(e.message)) return null;
+        throw e;
+      });
+      const here = await localBootstrap(db);
+      if (!control || control.phoneUid !== ctx.deviceUid || control.phoneState === 'pairing' || control.phoneState === 'none') {
+        await clearTransferProgress(db);
+        await noteAuthorisationCleared(db);
+        return summary({ state: 'pairing', detail: 'awaiting-approval' });
+      }
+      if (control.phoneState === 'bootstrapping' && control.generation !== here.generation) {
+        await clearTransferProgress(db);
+        await db.run('UPDATE sync_state SET instance = ? WHERE id = 1', control.phoneInstance).catch(() => undefined);
+        await db.run(`UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = NULL,
+          peer_uid = ?, peer_instance = ? WHERE id = 1`,
+          control.generation, control.pcUid, control.pcInstance);
+      }
     }
     const afterPairing = await localBootstrap(db);
     if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
@@ -432,6 +460,7 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
       const manifest = await readManifest(ctx.client, control.generation);
       if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
       else await checkBootstrapAck(db, ctx.client);
+      await refreshPhoneProgress(db, ctx.client, control.generation);
       const fresh = await readControl(ctx.client);
       if (fresh) control = fresh;
     }

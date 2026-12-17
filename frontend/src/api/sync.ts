@@ -48,6 +48,8 @@ export interface BootstrapStatus {
   canReplace?: boolean;
   /** visible-first transfer sections: done / current / pending, named for the progress card */
   sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
+  /** transfer in flight but no progress for over 90s: card says so and offers retry */
+  stalled?: boolean;
 }
 /** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
 export interface SyncReviewEntry {

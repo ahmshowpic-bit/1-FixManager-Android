@@ -328,7 +328,10 @@ export function SyncCard() {
       default: return null;
     }
   })();
-  const needsCode = !!boot && ['unpaired', 'pairing', 'fenced', 'verify-failed'].includes(boot.state) && linkedKnown === true;
+  // phone-has-data has ONE action: replace. Showing the code input beside it looped the
+  // owner through code -> refusal -> code; the code returns after replace (unpaired).
+  const needsCode = !!boot && ['unpaired', 'pairing', 'fenced'].includes(boot.state) && linkedKnown === true
+    || (!!boot && boot.state === 'verify-failed' && boot.detail !== 'phone-has-data' && linkedKnown === true);
 
   return (
     <Card className="p-4">
@@ -383,7 +386,7 @@ export function SyncCard() {
                 style={{ width: `${Math.round(bootLine.progress * 100)}%` }} />
             </div>
           ) : null}
-          {boot?.sections?.length && boot.state !== 'verified' ? (
+          {boot?.sections?.length && ['bootstrapping', 'verifying'].includes(boot.state) ? (
             <ul className="mt-2 space-y-1" aria-label="أقسام النقلة واللي باقي منها">
               {boot.sections.map((section) => (
                 <li key={section.key} className="flex items-center gap-2">
@@ -403,6 +406,15 @@ export function SyncCard() {
             </ul>
           ) : null}
           <p className={bootLine.step ? 'mt-2' : undefined}>{bootLine.text}</p>
+          {boot?.stalled ? (
+            <div className="mt-2">
+              <p className="text-warning">النقلة واقفة من شوية ومفيش تقدم جديد وصل. اتأكد إن الكومبيوتر مفتوح وعلى النت، وبعدها دوس إعادة المحاولة.</p>
+              <Button size="sm" variant="outline" className="mt-2" onClick={() => {
+                void syncApi.run().catch(() => undefined)
+                  .finally(() => { void qc.invalidateQueries({ queryKey: key }); });
+              }}>إعادة المحاولة</Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {needsCode ? (
