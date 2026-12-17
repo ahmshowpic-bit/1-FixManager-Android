@@ -12,6 +12,10 @@ export interface SyncRecent {
   key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
 }
 /** «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows. */
+/** Copies of the same money row: identical in every value he would see, written more than once. */
+export interface LedgerDuplicateGroup { tbl: string; ids: number[]; copies: number; total: number; createdAt: string }
+export interface LedgerDuplicateReport { groups: LedgerDuplicateGroup[]; rowsBefore: number; rowsAfter: number; totalBefore: number; totalAfter: number }
+
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
 export interface SyncCompare {
   device: string; at: string; month: string;
@@ -60,6 +64,10 @@ export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
   compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
+  /** what would be removed, and what the money totals are now — this deletes nothing */
+  ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
+  /** the same report after removing every copy but the oldest, and only when he confirmed */
+  removeLedgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'POST', url: '/sync/duplicates/ledger', data: { confirm: true } })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,

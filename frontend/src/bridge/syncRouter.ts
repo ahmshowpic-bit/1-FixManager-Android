@@ -8,7 +8,7 @@ import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { applyRemote, publishPending } from '../../../backend/src/core/sync/firestore';
-import { tableCounts } from '../../../backend/src/core/sync/compare';
+import { dedupeLedger, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
@@ -135,6 +135,17 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       device: mine, at: new Date().toISOString(), month: month || 'current', tables, queue,
       money: figures ?? { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
     } });
+  });
+
+  /** The duplicate money rows, reported only. Nothing is deleted here. */
+  r.get('/duplicates/ledger', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await dedupeLedger(db, false) });
+  });
+  /** …and the deletion, only when he says so: { confirm: true }. Keeps the oldest copy of each group. */
+  r.post('/duplicates/ledger', async (req: MiniRequest, res: MiniResponse) => {
+    const body = (req.body ?? {}) as { confirm?: unknown };
+    if (body.confirm !== true) throw new AppError('VALIDATION_ERROR', 'لازم تأكيد قبل الحذف', 422);
+    res.json({ success: true, data: await dedupeLedger(db, true) });
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
@@ -324,7 +335,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       res.json({ success: true, data: await resolveConflict(db, id, choice) });
     } catch (e) {
       const code = String((e as Error).message);
-      if (code === 'ALREADY_RESOLVED') throw new AppError('VALIDATION_ERROR', 'السؤال ده اتجاوب قبل كده', 422);
+      // «خلص» on a question that is already answered IS answered: it must leave his screen, not answer back with an error.
+      if (code === 'ALREADY_RESOLVED') { res.json({ success: true, data: { resolved: true, already: true } }); return; }
       if (code === 'CONFLICT_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'السؤال ده مش موجود', 422);
       if (code === 'DELIVERED_ELSEWHERE') throw new AppError('CONFLICT', 'الكومبيوتر سلّم الفاتورة ومسجل الفلوس. اختار «خد قيمة الكومبيوتر».', 409);
       if (code === 'DELIVERY_STANDS') throw new AppError('CONFLICT', 'التسليم مش بيترجع. الفاتورة مسلّمة على الكومبيوتر وفلوسها متسجلة.', 409);

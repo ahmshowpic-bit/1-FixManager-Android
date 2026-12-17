@@ -74,3 +74,63 @@ export async function duplicateGroups(db: ADb, tbl: string): Promise<number> {
        GROUP BY ${cols.map((c: string) => JSON.stringify(c)).join(', ')} HAVING COUNT(*) > 1)`);
   return row?.n ?? 0;
 }
+
+/**
+ * Copies of the same money row.
+ *
+ * After one upgrade his phone held the same 2:07 profit row a hundred times, each copy asking its own question. The copies are
+ * identical in every value he would see, so they are one row that was written more than once. This reports them first — the
+ * groups, how many copies each holds, and the totals before and after — and deletes only when it is told to, keeping the
+ * OLDEST copy (lowest id) and never touching a row that differs in any value.
+ */
+export interface DuplicateGroup { tbl: string; ids: number[]; copies: number; total: number; createdAt: string }
+export interface DuplicateReport {
+  groups: DuplicateGroup[];
+  rowsBefore: number;
+  rowsAfter: number;
+  /** the ledger total the money figures are built from, before and after: the two must be what he can check on the other device */
+  totalBefore: number;
+  totalAfter: number;
+}
+
+const LEDGER_TABLES = ['profit_transactions', 'capital_transactions'] as const;
+
+export async function duplicateLedgerGroups(db: ADb): Promise<DuplicateGroup[]> {
+  const out: DuplicateGroup[] = [];
+  for (const tbl of LEDGER_TABLES) {
+    const rows = await db.all<{ id: number; amount: number; kind: string; ref_type: string | null; ref_id: number | null; created_at: string }>(
+      `SELECT id, amount, kind, ref_type, ref_id, created_at FROM ${JSON.stringify(tbl)} ORDER BY id`);
+    const groups = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const key = `${r.amount}|${r.kind}|${r.ref_type ?? ''}|${r.ref_id ?? ''}|${r.created_at}`;
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      out.push({ tbl, ids: list.map((r) => r.id), copies: list.length, total: list.reduce((s, r) => s + r.amount, 0), createdAt: list[0]!.created_at });
+    }
+  }
+  return out;
+}
+
+/** The report, and — only when `remove` is true — the deletion of every copy but the oldest. Idempotent. */
+export async function dedupeLedger(db: ADb, remove: boolean): Promise<DuplicateReport> {
+  const groups = await duplicateLedgerGroups(db);
+  const rowsBefore = await ledgerRowCount(db);
+  const totalBefore = await ledgerTotal(db);
+  if (remove && groups.length) {
+    for (const g of groups) {
+      const keep = Math.min(...g.ids);
+      const drop = g.ids.filter((id) => id !== keep);
+      if (drop.length) await db.run(`DELETE FROM ${JSON.stringify(g.tbl)} WHERE id IN (${drop.map(() => '?').join(',')})`, ...drop);
+    }
+  }
+  return { groups, rowsBefore, rowsAfter: await ledgerRowCount(db), totalBefore, totalAfter: await ledgerTotal(db) };
+}
+
+const ledgerRowCount = async (db: ADb): Promise<number> =>
+  ((await db.get<{ n: number }>('SELECT (SELECT COUNT(*) FROM profit_transactions) + (SELECT COUNT(*) FROM capital_transactions) AS n'))?.n ?? 0);
+const ledgerTotal = async (db: ADb): Promise<number> =>
+  ((await db.get<{ n: number }>('SELECT (SELECT COALESCE(SUM(amount),0) FROM profit_transactions) + (SELECT COALESCE(SUM(amount),0) FROM capital_transactions) AS n'))?.n ?? 0);

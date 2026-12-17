@@ -82,6 +82,10 @@ const subject = (c: SyncConflict): string => {
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  // A question is only drawn when the two sides really disagree on something he would see. The server closes equal ones on
+  // read, but a card already on screen (or a cached page) must not show one even for a moment, so the rule is applied here
+  // too: a refused row keeps its sentence, anything else needs at least one differing field.
+  const questions = (q.data ?? []).filter((c) => c.reason === 'missing-reference' || (c.fields?.length ?? 0) > 0);
   // five seconds while the card is open: the numbers and the listener line move by themselves, as on the computer
   const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
   // «مقارنة الجهازين»: this device's own numbers. He reads the same block on the computer and the two are compared side by
@@ -99,7 +103,7 @@ export function SyncCard() {
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
 
-  const open = (q.data ?? []).filter((c) => !later.includes(c.id));
+  const open = questions.filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
   const runLine = syncRunLine({ last: lastSyncResult(), at: lastSyncAt(), error: errorLine }, formatDateTime);
   /**
@@ -196,8 +200,12 @@ export function SyncCard() {
     setBusy(c.id);
     try {
       await syncApi.resolve(c.id, choice);
+      // it leaves the list now, whatever the server says about it later: an answered question that stays on screen is the
+      // thing that made him press «خلص» twice.
+      setLater((prev) => [...prev, c.id]);
       toast.success(choice === 'remote' ? 'تم أخذ قيمة الكومبيوتر' : 'تم الاحتفاظ بقيمة الموبايل');
       void qc.invalidateQueries({ queryKey: key });
+      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'تعذّر تسجيل الاختيار');
     } finally {
