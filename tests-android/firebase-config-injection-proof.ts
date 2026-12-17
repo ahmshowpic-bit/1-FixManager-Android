@@ -14,9 +14,10 @@ setFirestoreConfig(null);
 check('with nothing injected the loader finds no config, which is the state every APK was in', loadFirestoreConfig({} as never) === null);
 
 // the build injects the file into the web bundle; the app reads it once at start-up
-const cfg = { projectId: 'fixmanager-72745', apiKey: 'k', authDomain: 'x.firebaseapp.com', appId: '1:2:android:3', webClientId: '953089120698-petv3q0p8vvlenht6k3lkq6uqcfjp8a0.apps.googleusercontent.com' };
+// Placeholder shapes only: no real project id, host or client id may sit in a test, or firestore-config-proof flags it.
+const cfg = { projectId: 'demo-project', apiKey: 'k', authDomain: 'demo.firebase.test', appId: '1:2:android:3', webClientId: '1-demo.apps.googleusercontent.com' };
 const got = await primeFirebaseConfig(reply(200, cfg));
-check('the injected config is read from the bundle', got?.projectId === 'fixmanager-72745' && injectedFirestoreConfig()?.projectId === 'fixmanager-72745');
+check('the injected config is read from the bundle', got?.projectId === cfg.projectId && injectedFirestoreConfig()?.projectId === cfg.projectId, `${got?.projectId}`);
 check('and the loader now returns it to every caller', loadFirestoreConfig({} as never)?.apiKey === 'k');
 check('the web client id survives: Sign in with Google needs it', loadFirestoreConfig({} as never)?.webClientId?.endsWith('.apps.googleusercontent.com') === true);
 
