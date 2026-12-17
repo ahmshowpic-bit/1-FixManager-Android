@@ -70,7 +70,7 @@ check('and the phone still holds exactly one copy of each row',
 await pc.run("INSERT INTO customers (name, phone) VALUES ('عميل جديد','01000000000')");
 const direct = await seedQueueOnce(pc, 'pc');
 check('seeding a device that has already seeded does nothing, even with a new row present', direct === 0);
-check('the marker lives in settings, which is never shipped', (await count(pc, "SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'queue_seed_v1:%'")) === 1);
+check('the marker lives in settings, which is never shipped', (await count(pc, "SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'queue_seed_%:%'")) === 1);
 
 // ---- and the other direction still works after a seed
 await phone.run("UPDATE customers SET phone = '01111245388' WHERE name = 'محمد مصطفى'");
