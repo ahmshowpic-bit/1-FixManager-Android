@@ -168,8 +168,20 @@ const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as 
   const packet = (await buildPacket(a, 'phone'))!;
   check('E a packet carries only the merged tables', JSON.stringify(Object.keys(packet.rows)) === JSON.stringify(['customers']), JSON.stringify(Object.keys(packet.rows)));
   check('E the technician PIN hash never leaves the device', !JSON.stringify(packet).includes('pbkdf2'));
-  check('E the merged set is exactly the 15 allowlisted tables', MERGE_ORDER.length === 15 && !(MERGE_ORDER as readonly string[]).includes('technicians'), MERGE_ORDER.join(','));
-  const forbidden = ['settings', 'activity_log', 'security_events', 'repair_photos', 'item_compatible_models',
+  // The invariant is which tables travel, not how many there are: every table the shop shares must be in the set, and the
+  // device-local ones must never be. A pinned total broke the day a synced table was added (shop_profile), which says
+  // nothing about whether a PIN hash can leak.
+  const expectedMerged = ['categories', 'device_models', 'items', 'item_compatible_models', 'customers', 'suppliers', 'repairs',
+    'repair_items', 'repair_payments', 'repair_status_history', 'supplier_purchases', 'supplier_payments',
+    'supplier_payment_allocations', 'stock_movements', 'capital_transactions', 'profit_transactions'];
+  const notMerged = expectedMerged.filter((t) => !(MERGE_ORDER as readonly string[]).includes(t));
+  const extra = (MERGE_ORDER as readonly string[]).filter((t) => !expectedMerged.includes(t));
+  check('E every table the shop shares is in the merged set, and the staff table is not',
+    notMerged.length === 0 && !(MERGE_ORDER as readonly string[]).includes('technicians'),
+    [notMerged.length ? `missing: ${notMerged.join(',')}` : '', extra.length ? `added: ${extra.join(',')}` : ''].filter(Boolean).join(' · ') || `${MERGE_ORDER.length} tables`);
+  // `item_compatible_models` is deliberately NOT here: migration 040 made it a shared table (an item's compatible models are
+  // shop data). The list is the device-local ones: settings, logs, photos and the sync bookkeeping.
+  const forbidden = ['settings', 'activity_log', 'security_events', 'repair_photos',
     'change_log', 'sync_state', 'id_map', 'sync_alias', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice'];
   check('E no device-local table can appear in a packet, at any size', forbidden.every((t) => !(MERGE_ORDER as readonly string[]).includes(t)));
 }
@@ -205,44 +217,38 @@ const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as 
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
   const visible = (db: Database.Database) => count(db, 'SELECT count(*) AS n FROM repairs WHERE deleted_at IS NULL');
 
-  // G1 the phone soft-deletes a repair; the computer keeps it and is told
-  A.prepare("UPDATE repairs SET deleted_at = '2026-12-13T12:00:00.000Z' WHERE id = 1").run();
-  await syncOnce(a, { device: 'phone', peer: 'computer', store });
-  const got = await syncOnce(b, { device: 'computer', peer: 'phone', store });
-  check('G1 a deleted_at in a packet does not hide the row here', visible(B) === 2, `visible=${visible(B)}`);
-  check('G1 and the computer is told, as a notice he can answer', (await openNotices(b)).length === 1, JSON.stringify(await openNotices(b)));
-  check('G1 nothing was applied to the row itself', (B.prepare('SELECT deleted_at FROM repairs WHERE id = 1').get() as { deleted_at: string | null }).deleted_at === null);
-
-  // G2 he answers «سيبها»: the row stays, the notice closes, and a replay does not ask again
-  const n1 = (await openNotices(b))[0]!;
-  await resolveNotice(b, n1.id, 'kept');
-  check('G2 «سيبها» keeps the row and closes the notice', visible(B) === 2 && (await openNotices(b)).length === 0);
+  // G1 a delete is a TOMBSTONE decided by the clock, never a question (his rule: «لازم أي تعديل يروح بتاريخه»)
+  A.prepare("UPDATE repairs SET deleted_at = '2026-12-20T12:00:00.000Z', updated_at = '2026-12-20T12:00:00.000Z' WHERE id = 1").run();
   await syncOnce(a, { device: 'phone', peer: 'computer', store });
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
-  check('G2 the same deletion coming again does not reopen the question', (await openNotices(b)).length === 0 && visible(B) === 2);
+  check('G1 a tombstone newer than the row deletes it on the computer too', visible(B) === 1, `visible=${visible(B)}`);
+  check('G1 and he is asked nothing about it', (await openNotices(b)).length === 0, JSON.stringify(await openNotices(b)));
+  check('G1 the tombstone carries its own time', (B.prepare('SELECT deleted_at FROM repairs WHERE id = 1').get() as { deleted_at: string | null }).deleted_at === '2026-12-20T12:00:00.000Z');
 
-  // G3 he answers «شيلها من عندي كمان» on another repair: it goes, as a local change
-  A.prepare("UPDATE repairs SET deleted_at = '2026-12-13T13:00:00.000Z' WHERE id = 2").run();
+  // G2 the same deletion coming again changes nothing and still asks nothing
   await syncOnce(a, { device: 'phone', peer: 'computer', store });
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
-  const n2 = (await openNotices(b)).find((n) => n.tbl === 'repairs')!;
-  await resolveNotice(b, n2.id, 'deleted-here');
-  check('G3 «شيلها من عندي كمان» hides it here only after he says so', visible(B) === 1);
-  check('G3 and that deletion is a local change the phone will hear about', count(B, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL') > 0);
+  check('G2 replaying the deletion is a no-op', (await openNotices(b)).length === 0 && visible(B) === 1);
 
-  // G4 a hard delete travels as a notice, not as a removal
+  // G3 a genuinely NEWER edit on the computer brings it back — that is the clock rule, not a resurrection
+  // an undelete is an edit that clears the flag — that is what the app does when he puts a device back
+  B.prepare("UPDATE repairs SET notes = 'رجعت بتعديل أحدث', deleted_at = NULL, updated_at = '2026-12-21T09:00:00.000Z' WHERE id = 1").run();
+  await syncOnce(b, { device: 'computer', peer: 'phone', store });
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  check('G3 an edit newer than the tombstone brings the row back', visible(A) === 2, `visible=${visible(A)}`);
+  check('G3 with his new value', (A.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string | null }).notes === 'رجعت بتعديل أحدث');
+
+  // G4 a hard delete on the other device is a tombstone here too: the row stays, flagged, and nothing is asked
   B.prepare("INSERT INTO customers (name) VALUES ('عميل قديم')").run();
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
   await syncOnce(a, { device: 'phone', peer: 'computer', store });
   const custId = (B.prepare("SELECT id FROM customers WHERE name = 'عميل قديم'").get() as { id: number }).id;
   B.prepare('DELETE FROM customers WHERE id = ?').run(custId);
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
-  const applied = await syncOnce(a, { device: 'phone', peer: 'computer', store });
-  const noticesA = await openNotices(a);
-  check('G4 a hard delete leaves the row on the other device', count(A, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'") === 1);
-  check('G4 it arrives as a notice and is reported in the run result, not silently skipped',
-    noticesA.some((n) => n.tbl === 'customers') && applied.applied!.skipped.some((x) => x.why === 'deleted on the other device'),
-    JSON.stringify({ notices: noticesA.map((n) => n.tbl), skipped: applied.applied?.skipped }));
+  await syncOnce(a, { device: 'phone', peer: 'computer', store });
+  const custRow = A.prepare("SELECT deleted_at FROM customers WHERE name = 'عميل قديم'").get() as { deleted_at: string | null } | undefined;
+  check('G4 a row deleted outright on the other device is flagged here, not silently dropped', !!custRow && custRow.deleted_at !== null, JSON.stringify(custRow));
+  check('G4 and nothing is asked about it', (await openNotices(a)).length === 0, JSON.stringify(await openNotices(a)));
 
   // G5 taking the other device's version of a conflict cannot hide a local row either
   A.prepare("UPDATE repairs SET notes = 'على الموبايل' WHERE id = 2").run();
@@ -278,15 +284,22 @@ const count = (db: Database.Database, sql: string) => (db.prepare(sql).get() as 
   B.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, ref_type, ref_id, created_at) VALUES (1,-1,'repair_usage','repair',1,?)").run(T);
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
   await syncOnce(a, { device: 'phone', peer: 'computer', store });
-  check('H the duplicate movements counted once on the phone', count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'") === 1, String(count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'")));
-  // a later row on the computer points at the SECOND copy, which only an alias can translate
+  // The rule since b95b1b5: a movement's identity is its OWN uid, never a clock — so a movement that is re-sent (the same
+  // row, the same uid) is applied once, and a second movement that merely LOOKS the same is a second real operation, which
+  // is what the shop actually did. This block used to assert content-dedupe, which that commit deliberately removed.
+  check('H a movement re-sent with the same uid is applied once', count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'") === 3,
+    String(count(A, "SELECT count(*) AS n FROM stock_movements WHERE reason = 'repair_usage'")));
+  check('H and the two devices agree on the book', (A.prepare("SELECT quantity FROM items WHERE id = 1").get() as { quantity: number }).quantity ===
+    (B.prepare("SELECT quantity FROM items WHERE id = 1").get() as { quantity: number }).quantity,
+    JSON.stringify({ phone: (A.prepare('SELECT quantity FROM items WHERE id = 1').get() as { quantity: number }).quantity, computer: (B.prepare('SELECT quantity FROM items WHERE id = 1').get() as { quantity: number }).quantity }));
+  // a later row on the computer points at the last movement: the phone must translate it to its own id, not park it
   const second = (B.prepare('SELECT id FROM stock_movements ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
   B.prepare("INSERT INTO capital_transactions (amount, kind, note, ref_type, ref_id) VALUES (-1000,'adjustment','تصحيح','stock_movement',?)").run(second);
   await syncOnce(b, { device: 'computer', peer: 'phone', store });
   const late = await syncOnce(a, { device: 'phone', peer: 'computer', store });
   const cap = A.prepare("SELECT ref_type, ref_id FROM capital_transactions WHERE kind = 'adjustment'").get() as { ref_type: string; ref_id: number } | undefined;
-  const localMove = (A.prepare("SELECT id FROM stock_movements WHERE reason = 'repair_usage'").get() as { id: number }).id;
-  check('H a later row that points at a deduped copy is translated, not held', !!cap && cap.ref_type === 'stock_movement' && cap.ref_id === localMove, JSON.stringify({ cap, localMove, conflicts: late.applied?.conflicts }));
+  const localMove = (A.prepare("SELECT id FROM stock_movements WHERE reason = 'repair_usage' ORDER BY id DESC LIMIT 1").get() as { id: number }).id;
+  check('H a later row that points at a movement is translated to the local id, not held', !!cap && cap.ref_type === 'stock_movement' && cap.ref_id === localMove, JSON.stringify({ cap, localMove, conflicts: late.applied?.conflicts }));
   check('H and nothing is left parked', count(A, 'SELECT count(*) AS n FROM sync_conflict WHERE resolved_at IS NULL') === 0);
 }
 

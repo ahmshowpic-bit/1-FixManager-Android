@@ -11,6 +11,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { markSent, pendingChanges, pruneDelivered, withJournalPaused } from '../backend/src/core/database/changeLog';
+import { MERGE_ORDER } from '../backend/src/core/sync/merge';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -20,8 +21,21 @@ migrate({ db: opened.db, dir: path.join(process.cwd(), 'src/migrations'), capabi
 const db = new NodeADb(opened.db);
 const raw = opened.db;
 
-const triggers = (raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_changelog_%'").get() as { n: number }).n;
-check('every synced table has insert/update/delete triggers (16 tables; the WITHOUT ROWID join table is excluded)', triggers === 48, `${triggers} triggers`);
+// The invariant is per TABLE, not a global total: every table the shop syncs must journal its inserts and its updates, and
+// its deletes too wherever a row can actually be deleted. A global count broke the moment a table was added (which is every
+// release), and it never told anyone WHICH table had lost its journal.
+const triggerNames = new Set((raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_changelog_%'").all() as { name: string }[]).map((r) => r.name));
+const columnNames = (t: string): string[] => (raw.prepare(`PRAGMA table_info("${t}")`).all() as { name: string }[]).map((c) => c.name);
+const missingJournal: string[] = [];
+for (const tbl of MERGE_ORDER) {
+  const base = tbl === 'item_compatible_models' ? 'icm' : tbl;
+  if (!triggerNames.has(`trg_changelog_${base}_ai`)) missingJournal.push(`${tbl}: insert`);
+  if (!triggerNames.has(`trg_changelog_${base}_au`)) missingJournal.push(`${tbl}: update`);
+  // a singleton (the shop's own details) is never deleted, so it has no delete trigger by design
+  if (columnNames(tbl).includes('deleted_at') && !triggerNames.has(`trg_changelog_${base}_ad`)) missingJournal.push(`${tbl}: delete`);
+}
+check('every synced table journals its inserts and updates (and its deletes where a row can be deleted)', missingJournal.length === 0,
+  missingJournal.join(', ') || `${MERGE_ORDER.length} tables, ${triggerNames.size} journal triggers`);
 check('the journal starts empty and unpaused', (await pendingChanges(db)).length === 0 && (raw.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number }).applying === 0);
 
 raw.prepare("INSERT INTO categories (name) VALUES ('قطع')").run();

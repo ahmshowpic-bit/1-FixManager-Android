@@ -80,7 +80,9 @@ const CONFLICTS = [
     const text = () => page.evaluate(() => document.body.innerText);
     if (!(await text()).includes('حاجتين اتغيروا على الجهازين')) throw Error('the count is not in his words');
     if ((await text()).includes('زامن دلوقتي')) throw Error('the manual sync button is still there');
-    if (!(await text()).includes('كل مرة تفتح التطبيق')) throw Error('the card does not say when the exchange runs');
+    // the wording moved on when the listener arrived: what matters is that the card still tells him changes arrive on their
+    // own while the app is open (it used to say «كل مرة تفتح التطبيق»), not the exact old sentence
+    if (!(await text()).includes('بتوصل لوحدها')) throw Error('the card does not say that changes arrive by themselves');
     if (!(await text()).includes('على الموبايل:') || !(await text()).includes('على الكومبيوتر:')) throw Error('both values are not shown');
     if (!(await text()).includes('250 ج.م')) throw Error('money is not formatted');
     if ((await text()).includes('labor_cost') || (await text()).includes('device_code')) throw Error('a raw column name is shown');

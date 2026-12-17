@@ -33,7 +33,7 @@ const setup = async () => {
 const del = (db: any, tbl: string, id: number) => db.prepare(`UPDATE ${tbl} SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).run(id);
 const alive = (db: any, tbl: string, id = 1) => (db.prepare(`SELECT deleted_at FROM ${tbl} WHERE id = ?`).get(id) as { deleted_at: string | null }).deleted_at === null;
 
-// ---- 1. the phone deletes a repair and a customer; the computer is told, and asks nothing
+// ---- 1. the phone deletes a repair and a customer: the computer applies the tombstone, silently
 {
   const s = await setup();
   del(s.ph.db, 'repairs', 1);
@@ -41,28 +41,27 @@ const alive = (db: any, tbl: string, id = 1) => (db.prepare(`SELECT deleted_at F
   await s.both();
   const notices = await openNotices(s.pc.adb);
   const conflicts = await openConflicts(s.pc.adb);
-  check('the computer is told about the deleted repair', notices.some((n) => n.tbl === 'repairs'), notices.map((n) => n.tbl).join(',') || 'none');
-  check('and about the deleted customer', notices.some((n) => n.tbl === 'customers'), notices.map((n) => n.tbl).join(',') || 'none');
-  check('the computer asks no question about a delete', conflicts.length === 0, conflicts.map((c) => `${c.tbl}:${c.reason}:${c.fields.map((f) => f.column).join('/')}`).join(' | ') || 'none');
-  check('the computer keeps its own rows until he answers', alive(s.pc.db, 'repairs') && alive(s.pc.db, 'customers'));
-
-  // his answer removes it there too
-  const n = (await openNotices(s.pc.adb)).find((x) => x.tbl === 'repairs')!;
-  await resolveNotice(s.pc.adb, n.id, 'deleted-here');
-  check('«شيلها من عندي كمان» deletes it on the computer', !alive(s.pc.db, 'repairs'));
+  // His rule: a delete carries its time and the merge decides by it — no notice to answer, no question to answer.
+  check('the computer applies the deleted repair', !alive(s.pc.db, 'repairs'));
+  check('and the deleted customer', !alive(s.pc.db, 'customers'));
+  check('and it asks him nothing about either', notices.length === 0 && conflicts.length === 0,
+    `${notices.map((n) => n.tbl).join(',') || 'no notices'} | ${conflicts.map((c) => `${c.tbl}:${c.reason}`).join(',') || 'no questions'}`);
+  // a replay of the same deletion is a no-op
+  await s.both();
+  check('a replayed deletion changes nothing', !alive(s.pc.db, 'repairs') && (await openNotices(s.pc.adb)).length === 0);
 }
 
-// ---- 2. the case he saw: the computer still carries the row and sends it while the phone has deleted it
+// ---- 2. the computer still carries the row and sends an OLDER copy while the phone has deleted it
 {
   const s = await setup();
   del(s.ph.db, 'repairs', 1);
   await s.phone();                                   // the delete is on its way to the computer
-  await s.computer();                                // the computer notes it and keeps its own row
-  s.pc.db.prepare("UPDATE repairs SET status = 'ready' WHERE id = 1").run();   // the computer changes the row it still has
-  await s.computer();                                // and sends it
+  await s.computer();                                // the computer applies it
+  s.pc.db.prepare("UPDATE repairs SET status = 'ready', updated_at = '2000-01-01T00:00:00.000Z' WHERE id = 1").run();   // an older edit
+  await s.computer();
   await s.phone();
   const conflicts = await openConflicts(s.ph.adb);
-  check('an incoming copy of a row deleted here is not a question', conflicts.length === 0, conflicts.map((c) => `${c.tbl}:${c.reason}:${c.fields.map((f) => f.column).join('/')}`).join(' | ') || 'none');
+  check('an older copy of a row deleted here is not a question', conflicts.length === 0, conflicts.map((c) => `${c.tbl}:${c.reason}`).join(' | ') || 'none');
   check('and the row stays deleted here', !alive(s.ph.db, 'repairs'));
   check('no question ever carries deleted_at as a field', conflicts.every((c) => c.fields.every((f) => f.column !== 'deleted_at')));
 }

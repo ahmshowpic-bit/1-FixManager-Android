@@ -161,13 +161,17 @@ await both();
 const oldId = (pc.db.prepare("SELECT id FROM customers WHERE name = 'عميل قديم'").get() as { id: number }).id;
 pc.db.prepare('DELETE FROM customers WHERE id = ?').run(oldId);
 await both();
+// A delete is a TOMBSTONE with a time (his rule since «في أجهزة كنت مسحتها رجعت تاني»): the row stays, flagged, the phone is
+// asked nothing, and the row leaves his live list. The notice path this used to assert was removed on purpose.
 const notices = await openNotices(phone.adb);
-scenario('a delete on the computer', 'the phone keeps the row and is told, nothing disappears',
-  count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'") === 1 && notices.length === 1,
-  `rowStillThere=${count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم'")} notices=${notices.length}`);
-await resolveNotice(phone.adb, notices[0]!.id, 'kept');
+const gone = phone.db.prepare("SELECT deleted_at FROM customers WHERE name = 'عميل قديم'").get() as { deleted_at: string | null } | undefined;
+scenario('a delete on the computer', 'the phone keeps the row, flagged with the time, and is asked nothing',
+  !!gone && gone.deleted_at !== null && notices.length === 0,
+  `deleted_at=${gone?.deleted_at ?? 'null'} notices=${notices.length}`);
 await both();
-scenario('…and he answers «سيبها»', 'the row stays and the notice does not return', (await openNotices(phone.adb)).length === 0,
+scenario('…and a replay does not change it', 'still one flagged row, still nothing asked',
+  (await openNotices(phone.adb)).length === 0
+  && count(phone.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل قديم' AND deleted_at IS NOT NULL") === 1,
   `open=${(await openNotices(phone.adb)).length}`);
 
 // ---- 5. a dropped upload: the computer never read the phone's packet

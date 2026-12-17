@@ -69,8 +69,12 @@ export class PhotosService {
     const current = now.toISOString();
     return ((await this.db.all(
       `SELECT p.id, p.repair_id, p.file_name, p.created_at FROM repair_photos p
-       JOIN repairs r ON r.id = p.repair_id
-       WHERE r.delivered_at IS NOT NULL AND r.delivered_at <= ? AND r.delivered_at < ?`, current, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+       LEFT JOIN repairs r ON r.id = p.repair_id
+       WHERE (r.delivered_at IS NOT NULL AND r.delivered_at <= ? AND r.delivered_at < ?)
+          -- …or the device the picture belongs to is not on this phone at all any more (a restore brought a data set
+          -- without it). That is not a clock and not a delivery date: the record it hangs off no longer exists, so the
+          -- file can never be shown again and nothing of his is being decided.
+          OR r.id IS NULL`, current, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
   }
 }
 
