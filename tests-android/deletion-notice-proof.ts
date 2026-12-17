@@ -16,6 +16,8 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { createFirestoreClient, type ChangeDocument } from '../backend/src/core/sync/firestoreClient';
 import { applyDocuments, firestoreExchange } from '../backend/src/core/sync/firestore';
+import { openNotices } from '../backend/src/core/sync/conflicts';
+import { noteDeletedElsewhere, snapshotOf } from '../backend/src/core/sync/merge';
 import { fakeFirestore } from './firestore-fake';
 
 let pass = 0, fail = 0;
@@ -85,6 +87,17 @@ await applyDocuments(phone, 'pc', [docOf({ rowId: rowId300, uid: uid300, seq: 91
 const c = await phone.get<{ deleted_at: string | null; labor_cost: number }>("SELECT deleted_at, labor_cost FROM repairs WHERE device_code = 'DV-0300'");
 check('C: the device he worked on stays exactly as he left it', c?.deleted_at === null && c?.labor_cost === 900, JSON.stringify(c));
 check('C: and that one is the question he is asked', (await notices(phone)) === 1);
+
+// ---- D. a notice the old rule already filed, for a row nothing was done to here, is closed instead of shown to him
+await phone.run(`INSERT INTO repairs (repair_number, device_code, code_prefix, code_number, customer_id, device_model, parts_total, labor_cost, discount, total, status, updated_by)
+  VALUES (900,'DV-0900','PC',900,1,'A52',1000,500,0,1500,'in_repair','أحمد')`);
+const r900 = (await phone.get<{ id: number }>("SELECT id FROM repairs WHERE device_code = 'DV-0900'"))!.id;
+await phone.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (\'repairs\', ?, ?)', r900, snapshotOf((await phone.get<Record<string, unknown>>('SELECT * FROM repairs WHERE id = ?', r900))!));
+await noteDeletedElsewhere(phone, 'repairs', 900, r900);
+const shown = await openNotices(phone);
+check('D: the notice he is shown is the one about work of his, and only that one', shown.length === 1 && shown[0]!.tbl === 'repairs', JSON.stringify(shown.map((n) => n.tbl)));
+const stale = await phone.get<{ resolution: string | null }>("SELECT resolution FROM sync_notice WHERE tbl = 'repairs' AND remote_id = 900");
+check('D: the one about an untouched row is closed as kept, without him tapping anything', stale?.resolution === 'kept', JSON.stringify(stale));
 
 let cycleError = '';
 try { await firestoreExchange(phone, phoneClient, 'android'); await firestoreExchange(pc, pcClient, 'pc'); } catch (e) { cycleError = String((e as Error)?.message ?? e); }
