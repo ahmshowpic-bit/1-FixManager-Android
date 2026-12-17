@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CloudDownload, History, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
 import { syncApi, type SyncConflict, type SyncRecent } from '@/api/sync';
@@ -86,6 +86,11 @@ export function SyncCard() {
   const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
   // «مقارنة الجهازين»: this device's own numbers. He reads the same block on the computer and the two are compared side by
   // side, which is the five-second check that replaces guessing which table is short.
+  // What this screen last knew about the link. A status request that is still loading, or that failed, must never turn a
+  // linked account back into a «ربط حساب Google» button: the toast, the listener and the session all say linked, and a card
+  // that asks him to link again looks like the app lost his account.
+  const [linkedKnown, setLinkedKnown] = useState<boolean | null>(null);
+  useEffect(() => { if (status.data) setLinkedKnown(status.data.signedIn === true); }, [status.data]);
   const [compareOpen, setCompareOpen] = useState(false);
   const compare = useQuery({ queryKey: ['sync', 'compare'] as const, queryFn: () => syncApi.compare(), enabled: compareOpen, refetchInterval: compareOpen ? 10_000 : false });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
@@ -127,6 +132,7 @@ export function SyncCard() {
     await runPending(setLinking, async () => {
       try {
         const r = await linkGoogleAccount();
+        setLinkedKnown(true);                 // the session is live now; the card must not wait for the next poll to say so
         toast.success(`تم ربط حساب Google. المزامنة شغالة. (${r.uid.slice(0, 6)})`);
       } catch (e) {
         const m = (e as Error)?.message ?? '';
@@ -142,6 +148,7 @@ export function SyncCard() {
   const signOut = async (): Promise<void> => {
     await runPending(setLinking, async () => {
       await signOutQueue();
+      setLinkedKnown(false);
       toast.success('تم فصل الحساب. البرنامج شغال على الجهاز لوحده.');
     }, () => void qc.invalidateQueries({ queryKey: ['sync', 'status'] }));
   };
@@ -208,6 +215,7 @@ export function SyncCard() {
           still wins, because silence is exactly what he spent an afternoon on. */}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
+      {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة من الجهاز. بنحاول تاني لوحدنا — مش محتاج تربط الحساب تاني.</p> : null}
 
       {/* The two devices, side by side: the five numbers the home screen shows, then every table with how many rows it holds
           here and how many of those say the same thing twice. A difference in one number and a table with duplicates is the
@@ -249,12 +257,12 @@ export function SyncCard() {
       {/* The link, here, always visible. It was only in the first-run onboarding, so a man who had passed that screen had no
           way to sign in at all — and this card told him to press a button «فوق» that did not exist. */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {status.data?.signedIn ? (
+        {linkedKnown === true ? (
           <>
             <span className="text-xs leading-6 text-muted">مربوط بحساب Google</span>
             <Button size="sm" variant="outline" disabled={linking} onClick={() => void signOut()}>فصل الحساب</Button>
           </>
-        ) : (
+        ) : linkedKnown === false ? (
           <>
             <Button size="sm" disabled={linking} onClick={() => void linkNow()}>
               {linking ? 'جارٍ الربط…' : 'ربط حساب Google'}
@@ -263,6 +271,9 @@ export function SyncCard() {
               موافقة واحدة من جوجل: مين حضرتك، والنسخة على Drive. من غير ربط، البرنامج شغال على الجهاز ده لوحده.
             </span>
           </>
+        ) : (
+          // Neither yet: the state has not been read once. Offering «ربط» here is what told a linked man to link again.
+          <span className="text-xs leading-6 text-muted">{status.isError ? 'بنجيب حالة الحساب…' : 'بنجيب حالة الحساب…'}</span>
         )}
       </div>
 
