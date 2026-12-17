@@ -48,14 +48,15 @@ await computer(); await phone();
 check('a model marked on the computer arrives on the phone', (ph.db.prepare('SELECT COUNT(*) AS n FROM item_compatible_models').get() as { n: number }).n === 2,
   JSON.stringify(ph.db.prepare('SELECT item_id, device_model_id FROM item_compatible_models').all()));
 
-// deleting one travels as a notice, never as a silent delete
+// deleting one travels as a tombstone, never as a question and never as a resurrection
 const phIcm = (ph.db.prepare('SELECT id FROM item_compatible_models ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
 pc.db.prepare('DELETE FROM item_compatible_models WHERE id = ?').run((pc.db.prepare('SELECT id FROM item_compatible_models ORDER BY id DESC LIMIT 1').get() as { id: number }).id);
 await computer(); await phone();
 const notices = await openNotices(ph.adb);
-check('a delete on the computer is reported on the phone, not applied behind his back', notices.some((n) => n.tbl === 'item_compatible_models'),
+check('a delete on the computer is applied on the phone as a tombstone, not asked about', !notices.some((n) => n.tbl === 'item_compatible_models'),
   JSON.stringify(notices.map((n) => n.tbl)));
-check('and the phone still has its row until he answers', (ph.db.prepare('SELECT COUNT(*) AS n FROM item_compatible_models WHERE id = ?').get(phIcm) as { n: number }).n === 1);
+check('and the phone no longer shows that link', (ph.db.prepare('SELECT COUNT(*) AS n FROM item_compatible_models WHERE id = ? AND deleted_at IS NULL').get(phIcm) as { n: number }).n === 0,
+  JSON.stringify(ph.db.prepare('SELECT id, deleted_at FROM item_compatible_models WHERE id = ?').all(phIcm)));
 
 await fake.close();
 console.log(`\n${pass} passed, ${fail} failed`);
