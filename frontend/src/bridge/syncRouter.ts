@@ -121,6 +121,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
             acknowledged: 0,
             received: queued.received,
             updated: 0,
+            failed: queued.failed,
             questions: queued.questions,
             pending: await pendingCount(db),
             conflicts: await openConflictCount(db),

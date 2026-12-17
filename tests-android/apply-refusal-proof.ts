@@ -87,7 +87,25 @@ check('a row the database refuses does not kill the rest of the batch', thrown2 
 check('it is filed as one rejected row', rejected === 1, `rejected=${rejected}`);
 check('the row behind it still landed', itemLanded);
 
-// ---- 3. and the whole cycle stays clean afterwards
+// ---- 3. a row that cannot even be FILED (the bookkeeping table is itself unusable) must not take the batch down
+await phone.run('ALTER TABLE sync_conflict DROP COLUMN detail');
+let thrown3 = '', rejected3 = 0, item3 = false;
+try {
+  const one = await applyDocuments(phone, 'pc', [
+    doc({ tbl: 'customers', rowId: 601, uid: null, seq: 9201, row: JSON.stringify({ id: 601, name: 'عميل تالت', phone: null }) }),
+    doc({ tbl: 'items', rowId: 602, uid: null, seq: 9202, row: JSON.stringify({ ...pcItem, id: 602, name: 'جراب', internal_code: null }) }),
+  ]);
+  rejected3 = one.rejected?.length ?? 0;
+  item3 = ((await phone.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE name = 'جراب'"))?.n ?? 0) === 1;
+} catch (e) { thrown3 = String((e as Error)?.message ?? e); }
+check('3: a row that cannot be filed does not kill the batch', thrown3 === '', thrown3);
+check('3: it is still reported, with its own reason', rejected3 === 1, `rejected=${rejected3}`);
+check('3: and the row behind it still landed', item3);
+
+// put the column back: the point was the failure, not a permanently broken phone
+await phone.run('ALTER TABLE sync_conflict ADD COLUMN detail TEXT');
+
+// ---- 4. and the whole cycle stays clean afterwards
 let cycleError = '';
 try { await firestoreExchange(phone, phoneClient, 'android'); await firestoreExchange(pc, pcClient, 'pc'); } catch (e) { cycleError = String((e as Error)?.message ?? e); }
 check('the next exchange on both sides ends clean', cycleError === '', cycleError);

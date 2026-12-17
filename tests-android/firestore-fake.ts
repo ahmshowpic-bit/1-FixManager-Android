@@ -4,9 +4,11 @@ import type { AddressInfo } from 'node:net';
 
 export interface FakeDoc { name: string; fields: Record<string, { stringValue?: string; integerValue?: string; booleanValue?: boolean }> }
 
-export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, FakeDoc>; close(): Promise<void>; failNext: { value: boolean } }> {
+export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, FakeDoc>; close(): Promise<void>; failNext: { value: boolean }; refuseTable: { value: string | null } }> {
   const docs = new Map<string, FakeDoc>();
   const failNext = { value: false };
+  /** Refuse every write for one table, the way the real service refuses a document it will not take. */
+  const refuseTable: { value: string | null } = { value: null };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
@@ -27,6 +29,10 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
         return send(200, { documents: seen });
       }
       if (req.method === 'PATCH' && (path.includes('/changes/') || path.includes('/devices/'))) {
+        const tbl = ((body.fields ?? {}) as FakeDoc['fields']).tbl?.stringValue;
+        if (refuseTable.value && tbl === refuseTable.value) {
+          return send(400, { error: { code: 400, message: `invalid argument: ${tbl} document refused`, status: 'INVALID_ARGUMENT' } });
+        }
         const name = `projects/p/databases/(default)/documents/${path}`;
         docs.set(path, { name, fields: (body.fields ?? {}) as FakeDoc['fields'] });
         return send(200, { name });
@@ -60,5 +66,5 @@ export async function fakeFirestore(): Promise<{ url: string; docs: Map<string, 
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const port = (server.address() as AddressInfo).port;
-  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
+  return { url: `http://127.0.0.1:${port}/v1`, docs, failNext, refuseTable, close: async () => { await new Promise<void>((r) => server.close(() => r())); } };
 }

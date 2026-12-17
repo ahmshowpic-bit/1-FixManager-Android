@@ -42,9 +42,9 @@ export const hasQueueSession = (): boolean => session !== null;
  * stays exactly as it is. There is no second choice in a config file: if the config is here and there is a session, the
  * queue is used; if either is missing, this returns null and the caller falls back to Drive.
  */
-export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ sent: number; received: number; questions: number } | null> {
+export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ sent: number; received: number; questions: number; failed: number } | null> {
   const client = await ensureQueueClient();
   if (!client) return null;
   const summary = await firestoreExchange(db, client, mine);
-  return { sent: summary.sent, received: summary.received, questions: summary.applied?.conflicts.length ?? 0 };
+  return { sent: summary.sent, received: summary.received, questions: summary.applied?.conflicts.length ?? 0, failed: summary.failed.length };
 }
