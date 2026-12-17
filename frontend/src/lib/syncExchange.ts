@@ -65,8 +65,9 @@ export interface QueueExchangeResult {
  * One exchange tick as this phone's device identity: pairing approval, bootstrap download/verify, then
  * publish/apply/ack. Returns null only when there is nothing to talk to (no Firebase config in this
  * build, or no shop linked yet) — the caller says that in his words instead of falling back to Drive.
- * Before pairing starts it does not touch the network at all: an unpaired phone publishes nothing,
- * not even its seed rows.
+ * An unpaired phone publishes nothing, not even its seed rows: its tick only checks whether the
+ * computer already authorised this identity and staged a snapshot before a confirmed replace reset
+ * the local state (adoptAuthorisedBootstrap), and otherwise stays silent.
  */
 export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
   const cfg = loadFirestoreConfig();
@@ -74,7 +75,7 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
   const shopId = await ensureLinked(db);
   if (!shopId) return null;
   const local = await localBootstrap(db).catch(() => null);
-  if (!local || local.state === 'unpaired') {
+  if (!local) {
     return { sent: 0, received: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
   }
   const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>

@@ -30,7 +30,8 @@ import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { retryRejected } from './conflicts';
 import {
-  advanceBaselinesFromAck, approvePairingIfAny, checkBootstrapAck, downloadBootstrap, localBootstrap,
+  advanceBaselinesFromAck, adoptAuthorisedBootstrap, approvePairingIfAny, checkBootstrapAck,
+  downloadBootstrap, localBootstrap, noteAuthorisationCleared,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest, writeAck,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
@@ -346,15 +347,43 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
   });
 
   if (ctx.role === 'android') {
-    if (local.state === 'unpaired' || local.state === 'fenced') return summary({});
+    if (local.state === 'fenced') return summary({});
+    if (local.state === 'unpaired') {
+      // Normally an unpaired phone touches nothing. The one exception: it paired, the computer
+      // authorised this identity and staged the snapshot, and a confirmed replace then reset the
+      // local state to unpaired — adopt that authorised bootstrap instead of waiting for a code
+      // the computer will never show again. A phone that never submitted pairing (no device_uid
+      // recorded) does not even read the control record.
+      const adopted = local.device_uid
+        ? await adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid)
+        : false;
+      if (!adopted) return summary({});
+    }
     if (local.state === 'pairing') {
-      const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid);
+      const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid).catch(() => false);
       if (!approved) return summary({ state: 'pairing' });
     }
     const afterPairing = await localBootstrap(db);
     if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
-      const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
-      if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+      try {
+        const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
+        if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+      } catch (e) {
+        // The computer cleared this phone's authorisation underneath the transfer (owner pressed
+        // «ربط موبايل جديد» on the PC while an adopted bootstrap was still arriving): chunk reads
+        // 403. That is not an expired Google session and must not surface as one. If a newer
+        // approval already landed, take it and download under the new generation (partial
+        // snapshot data restarts cleanly there); otherwise park in pairing awaiting the code.
+        if (!(e instanceof Error) || !/403|PERMISSION_DENIED/.test(e.message)) throw e;
+        const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid).catch(() => false);
+        if (approved) {
+          const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
+          if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+        } else {
+          await noteAuthorisationCleared(db);
+          return summary({ state: 'pairing', detail: 'awaiting-approval' });
+        }
+      }
     }
   }
 

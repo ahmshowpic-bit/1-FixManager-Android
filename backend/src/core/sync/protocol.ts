@@ -32,7 +32,7 @@ import {
 } from './canonical';
 import { applyMergeBundle, snapshotOf } from './merge';
 import { attachRefUids } from './refUids';
-import { ensureInstance } from './instance';
+import { ensureInstance, rotateInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
 
@@ -65,6 +65,12 @@ export interface BootstrapStatus {
   pairingExpiresAt: string | null;
   /** shown once after claim/recovery, until the owner confirms he wrote it down */
   recoveryCodeOnce: string | null;
+  /** phone only: this phone holds shop data of its own, so a first transfer would refuse (phone-has-data) */
+  phoneHasData: boolean;
+  /** phone only: the owner may confirm replacing this phone's shop data with the computer's snapshot */
+  canReplace: boolean;
+  /** phone only: visible-first transfer sections with done/current/pending, once a manifest is known */
+  sections: BootstrapSectionProgress[];
 }
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -111,13 +117,36 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
   const pairingCode = role === 'pc' ? await setting(db, 'sync_pairing_code') : null;
   const pairingExpiresAt = role === 'pc' ? await setting(db, 'sync_pairing_expires') : null;
   const valid = pairingCode && pairingExpiresAt && pairingExpiresAt > nowIso();
+  const phoneHasData = role === 'android' ? !(await isSeedOnly(db).catch(() => true)) : false;
+  // Replace is offered only before pairing starts or after a refusal — never while a transfer is
+  // in flight, and never for partial snapshot data (that restarts cleanly on the next pairing;
+  // offering replace there is what looped the owner through replace -> partial -> replace).
+  const snapshotPartial = role === 'android' && phoneHasData
+    ? await snapshotDerivedOnly(db).catch(() => false)
+    : false;
   return {
     state: local.state, generation: local.generation, detail: local.detail,
     chunksDone, chunksTotal,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
+    phoneHasData,
+    canReplace: phoneHasData && !snapshotPartial
+      && ['unpaired', 'verify-failed', 'fenced'].includes(local.state)
+      && replaceAllowed(local.state, chunksDone),
+    sections: await storedSectionProgress(db),
   };
+}
+
+/**
+ * Replace is a pre-pairing reset, never a mid-sync wipe: a verified phone (active sync) and a transfer
+ * already applying chunks are refused. Unpaired, pairing, fenced and verify-failed (including
+ * phone-has-data) phones may be reset to empty and pair again as a fresh phone.
+ */
+export function replaceAllowed(state: BootstrapState, chunksDone: number): boolean {
+  if (state === 'verified') return false;
+  if ((state === 'bootstrapping' || state === 'verifying') && chunksDone > 0) return false;
+  return true;
 }
 
 /** The owner wrote the recovery code down: stop showing it. */
@@ -261,7 +290,11 @@ export async function submitPairingRequest(
 export async function pollPairingApproval(db: ADb, phoneClient: FirestoreClient, phoneUid: string): Promise<boolean> {
   const doc = await phoneClient.getDoc(`pairingRequests/${phoneUid}`);
   const generation = Number(doc?.fields.approvedGeneration ?? 0);
-  if (doc?.fields.state === 'approved' && generation > 0) {
+  // Only a NEWER approval counts: the request document keeps the last approval forever, and
+  // re-reading it after the computer cleared authorisation (owner pressed «ربط موبايل جديد»
+  // mid-bootstrap) would resurrect the dead generation and 403 again instead of waiting.
+  const local = await localBootstrap(db);
+  if (doc?.fields.state === 'approved' && generation > local.generation) {
     await setLocal(db, { state: 'bootstrapping', generation, detail: null });
     return true;
   }
@@ -269,6 +302,58 @@ export async function pollPairingApproval(db: ADb, phoneClient: FirestoreClient,
     await setLocal(db, { state: 'pairing', detail: 'pairing-rejected' });
   }
   return false;
+}
+
+/**
+ * Deadlock recovery: the owner typed the pairing code, the computer authorised this installation and
+ * staged the snapshot — and only then did he confirm replacing the phone's data, which reset the local
+ * state to unpaired. The computer is already bootstrapping and shows no new code, so waiting for one
+ * would wait forever. If the control record already authorises THIS installation's identity for the
+ * current generation and the staged manifest for that generation exists, adopt that authorised state
+ * and let the normal download/verify run, exactly as if pairing had just been approved.
+ *
+ * Fencing is untouched: authorisation is still the computer's write, checked here against the control
+ * record and enforced by the rules on every read/write. An identity the control record does not name
+ * (never paired, superseded by a newer phone, or an old generation's manifest) adopts nothing and
+ * still needs a pairing code. Read failures (the rules refuse even reading the control record to an
+ * unauthorised identity; a network cut) simply mean "not adopted this tick" — the next tick retries.
+ *
+ * The replace rotated the journal instance; the control record and manifest name the instance the
+ * computer authorised, and the rules accept this phone's writes only under that instance, so adoption
+ * restores it. That is safe here: the journal itself was dropped by the replace, and change_log seq is
+ * AUTOINCREMENT, so sequence numbers continue past every entry the old journal ever published — no
+ * change document id is ever reused, and pre-authorisation documents carry an older generation and
+ * are filtered out on read.
+ */
+export async function adoptAuthorisedBootstrap(
+  db: ADb, phoneClient: FirestoreClient, phoneUid: string,
+): Promise<boolean> {
+  const local = await localBootstrap(db);
+  if (local.state !== 'unpaired') return false;
+  let control: ControlState | null;
+  try {
+    control = await readControl(phoneClient);
+  } catch {
+    return false;
+  }
+  if (!control || control.generation <= 0) return false;
+  if (control.phoneUid !== phoneUid || control.phoneState !== 'bootstrapping') return false;
+  let manifest: BootstrapManifest | null;
+  try {
+    manifest = await readManifest(phoneClient, control.generation);
+  } catch {
+    return false;
+  }
+  if (!manifest || manifest.phoneInstance !== control.phoneInstance) return false;
+  await txFor(db).run(async () => {
+    await db.run('UPDATE sync_state SET instance = ? WHERE id = 1', control.phoneInstance);
+    await setLocal(db, {
+      state: 'bootstrapping', generation: control.generation, device_uid: phoneUid,
+      peer_uid: control.pcUid, peer_instance: control.pcInstance, detail: null,
+    });
+  });
+  await putSetting(db, 'sync_bootstrap_chunks_total', String(manifest.chunks.length));
+  return true;
 }
 
 /**
@@ -323,6 +408,30 @@ export async function approvePairingIfAny(
 
 const CHUNK_MAX_BYTES = 600_000;
 
+/**
+ * Visible-first transfer sections (owner direction): the home screen's figures land first
+ * (shop profile, drawer, profit), then inventory/parts, then customers, then repairs, then
+ * suppliers. FK-safe: every parent table precedes its children (stock movements after items,
+ * repairs after customers and items, supplier money after suppliers). Chunk packing follows
+ * this order and each chunk names its sections in the manifest, so the phone can apply in
+ * section order and the card can say what is arriving and what remains, by name.
+ * NOTE: publishBootstrap runs on the PC — the Windows copy needs this same section packing
+ * for the live order to change; the phone falls back to manifest order for older manifests
+ * and still derives section progress from the rows it applies.
+ */
+export interface BootstrapSection { key: string; label: string; tables: MergeTable[] }
+export const BOOTSTRAP_SECTIONS: BootstrapSection[] = [
+  { key: 'home', label: 'الرئيسية والدرج والأرباح', tables: ['shop_profile', 'capital_transactions', 'profit_transactions'] },
+  { key: 'inventory', label: 'المخزون وقطع الغيار', tables: ['categories', 'device_models', 'items', 'item_compatible_models', 'stock_movements'] },
+  { key: 'customers', label: 'العملاء', tables: ['customers'] },
+  { key: 'repairs', label: 'الصيانة', tables: ['repairs', 'repair_items', 'repair_payments', 'repair_status_history'] },
+  { key: 'suppliers', label: 'الموردين', tables: ['suppliers', 'supplier_purchases', 'supplier_payments', 'supplier_payment_allocations'] },
+];
+const SECTION_OF = new Map<MergeTable, number>(
+  BOOTSTRAP_SECTIONS.flatMap((s, i) => s.tables.map((t) => [t, i] as [MergeTable, number])));
+export type BootstrapSectionState = 'done' | 'current' | 'pending';
+export interface BootstrapSectionProgress { key: string; label: string; state: BootstrapSectionState }
+
 export interface BootstrapManifest {
   generation: number;
   cutoffSeq: number;
@@ -330,7 +439,7 @@ export interface BootstrapManifest {
   phoneInstance: string;
   ready: boolean;
   createdAt: string;
-  chunks: Array<{ id: string; digest: string; rows: number }>;
+  chunks: Array<{ id: string; digest: string; rows: number; sections?: string[] }>;
   tables: Record<string, TableDigest>;
 }
 
@@ -393,25 +502,35 @@ export async function publishBootstrap(
     tables[tbl] = { count: canonical.length, digest: digestCanonical(canonical), derivedDigest: digestCanonical(derived) };
   }
 
-  // pack chunks in merge order (parents before children), each well under Firestore's 1 MiB document limit
-  const chunks: Array<{ id: string; body: string; digest: string; rows: number }> = [];
+  // pack chunks in visible-first section order (home, inventory, customers, repairs, suppliers),
+  // each well under Firestore's 1 MiB document limit; every chunk names its sections
+  const ordered = [...staged].sort(
+    (a, b) => (SECTION_OF.get(a.tbl) ?? 99) - (SECTION_OF.get(b.tbl) ?? 99));
+  const chunks: Array<{ id: string; body: string; digest: string; rows: number; sections: string[] }> = [];
   let current: Array<{ tbl: string; row: Row }> = [];
   let currentBytes = 2;
   const flush = (): void => {
     if (!current.length) return;
     const body = JSON.stringify(current);
-    chunks.push({ id: `c${String(chunks.length).padStart(4, '0')}`, body, digest: sha256Hex(body), rows: current.length });
+    const sections = [...new Set(current.map(
+      (e) => BOOTSTRAP_SECTIONS[SECTION_OF.get(e.tbl as MergeTable) ?? 0]!.key))];
+    chunks.push({
+      id: `c${String(chunks.length).padStart(4, '0')}`, body,
+      digest: sha256Hex(body), rows: current.length, sections,
+    });
     current = [];
     currentBytes = 2;
   };
-  for (const entry of staged) {
+  for (const entry of ordered) {
     const size = JSON.stringify(entry).length + 1;
     if (current.length && currentBytes + size > CHUNK_MAX_BYTES) flush();
     current.push(entry);
     currentBytes += size;
   }
   flush();
-  if (!chunks.length) chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0 });
+  if (!chunks.length) {
+    chunks.push({ id: 'c0000', body: '[]', digest: sha256Hex('[]'), rows: 0, sections: [] });
+  }
 
   for (const chunk of chunks) {
     await pcClient.patchDoc(`bootstrap/${generation}/chunks/${chunk.id}`, {
@@ -420,7 +539,7 @@ export async function publishBootstrap(
   }
   const manifest: BootstrapManifest = {
     generation, cutoffSeq, pcInstance, phoneInstance, ready: true, createdAt: nowIso(),
-    chunks: chunks.map(({ id, digest, rows }) => ({ id, digest, rows })), tables,
+    chunks: chunks.map(({ id, digest, rows, sections }) => ({ id, digest, rows, sections })), tables,
   };
   // the manifest goes last, ready: a phone that sees it can rely on every chunk already being there
   await pcClient.patchDoc(`bootstrap/${generation}`, {
@@ -444,6 +563,83 @@ export async function readManifest(client: FirestoreClient, generation: number):
   };
 }
 
+/**
+ * The generation whose snapshot this phone last verified, if any. Cleared by a confirmed replace.
+ * Together with the chunk markers it tells snapshot-derived data from the owner's own: chunk
+ * markers with no verified generation mean every shop row here arrived from the computer's
+ * snapshot and the phone was read-only throughout (bootstrap guard), so no owner edit can be
+ * hiding in it. That distinction is what breaks the replace -> partial adoption -> manual
+ * pairing -> phone-has-data loop: the partial snapshot restarts cleanly under the new
+ * generation instead of being mistaken for the owner's data.
+ */
+const VERIFIED_GENERATION_KEY = 'sync_bootstrap_verified_generation';
+
+export async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
+  const markers = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk'))?.n ?? 0;
+  if (markers === 0) return false;
+  return !(await setting(db, VERIFIED_GENERATION_KEY));
+}
+
+/**
+ * The computer cleared this phone's authorisation underneath a bootstrap (owner pressed
+ * «ربط موبايل جديد» on the PC, or another phone was authorised): chunk reads now 403. That is
+ * not an expired Google session — the device token refreshes itself and the shop session only
+ * names the shop. Park in pairing, where the card asks for the code and the next approval
+ * resumes; partial snapshot data stays put and restarts cleanly under the new generation.
+ */
+export async function noteAuthorisationCleared(db: ADb): Promise<void> {
+  const local = await localBootstrap(db);
+  if (local.state === 'verified') return;
+  await setLocal(db, { state: 'pairing', detail: 'awaiting-approval' });
+}
+
+const SECTIONS_KEY = 'sync_bootstrap_sections';
+const APPLIED_ROWS_KEY = 'sync_bootstrap_applied_rows';
+
+async function storedSectionProgress(db: ADb): Promise<BootstrapSectionProgress[]> {
+  try {
+    const raw = await setting(db, SECTIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as BootstrapSectionProgress[];
+    return Array.isArray(parsed) ? parsed.filter((s) => s && typeof s.key === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Recompute section progress from applied row counts against the manifest totals and store it
+ * for the status card: a section is done when every table in it has fully arrived, the first
+ * unfinished section is current, the rest are pending — named, so the owner sees what remains.
+ */
+async function updateSectionProgress(
+  db: ADb, manifest: BootstrapManifest, appliedRows: Record<string, number>,
+): Promise<BootstrapSectionProgress[]> {
+  let currentSeen = false;
+  const sections = BOOTSTRAP_SECTIONS.map((section) => {
+    // strictly sequential: an empty later section is not "done" while an earlier one is still
+    // arriving — the remaining list must read in transfer order
+    const arrived = section.tables.every(
+      (tbl) => (appliedRows[tbl] ?? 0) >= (manifest.tables[tbl]?.count ?? 0));
+    const done = arrived && !currentSeen;
+    const state: BootstrapSectionState = done ? 'done' : currentSeen ? 'pending' : 'current';
+    if (!done) currentSeen = true;
+    return { key: section.key, label: section.label, state };
+  });
+  await putSetting(db, SECTIONS_KEY, JSON.stringify(sections));
+  await putSetting(db, APPLIED_ROWS_KEY, JSON.stringify(appliedRows));
+  return sections;
+}
+
+async function storedAppliedRows(db: ADb): Promise<Record<string, number>> {
+  try {
+    const raw = await setting(db, APPLIED_ROWS_KEY);
+    return raw ? JSON.parse(raw) as Record<string, number> : {};
+  } catch {
+    return {};
+  }
+}
+
 /** A fresh install holds only seed categories and an empty shop profile. Anything else is the owner's data. */
 export async function isSeedOnly(db: ADb): Promise<boolean> {
   for (const tbl of MERGE_ORDER) {
@@ -457,19 +653,102 @@ export async function isSeedOnly(db: ADb): Promise<boolean> {
   return !profile || (profile.name === '' && profile.phone === '' && profile.address === '');
 }
 
+/**
+ * Append-only ledger delete triggers (migrations 002–005, 051). A wipe is the one legitimate
+ * whole-ledger delete — owner-confirmed replace, or the seed wipe before a snapshot applies — and
+ * the triggers rightly refuse it row by row, so a traded phone could never be replaced. The wipe
+ * therefore drops exactly these delete triggers and recreates them verbatim from sqlite_master,
+ * inside the caller's transaction: SQLite DDL is transactional, so a failed wipe rolls the drops
+ * back with everything else, and normal ledger protection is never weakened outside the wipe.
+ * Update triggers are untouched throughout — nothing can be rewritten even here.
+ */
+const LEDGER_DELETE_TRIGGERS = [
+  'trg_sm_no_delete', 'trg_spay_no_delete', 'trg_spa_no_delete',
+  'trg_rsh_no_delete', 'trg_ct_no_delete', 'trg_pt_no_delete',
+] as const;
+
 async function wipeSyncedTables(db: ADb): Promise<void> {
   await withJournalPaused(db, async () => {
-    for (const tbl of [...MERGE_ORDER].reverse()) await db.run(`DELETE FROM ${quote(tbl)}`);
-    await db.run('DELETE FROM id_map');
-    await db.run('DELETE FROM sync_alias');
-    await db.run('DELETE FROM sync_row');
-    await db.run('DELETE FROM sync_field_state');
-    await db.run('DELETE FROM sync_waiting');
-    await db.run('DELETE FROM sync_deferred');
-    await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
-    // seed journal entries must never publish: the phone's first word is its ack, not its seed data
-    await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+    const triggers = await db.all<{ name: string; sql: string }>(
+      `SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL AND name IN (${LEDGER_DELETE_TRIGGERS.map(() => '?').join(',')})`,
+      ...LEDGER_DELETE_TRIGGERS);
+    for (const t of triggers) await db.run(`DROP TRIGGER ${quote(t.name)}`);
+    try {
+      for (const tbl of [...MERGE_ORDER].reverse()) await db.run(`DELETE FROM ${quote(tbl)}`);
+      await db.run('DELETE FROM id_map');
+      await db.run('DELETE FROM sync_alias');
+      await db.run('DELETE FROM sync_row');
+      await db.run('DELETE FROM sync_field_state');
+      await db.run('DELETE FROM sync_waiting');
+      await db.run('DELETE FROM sync_deferred');
+      await db.run(`DELETE FROM sync_uid WHERE tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+      // seed journal entries must never publish: the phone's first word is its ack, not its seed data
+      await db.run("UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE sent_at IS NULL AND superseded_at IS NULL");
+    } finally {
+      for (const t of triggers) await db.run(t.sql);
+    }
   });
+}
+
+/** The fresh-install seed categories (migration 001), restored verbatim after a replace. */
+const SEED_CATEGORIES: Array<[string, number, number]> = [
+  ['شاشة', 1, 10], ['بطارية', 0, 20], ['سوكت شحن', 0, 30], ['سماعة', 0, 40],
+  ['ميكروفون', 0, 50], ['كاميرا', 0, 60], ['فلات', 0, 70], ['شحن', 0, 80], ['أخرى', 0, 999],
+];
+
+/** Sync bookkeeping that must not survive a replace: markers, cursors, conflicts, review, waiting rows. */
+const REPLACE_CLEAR_TABLES = [
+  'sync_applied_change', 'sync_bootstrap_chunk', 'sync_bootstrap_stage', 'sync_cursor',
+  'sync_conflict', 'sync_review', 'sync_dropped', 'sync_duplicate', 'sync_notice',
+  'sync_suspect', 'sync_recent', 'sync_agreed', 'sync_peer', 'sync_remote', 'sync_report',
+] as const;
+
+/**
+ * «استبدال بيانات الموبايل ببيانات الكومبيوتر»: the owner confirmed the computer is the reference and this
+ * phone's own shop data goes. One transaction: wipe the 17 synced tables and every sync marker, reseed
+ * the fresh-install defaults (seed categories, empty shop profile), reset numbering, rotate the journal
+ * instance and drop the journal itself so the old phone can never write back, and return to unpaired —
+ * pairing then proceeds exactly as an empty phone, read-only from submission until the snapshot verifies.
+ *
+ * Preserved untouched: licence activation, app PIN/lock, theme and other app settings, the Drive link and
+ * backup settings, the shop link and this installation's anonymous device identity (the computer
+ * authorises that same identity at pairing; generation increments fence every older journal), technicians
+ * and local logs (outside sync scope). Photo index rows go with the repairs they pointed at; photo files
+ * on disk are left orphaned, never uploaded.
+ *
+ * Refused while verified (active sync) or while a transfer is already applying chunks: re-pairing a
+ * verified phone is the computer showing a new code, not a local wipe under a live sync.
+ */
+export async function replacePhoneDataWithPcSnapshot(db: ADb): Promise<{ state: BootstrapState }> {
+  const local = await localBootstrap(db);
+  const chunksDone = local.generation
+    ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
+    : 0;
+  if (local.state === 'verified') throw new Error('REPLACE_VERIFIED');
+  if (!replaceAllowed(local.state, chunksDone)) throw new Error('REPLACE_IN_PROGRESS');
+  await txFor(db).run(async () => {
+    await wipeSyncedTables(db);
+    await withJournalPaused(db, async () => {
+      for (const tbl of REPLACE_CLEAR_TABLES) await db.run(`DELETE FROM ${quote(tbl)}`).catch(() => undefined);
+      await db.run('DELETE FROM repair_photos').catch(() => undefined);
+      await db.run('DELETE FROM change_log');
+      for (const [name, isScreen, sortOrder] of SEED_CATEGORIES) {
+        await db.run('INSERT INTO categories (name, is_screen, sort_order, is_system) VALUES (?, ?, ?, 1)', name, isScreen, sortOrder);
+      }
+      await db.run("INSERT INTO shop_profile (id, name, phone, address, updated_at) VALUES (1, '', '', '', '')");
+      await db.run('UPDATE sequences SET value = 0');
+      for (const key of ['shop_name', 'shop_phone', 'shop_address']) await putSetting(db, key, '');
+      for (const key of ['sync_pairing_code', 'sync_pairing_expires', 'sync_pairing_attempts', 'sync_bootstrap_chunks_total', VERIFIED_GENERATION_KEY, SECTIONS_KEY, APPLIED_ROWS_KEY]) {
+        await dropSetting(db, key);
+      }
+    });
+    await rotateInstance(db);
+    await setLocal(db, {
+      state: 'unpaired', generation: 0, peer_uid: null, peer_instance: null,
+      cutoff_seq: null, manifest_digest: null, detail: 'replaced',
+    });
+  });
+  return { state: 'unpaired' };
 }
 
 export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
@@ -494,17 +773,40 @@ export async function downloadBootstrap(
     'SELECT chunk_id FROM sync_bootstrap_chunk WHERE generation = ?', generation)).map((r) => r.chunk_id));
 
   if (applied.size === 0) {
-    if (!(await isSeedOnly(db)) && !opts.replaceConfirmed) {
+    if (!(await isSeedOnly(db)) && !opts.replaceConfirmed && !(await snapshotDerivedOnly(db))) {
       // The computer is the reference and this phone holds data of its own: replacing it silently would lose
       // work. Stay read-only and say so; the owner backs up or resets, then pairs again.
+      // Snapshot-derived partial data is the exception: it came from the computer, the phone was
+      // read-only while it arrived, and refusing it loops the owner through replace forever —
+      // wipe it below and restart this generation clean.
       await setLocal(db, { state: 'verify-failed', detail: 'phone-has-data' });
       return { state: 'verify-failed', detail: 'phone-has-data', chunksDone: 0, chunksTotal: manifest.chunks.length };
     }
-    await txFor(db).run(async () => { await wipeSyncedTables(db); });
+    await txFor(db).run(async () => {
+      await wipeSyncedTables(db);
+      // markers of an older generation's partial snapshot must not outlive the clean restart
+      await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation != ?', generation);
+    });
+    await dropSetting(db, APPLIED_ROWS_KEY);
+    await dropSetting(db, SECTIONS_KEY);
   }
 
+  // visible-first: apply chunks in section order when the manifest names their sections
+  // (older PC manifests carry no sections and keep their published order)
+  const sectionRank = (chunk: BootstrapManifest['chunks'][number]): number => {
+    const ranks = (chunk.sections ?? [])
+      .map((key) => BOOTSTRAP_SECTIONS.findIndex((s) => s.key === key))
+      .filter((r) => r >= 0);
+    return ranks.length ? Math.min(...ranks) : Number.MAX_SAFE_INTEGER;
+  };
+  const orderedChunks = manifest.chunks.some((c) => c.sections?.length)
+    ? [...manifest.chunks].sort((a, b) => sectionRank(a) - sectionRank(b) || a.id.localeCompare(b.id))
+    : manifest.chunks;
+  const appliedRows = applied.size === 0 ? {} : await storedAppliedRows(db);
+  await updateSectionProgress(db, manifest, appliedRows);
+
   let doneThisRun = 0;
-  for (const chunk of manifest.chunks) {
+  for (const chunk of orderedChunks) {
     if (applied.has(chunk.id)) continue;
     if (opts.maxChunks !== undefined && doneThisRun >= opts.maxChunks) {
       await setLocal(db, { state: 'bootstrapping', detail: null });
@@ -533,6 +835,8 @@ export async function downloadBootstrap(
     });
     applied.add(chunk.id);
     doneThisRun += 1;
+    for (const entry of entries) appliedRows[entry.tbl] = (appliedRows[entry.tbl] ?? 0) + 1;
+    await updateSectionProgress(db, manifest, appliedRows);
   }
 
   await setLocal(db, { state: 'verifying', detail: null });
@@ -573,6 +877,9 @@ export async function downloadBootstrap(
       manifest_digest: sha256Hex(JSON.stringify(manifest.tables)), detail: null,
     });
   });
+  await putSetting(db, VERIFIED_GENERATION_KEY, String(generation));
+  await updateSectionProgress(db, manifest,
+    Object.fromEntries(MERGE_ORDER.map((tbl) => [tbl, manifest.tables[tbl]?.count ?? 0])));
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
 }
 

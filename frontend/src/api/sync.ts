@@ -42,6 +42,12 @@ export interface BootstrapStatus {
   state: BootstrapState; generation: number; detail: string | null;
   chunksDone: number; chunksTotal: number;
   pairingCode: string | null; pairingExpiresAt: string | null; recoveryCodeOnce: string | null;
+  /** this phone holds shop data of its own, so a first transfer would refuse (phone-has-data) */
+  phoneHasData?: boolean;
+  /** the owner may confirm replacing this phone's shop data with the computer's snapshot */
+  canReplace?: boolean;
+  /** visible-first transfer sections: done / current / pending, named for the progress card */
+  sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
 }
 /** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
 export interface SyncReviewEntry {
@@ -94,6 +100,9 @@ export const syncApi = {
   /** present the code shown on the computer; the phone stays read-only until the first transfer verifies */
   submitPairing: async (code: string) =>
     (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/pairing/submit', data: { code }, timeout: 0 })).data,
+  /** «استبدال بيانات الموبايل ببيانات الكومبيوتر»: confirmed erase of this phone's shop data, back to empty-phone pairing */
+  replaceData: async () =>
+    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 0 })).data,
   /** the clear log: values that lost a conflict, with both sides */
   review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,

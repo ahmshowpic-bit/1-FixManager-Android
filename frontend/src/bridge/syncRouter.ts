@@ -13,7 +13,7 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, submitPairing, type SyncPlatform } from '../lib/syncExchange';
-import { bootstrapStatus, localBootstrap } from '../../../backend/src/core/sync/protocol';
+import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -211,6 +211,32 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     }
     void startWatch();
     await exchangeOverQueue(db, mine).catch(() => null);
+    res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
+  });
+
+  /**
+   * «استبدال بيانات الموبايل ببيانات الكومبيوتر»: the owner confirmed, in a separate step, that this
+   * phone's shop data is erased and the computer's snapshot takes its place. The phone returns to
+   * unpaired and seed-only; pairing with a code then proceeds as an empty phone. Refused while verified
+   * or while a transfer is already applying — never a wipe under a live sync.
+   */
+  r.post('/replace-data', async (req: MiniRequest, res: MiniResponse) => {
+    if (bodyOf(req).confirm !== true) {
+      throw new AppError('VALIDATION_ERROR', 'لازم تأكيد صريح قبل استبدال بيانات الموبايل.', 422);
+    }
+    try {
+      await replacePhoneDataWithPcSnapshot(db);
+    } catch (e) {
+      const code = String((e as Error).message);
+      if (code === 'REPLACE_VERIFIED') {
+        throw new AppError('CONFLICT', 'الموبايل مربوط وبياناته متأكدة مع الكومبيوتر، فمش هنمسحها من هنا. لو عايز تربط من جديد، اطلب كود ربط جديد من الكومبيوتر.', 409);
+      }
+      if (code === 'REPLACE_IN_PROGRESS') {
+        throw new AppError('CONFLICT', 'أول نقلة شغالة وبدأت توصل فعلًا. سيبها تخلص وتتأكد، وبعدها كل حاجة هتشتغل لوحدها.', 409);
+      }
+      throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّر استبدال بيانات الموبايل.'), 422);
+    }
+    stopWatch();   // unpaired now: nothing to watch until he pairs again with a code
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 

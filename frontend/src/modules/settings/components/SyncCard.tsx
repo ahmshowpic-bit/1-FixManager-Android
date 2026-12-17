@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudDownload, History, TriangleAlert } from 'lucide-react';
+import { CloudDownload, History, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
@@ -98,8 +98,16 @@ export function SyncCard() {
   // read, but a card already on screen (or a cached page) must not show one even for a moment, so the rule is applied here
   // too: a refused row keeps its sentence, anything else needs at least one differing field.
   const questions = (q.data ?? []).filter((c) => c.reason === 'missing-reference' || (c.fields?.length ?? 0) > 0);
-  // five seconds while the card is open: the numbers and the listener line move by themselves, as on the computer
-  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
+  // five seconds while the card is open: the numbers and the listener line move by themselves, as on the computer.
+  // While pairing/bootstrap is in flight, poll faster so the progress step and chunk count move visibly
+  // instead of looking hung between polls.
+  const status = useQuery({
+    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
+    refetchInterval: (query) => {
+      const state = query.state.data?.bootstrap?.state;
+      return state && ['pairing', 'bootstrapping', 'verifying'].includes(state) ? 2_000 : 5_000;
+    },
+  });
   // What this screen last knew about the link. A status request that is still loading, or that failed, must never turn a
   // linked account back into a «ربط حساب Google» button: the toast, the listener and the session all say linked, and a card
   // that asks him to link again looks like the app lost his account.
@@ -112,6 +120,8 @@ export function SyncCard() {
   const [busy, setBusy] = useState<number | null>(null);
   const [pairCode, setPairCode] = useState('');
   const [pairing, setPairing] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const boot = status.data?.bootstrap ?? null;
   const review = useQuery({
     queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
@@ -245,8 +255,26 @@ export function SyncCard() {
     });
   };
 
-  const reviewSeen = async (): Promise<void> => {
-    try {
+  /**
+   * «استبدال بيانات الموبايل ببيانات الكومبيوتر»: two steps, never one tap. The first press only opens
+   * the explanation; the erase runs from the confirm inside it, and the phone then pairs as empty.
+   */
+  const replaceData = async (): Promise<void> => {
+    await runPending(setReplacing, async () => {
+      try {
+        await syncApi.replaceData();
+        setConfirmReplace(false);
+        toast.success('اتمسحت بيانات المحل من الموبايل. اربطه بكود من الكومبيوتر، وأول نقلة هتوصله كاملة.');
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'تعذّر استبدال بيانات الموبايل');
+      }
+    }, () => {
+      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+      void qc.invalidateQueries({ queryKey: key });
+    });
+  };
+
+  const reviewSeen = async (): Promise<void> => {    try {
       await syncApi.reviewSeen();
       void qc.invalidateQueries({ queryKey: ['sync', 'review'] });
       void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
@@ -255,24 +283,42 @@ export function SyncCard() {
     }
   };
 
-  /** The first transfer, in his words: read-only until it verifies, then everything works by itself. */
-  const bootLine = ((): { text: string; warn?: boolean } | null => {
+  /**
+   * The first transfer, in his words: read-only until it verifies, then everything works by itself.
+   * In-flight states carry a step label and, once chunks are counted, a progress fraction — a bare
+   * «جارٍ الربط…» with nothing moving read as a hang on the real device.
+   */
+  const bootLine = ((): { text: string; warn?: boolean; step?: string; progress?: number } | null => {
     if (!boot) return null;
     switch (boot.state) {
       case 'verified': return { text: 'الموبايل مربوط بالكومبيوتر، والبيانات متأكدة على الجهازين.' };
       case 'pairing': return boot.detail === 'pairing-rejected'
         ? { text: 'الكود ما اتقبلش: يا غلط يا انتهت مدته. اطلب كود جديد من الكومبيوتر واكتبه هنا. الموبايل للقراءة بس لحد ما الربط يخلص.', warn: true }
-        : { text: 'مستنيين الكومبيوتر يوافق على الربط. سيبه مفتوح، والموبايل للقراءة بس لحد ما أول نقلة تخلص وتتأكد.' };
-      case 'bootstrapping':
+        : {
+          step: 'مستنيين موافقة الكومبيوتر…',
+          text: 'الكود وصل للكومبيوتر ومستنيين يوافق على الربط. سيبه مفتوح، والموبايل للقراءة بس لحد ما أول نقلة تخلص وتتأكد.',
+        };
+      case 'bootstrapping': {
+        const currentSection = boot.sections?.find((s) => s.state === 'current');
+        return {
+          step: currentSection
+            ? `بنستلم ${currentSection.label}…${boot.chunksTotal > 0 ? ` وصل ${boot.chunksDone} من ${boot.chunksTotal}` : ''}`
+            : boot.chunksTotal > 0
+              ? `بنستلم بيانات المحل من الكومبيوتر: وصل ${boot.chunksDone} من ${boot.chunksTotal}…`
+              : 'بنستلم بيانات المحل من الكومبيوتر…',
+          progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
+          text: 'أول نقلة من الكومبيوتر شغالة، والأقسام بتوصل بالترتيب: الرئيسية الأول، وبعدها المخزون، وبعدها العملاء، وبعدها باقي الأقسام. الموبايل للقراءة بس لحد ما تخلص وتتأكد، وبعدها هيفتح لوحده.',
+        };
+      }
       case 'verifying': return {
-        text: boot.chunksTotal > 0
-          ? `أول نقلة من الكومبيوتر شغالة: وصل ${boot.chunksDone} من ${boot.chunksTotal}. الموبايل للقراءة بس لحد ما تخلص وتتأكد، وبعدها هيفتح لوحده.`
-          : 'أول نقلة من الكومبيوتر بدأت. الموبايل للقراءة بس لحد ما تخلص وتتأكد، وبعدها هيفتح لوحده.',
+        step: 'بنراجع البيانات سجل بسجل…',
+        progress: 1,
+        text: 'النقلة وصلت ودلوقتي بنتأكد إن كل سجل مطابق للكومبيوتر. الموبايل للقراءة بس لحد ما المراجعة تخلص، وبعدها هيفتح لوحده.',
       };
       case 'verify-failed': return {
         warn: true,
         text: boot.detail === 'phone-has-data'
-          ? 'الموبايل ده عليه بيانات من قبل، فما استبدلناهاش ببيانات الكومبيوتر. خد نسخة احتياطية الأول، وبعدها اربط من جديد.'
+          ? 'الموبايل ده عليه بيانات من قبل، فما استبدلناهاش ببيانات الكومبيوتر لوحدنا. لو الكومبيوتر هو الصح، خد نسخة احتياطية الأول وبعدها دوس «استبدال بيانات الموبايل ببيانات الكومبيوتر» تحت.'
           : 'أول نقلة ما اتأكدتش، فالموبايل لسه للقراءة بس وبيانات الكومبيوتر زي ما هي. جرّب الربط من جديد بكود جديد من الكومبيوتر.',
       };
       case 'fenced': return { warn: true, text: 'الكومبيوتر ما عادش معترف بالموبايل ده، فهو للقراءة بس. اربطه من جديد بكود من شاشة الكومبيوتر.' };
@@ -307,7 +353,9 @@ export function SyncCard() {
         ) : linkedKnown === false ? (
           <>
             <Button size="sm" disabled={linking} onClick={() => void linkNow()}>
-              {linking ? 'جارٍ الربط…' : 'ربط حساب Google'}
+              {linking
+                ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />بنربط حساب Google…</>
+                : 'ربط حساب Google'}
             </Button>
             <span className="text-[11px] leading-6 text-muted">
               موافقة واحدة من جوجل: مين حضرتك، والنسخة على Drive. من غير ربط، البرنامج شغال على الجهاز ده لوحده.
@@ -320,7 +368,42 @@ export function SyncCard() {
       </div>
 
       {bootLine ? (
-        <p className={`mt-3 rounded-xl border border-border p-3 text-xs leading-6 ${bootLine.warn ? 'text-warning' : 'text-muted'}`}>{bootLine.text}</p>
+        <div className={`mt-3 rounded-xl border border-border p-3 text-xs leading-6 ${bootLine.warn ? 'text-warning' : 'text-muted'}`}>
+          {bootLine.step ? (
+            <p className="flex items-center gap-2 font-bold text-foreground">
+              <Loader2 size={16} className="shrink-0 animate-spin text-primary" aria-hidden="true" />
+              {bootLine.step}
+            </p>
+          ) : null}
+          {bootLine.progress !== undefined ? (
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted/40" role="progressbar"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(bootLine.progress * 100)}
+              aria-label="تقدم أول نقلة من الكومبيوتر">
+              <div className="h-full rounded-full bg-primary transition-all duration-500"
+                style={{ width: `${Math.round(bootLine.progress * 100)}%` }} />
+            </div>
+          ) : null}
+          {boot?.sections?.length && boot.state !== 'verified' ? (
+            <ul className="mt-2 space-y-1" aria-label="أقسام النقلة واللي باقي منها">
+              {boot.sections.map((section) => (
+                <li key={section.key} className="flex items-center gap-2">
+                  {section.state === 'done' ? (
+                    <span className="font-bold text-primary" aria-hidden="true">✓</span>
+                  ) : section.state === 'current' ? (
+                    <Loader2 size={14} className="animate-spin text-primary" aria-hidden="true" />
+                  ) : (
+                    <span className="inline-block h-3.5 w-3.5 rounded-full border border-border" aria-hidden="true" />
+                  )}
+                  <span className={section.state === 'pending' ? 'text-muted' : 'font-bold text-foreground'}>
+                    {section.label}
+                    {section.state === 'done' ? ' — وصلت' : section.state === 'current' ? ' — بتستلم دلوقتي' : ' — لسه جاية'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className={bootLine.step ? 'mt-2' : undefined}>{bootLine.text}</p>
+        </div>
       ) : null}
       {needsCode ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -328,8 +411,36 @@ export function SyncCard() {
             inputMode="numeric" maxLength={6} placeholder="الكود من الكومبيوتر" aria-label="كود الربط من الكومبيوتر"
             className="w-44 rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.4em]" />
           <Button size="sm" disabled={pairing || pairCode.length !== 6} onClick={() => void submitCode()}>
-            {pairing ? 'جارٍ الربط…' : 'اربط بالكومبيوتر'}
+            {pairing
+              ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />بنبعت الكود للكومبيوتر…</>
+              : 'اربط بالكومبيوتر'}
           </Button>
+        </div>
+      ) : null}
+      {boot?.canReplace ? (
+        <div className="mt-3 rounded-xl border border-border p-3">
+          <p className="text-xs leading-6 text-muted">
+            الموبايل ده عليه بيانات محل من قبل. لو بيانات الكومبيوتر هي الصح، تقدر تستبدل بيانات الموبايل بيها: بيانات المحل اللي هنا تتمسح، والموبايل يرتبط بالكومبيوتر كأنه فاضي وتوصله نسخة كاملة منه.
+          </p>
+          {confirmReplace ? (
+            <>
+              <p className="mt-2 text-xs leading-6 text-warning">
+                تأكيد أخير: بيانات المحل على الموبايل ده هتتمسح ومش هترجع من التطبيق. اتأكد الأول إن عندك نسخة احتياطية منها، وإن الكومبيوتر عليه البيانات الصح. التفعيل وقفل التطبيق وربط Drive مش هيتأثروا.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" disabled={replacing} onClick={() => void replaceData()}>
+                  {replacing ? 'جارٍ الاستبدال…' : 'أيوه، استبدل البيانات'}
+                </Button>
+                <Button size="sm" variant="outline" disabled={replacing} onClick={() => setConfirmReplace(false)}>إلغاء</Button>
+              </div>
+            </>
+          ) : (
+            <div className="mt-3">
+              <Button size="sm" variant="outline" onClick={() => setConfirmReplace(true)}>
+                استبدال بيانات الموبايل ببيانات الكومبيوتر
+              </Button>
+            </div>
+          )}
         </div>
       ) : null}
 

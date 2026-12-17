@@ -40,6 +40,9 @@ export const isBootstrapPending = async (db: ADb): Promise<boolean> =>
 const ALLOWED: Array<{ method: string; path: RegExp }> = [
   { method: 'POST', path: /^\/sync\/(run|watch)$/ },
   { method: 'POST', path: /^\/sync\/pairing(\/.*)?$/ },
+  // the owner's confirmed replace of this phone's data with the computer's snapshot: the way out of
+  // verify-failed/phone-has-data, so it must move while the transfer is pending
+  { method: 'POST', path: /^\/sync\/replace-data$/ },
   { method: 'POST', path: /^\/sync\/review\/seen$/ },
   { method: 'POST', path: /^\/license(\/.*)?$/ },
   { method: 'POST', path: /^\/settings\/auth\/(login|logout)$/ },

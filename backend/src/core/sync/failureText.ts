@@ -7,10 +7,14 @@
  *
  * The rule for the raw text: it never reaches the screen, whatever the library decided to call the error.
  */
-export type FailureKind = 'offline' | 'session' | 'other';
+export type FailureKind = 'offline' | 'session' | 'not-authorised' | 'other';
 
 const OFFLINE = /fetch failed|failed to fetch|networkerror|network request failed|network error|enotfound|econnrefused|econnreset|econnaborted|etimedout|err_internet_disconnected|err_network|err_name_not_resolved|offline|unavailable|timed out|timeout/i;
-const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|permission-denied|unauthenticated|unauthorized|\b401\b|\b403\b/i;
+// A rules 403 is the computer not (or no longer) authorising this installation — the device
+// token refreshes itself and the shop session only names the shop, so demanding a Google
+// re-link for it sent the owner in circles. Only a real auth failure (401 / auth/*) is a session.
+const NOT_AUTHORISED = /permission-denied|permission_denied|\b403\b/i;
+const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|unauthenticated|unauthorized|\b401\b/i;
 const ARABIC = /[\u0600-\u06FF]/;
 
 /** Which kind of failure this is. A dropped connection and a lost session need different sentences. */
@@ -19,6 +23,7 @@ export const failureKind = (e: unknown): FailureKind => {
     ? e
     : `${(e as { code?: unknown })?.code ?? ''} ${(e as Error)?.message ?? ''} ${(e as { name?: unknown })?.name ?? ''}`;
   if (OFFLINE.test(raw)) return 'offline';
+  if (NOT_AUTHORISED.test(raw)) return 'not-authorised';
   if (SESSION.test(raw)) return 'session';
   return 'other';
 };
@@ -37,6 +42,8 @@ export const failureText = (e: unknown): string => {
       return 'النت قطع. اللي عملته محفوظ وهيوصل لوحده أول ما النت يرجع.';
     case 'session':
       return 'الحساب محتاج تسجيل دخول تاني. اربط حساب Google من كارت النسخ الاحتياطي.';
+    case 'not-authorised':
+      return 'الكومبيوتر لسه ما وافقش على الموبايل ده. سيب الكومبيوتر مفتوح، ولو ظهر كود ربط على شاشته اكتبه في كارت المزامنة.';
     default: {
       const raw = String((e as Error)?.message ?? e ?? '').trim();
       return raw && ARABIC.test(raw) ? raw : 'حصلت مشكلة والمزامنة ما كملتش. اللي عملته محفوظ وهنحاول تاني لوحدنا.';
