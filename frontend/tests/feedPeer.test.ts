@@ -25,12 +25,12 @@ function freshDb(): NodeADb {
 }
 
 /** A stand-in queue client that records which device's journal was asked for. */
-function fakeClient(asked: string[], docs: Array<Record<string, unknown>> = []) {
+function fakeClient(asked: string[], docs: Array<Record<string, unknown>> = [], published: Array<Record<string, unknown>> = []) {
   return {
     shopId: () => 'shop-1',
     useToken: () => undefined,
     token: () => 'tok',
-    publish: async () => undefined,
+    publish: async (doc: Record<string, unknown>) => { published.push(doc); },
     publishDevice: async () => undefined,
     devices: async () => ['android', 'pc'],
     deviceInfo: async (d: string) => { asked.push(`deviceInfo:${d}`); return { name: d, at: '', instance: 'inst-pc' }; },
@@ -58,6 +58,24 @@ describe('the phone feed reads the computer, not itself', () => {
     expect(asked.some((a) => a === 'changes:pc')).toBe(true);
     expect(asked.some((a) => a === 'changes:android')).toBe(false);
     expect(asked.some((a) => a === 'deviceInfo:pc')).toBe(true);
+  });
+
+  it('also pushes this device\'s own edits on the same tick, so a change leaves without a restart', async () => {
+    process.env.FM_FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', apiKey: 'k' });
+    const asked: string[] = []; const published: Array<Record<string, unknown>> = [];
+    setQueueSession(fakeClient(asked, [], published) as never);
+    const db = freshDb();
+    await db.run("INSERT INTO customers (name, phone) VALUES ('عميل من الموبايل','01000000000')");
+    const api = new MiniRouter();
+    api.use('/sync', createSyncRouter(db, 'android') as never);
+
+    await dispatch(api, 'POST', '/sync/watch', { on: true }, H);
+    stop = async () => { await dispatch(api, 'POST', '/sync/watch', { on: false }, H); };
+    await new Promise((res) => setTimeout(res, 50));
+
+    const mine = published.filter((d) => (d as { device?: string }).device === 'android');
+    expect(mine.some((d) => (d as { tbl?: string }).tbl === 'customers')).toBe(true);
+    expect(await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL')).toMatchObject({ n: 0 });
   });
 
   it('the computer\'s device is the one whose instance it follows, so its cursor is the one that moves', async () => {

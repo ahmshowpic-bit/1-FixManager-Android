@@ -7,7 +7,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { applyRemote } from '../../../backend/src/core/sync/firestore';
+import { applyRemote, publishPending } from '../../../backend/src/core/sync/firestore';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
@@ -65,6 +65,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // cannot attach on this build (two copies of the Firebase SDK), and this path is proven by the run-on-open exchange.
     watch = startRestFeed({
       drain: async () => {
+        // Both directions on the same tick: our own edits leave now instead of waiting for the next launch, and the other
+        // device's journal is read from where the cursor is. A short publish budget keeps the tick near its interval; the
+        // feed never runs two ticks at once, so a slow one delays the next rather than piling up.
+        await publishPending(db, client, mine, 3000);
         const r = await applyRemote(db, client, otherPlatform(mine));   // the OTHER device's journal: `mine` is our own name
         const ins = r.applied ? Object.values(r.applied.inserted).reduce((s, n) => s + n, 0) : 0;
         const upd = r.applied ? Object.values(r.applied.updated).reduce((s, n) => s + n, 0) : 0;
