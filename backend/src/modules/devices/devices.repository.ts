@@ -180,7 +180,9 @@ export class RepairItemRepository extends ABaseRepository {
   }
   async remove(id: number): Promise<boolean> {
     await this.requireTx('repairItems.remove');
-    return (await this.db.run('DELETE FROM repair_items WHERE id = ?', id)).changes > 0;
+    // A tombstone, never a missing row: the other device must be able to tell "he removed this line" from "it never
+    // arrived", and an older copy of the line must not put it back.
+    return (await this.db.run('UPDATE repair_items SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', nowIso(), nowIso(), id)).changes > 0;
   }
   async listByRepair(repairId: number): Promise<RepairItem[]> {
     return mapRows<RepairItem>((await this.db.all(`SELECT ri.*, it.brand AS item_brand FROM repair_items ri LEFT JOIN items it ON it.id = ri.item_id
