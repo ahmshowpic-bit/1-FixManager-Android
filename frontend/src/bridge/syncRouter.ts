@@ -112,6 +112,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: hasQueueSession(),
+      // «اتشال N نسخة مكررة»: what the silent cleanup removed on this device, so the answer exists if he ever asks. It is a
+      // muted line, not an announcement.
+      deduped: await (async () => {
+        const row = await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'last_dedupe'");
+        if (!row) return null;
+        try { return JSON.parse(row.value) as { removed: number; at: string; groups: number }; } catch { return null; }
+      })(),
     } });
   });
 

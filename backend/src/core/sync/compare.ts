@@ -121,10 +121,18 @@ export async function dedupeLedger(db: ADb, remove: boolean): Promise<DuplicateR
   const rowsBefore = await ledgerRowCount(db);
   const totalBefore = await ledgerTotal(db);
   if (remove && groups.length) {
-    for (const g of groups) {
-      const keep = Math.min(...g.ids);
-      const drop = g.ids.filter((id) => id !== keep);
-      if (drop.length) await db.run(`DELETE FROM ${JSON.stringify(g.tbl)} WHERE id IN (${drop.map(() => '?').join(',')})`, ...drop);
+    // STRICTLY LOCAL. The journal triggers fire on a delete, and a tombstone from this device would be newer than the other
+    // device's rows and would delete HIS MONEY THERE. The deletes therefore run with the apply window open, which is the same
+    // switch the merge uses while it applies the other device's rows: nothing of this cleanup is ever published.
+    await db.run('UPDATE sync_state SET applying = 1 WHERE id = 1');
+    try {
+      for (const g of groups) {
+        const keep = Math.min(...g.ids);
+        const drop = g.ids.filter((id) => id !== keep);
+        if (drop.length) await db.run(`DELETE FROM ${JSON.stringify(g.tbl)} WHERE id IN (${drop.map(() => '?').join(',')})`, ...drop);
+      }
+    } finally {
+      await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1');
     }
   }
   return { groups, rowsBefore, rowsAfter: await ledgerRowCount(db), totalBefore, totalAfter: await ledgerTotal(db) };
