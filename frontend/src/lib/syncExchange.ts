@@ -72,6 +72,10 @@ export interface QueueExchangeResult {
 export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
   const cfg = loadFirestoreConfig();
   if (!cfg) return null;
+  // Explicit disconnect («فصل الحساب») stops sync until the owner reconnects. The stored
+  // shop id alone must never drive the exchange: it did, and a signed-out phone kept
+  // downloading the bootstrap as its device identity while the card said disconnected.
+  if (!hasQueueSession()) return null;
   const shopId = await ensureLinked(db);
   if (!shopId) return null;
   const local = await localBootstrap(db).catch(() => null);
@@ -100,6 +104,7 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
 export async function submitPairing(db: ADb, code: string): Promise<void> {
   const cfg = loadFirestoreConfig();
   if (!cfg) throw new Error('النسخة دي مش متظبطة للمزامنة: مفيش إعدادات Firebase جوه التطبيق.');
+  if (!hasQueueSession()) throw new Error('اربط حساب Google الأول، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.');
   const shopId = await ensureLinked(db);
   if (!shopId) throw new Error('اربط حساب Google الأول، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.');
   await withDeviceClient(db, cfg, shopId, (client, identity) =>

@@ -65,6 +65,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (watch?.running()) return true;
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
+    if (!hasQueueSession()) { stopWatch(); watchWhy = 'no-session'; return false; } // disconnected: feed stays off
     const shopId = await ensureLinked(db);
     if (!shopId) { watchWhy = 'no-session'; return false; }
     const local = await localBootstrap(db).catch(() => null);
@@ -92,9 +93,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const whyNoListener = (): typeof watchWhy => {
     if (watch?.running()) return null;
     if (!loadFirestoreConfig()) return 'no-config';
-    // startWatch runs on every status poll and records why it could not start; a Google session is no
-    // longer required once the shop is linked (the device identity carries the exchange), so the old
-    // no-session/no-token guesses would only contradict the bootstrap state shown beside them.
+    if (!hasQueueSession()) return 'no-session'; // explicit disconnect: card says so, feed is off
     return watchWhy;
   };
 

@@ -290,6 +290,11 @@ export function SyncCard() {
    */
   const bootLine = ((): { text: string; warn?: boolean; step?: string; progress?: number } | null => {
     if (!boot) return null;
+    // Disconnected is a stopped state, said plainly: no spinner, no progress bar
+    // pretending the transfer is running while the account is unlinked.
+    if (linkedKnown === false && boot.state !== 'unpaired') {
+      return { warn: true, text: 'الحساب مفصول، فالمزامنة واقفة ومش هتتحرك لوحدها. اربط حساب Google تاني عشان تكمل من مكان ما وقفت.' };
+    }
     switch (boot.state) {
       case 'verified': return { text: 'الموبايل مربوط بالكومبيوتر، والبيانات متأكدة على الجهازين.' };
       case 'pairing': return boot.detail === 'pairing-rejected'

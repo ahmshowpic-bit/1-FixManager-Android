@@ -22,7 +22,9 @@ check('our own trigger refusal is a row refusal', isRowRejection(new Error('PROF
 check('so is a SQLite constraint text', isRowRejection(new Error('CHECK constraint failed: total >= 0')));
 check('a real failure is not dressed up as a row refusal', !isRowRejection(new Error('database is locked')) && !isRowRejection(new Error('no such table: repairs')));
 
-// 2. the behaviour: a withdrawal the receiving device cannot cover is HELD, the rest of the bundle still lands
+// 2. the behaviour (v80): a peer withdrawal the receiving balance cannot YET cover applies as the
+// other device's authoritative state — the funding collection may simply not have arrived yet, and
+// holding it blocked the whole first transfer at 0 of 2. The rest of the bundle lands too.
 const bundle = {
   from: 'phone',
   rows: {
@@ -33,10 +35,10 @@ const bundle = {
 const r = await applyMergeBundle(db, bundle);
 check('the bundle did not fail', r !== null && r !== undefined);
 check('the good row was applied', (o.db.prepare("SELECT COUNT(*) AS n FROM customers WHERE name = 'محمد'").get() as { n: number }).n === 1);
-check('the refused row is a rejected row, with a reason he can act on', (r.rejected ?? []).length === 1 && /رصيد الأرباح/.test((r.rejected ?? [])[0]?.why ?? ''), JSON.stringify(r.rejected));
+check('the withdrawal applied, not rejected', (r.rejected ?? []).length === 0, JSON.stringify(r.rejected));
 const held = o.db.prepare("SELECT COUNT(*) AS n FROM sync_conflict WHERE reason = 'rejected'").get() as { n: number };
-check('and he can see it on the card', held.n === 1);
-check('nothing was invented in the ledger', (o.db.prepare('SELECT COALESCE(SUM(amount),0) AS s FROM profit_transactions').get() as { s: number }).s === 0);
+check('nothing held on the card', held.n === 0);
+check('ledger holds exactly the peer row', (o.db.prepare('SELECT COALESCE(SUM(amount),0) AS s FROM profit_transactions').get() as { s: number }).s === -50000);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
