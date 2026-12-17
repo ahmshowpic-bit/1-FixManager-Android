@@ -16,14 +16,27 @@ function Thumb({ photo, onOpen, onMissing }: { photo: DevicePhoto; onOpen: (src:
   return <button type="button" onClick={() => onOpen(res.src)} className="aspect-square overflow-hidden rounded-lg border border-border"><img src={res.src} alt="صورة الجهاز" className="size-full object-cover" /></button>;
 }
 
-/** The pictures taken when the device was received. Shows nothing when there are none. */
-export function DevicePhotos({ repairId }: { repairId: number }) {
+/**
+ * The pictures taken when the device was received. Shows nothing when there are none — except when the record says there ARE
+ * pictures on the phone and this device has none of the files (the computer, or a phone after a reinstall): then it says how
+ * many, because the files stay on the phone and nothing is uploaded.
+ */
+export function DevicePhotos({ repairId, photoCount = 0 }: { repairId: number; photoCount?: number }) {
   const q = useQuery({ queryKey: ['repair-photos', repairId], queryFn: () => repairsApi.photos(repairId) });
   const [big, setBig] = useState<string | null>(null);
   const [missingIds, setMissingIds] = useState<number[]>([]);
   const rows = q.data ?? [];
   const missing = missingIds.length > 0;
-  if (rows.length === 0) return null;
+  if (rows.length === 0) {
+    if (photoCount > 0) {
+      return (
+        <section data-device-photos-elsewhere className="rounded-lg border border-dashed border-border p-3 text-xs leading-6 text-muted">
+          فيه {photoCount.toLocaleString('ar-EG')} {photoCount === 1 ? 'صورة' : 'صور'} للجهاز ده على الموبايل. الصور نفسها بتفضل على الموبايل ومش بتترفع.
+        </section>
+      );
+    }
+    return null;
+  }
   return (
     <section data-device-photos className="space-y-1.5" aria-label="صور الجهاز">
       <h3 className="text-sm font-bold">صور الجهاز</h3>

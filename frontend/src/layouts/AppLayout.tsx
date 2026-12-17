@@ -110,9 +110,16 @@ export function AppLayout() {
     // the daily copy asks for its four-digit number once, here, the first time it is due with none stored
     void maybeAutoBackup().then(() => { if (backupPinNeeded()) setPinPromptOpen(true); });
   }, [shop.data]);
-  // once per opening: remove device photos 30 days after delivery (and the leftovers of deleted devices / restores)
+  // Device photos go 30 days after DELIVERY (his rule): once when the app opens, and again every day while it stays open —
+  // a shop that never closes the app must not keep a picture forever because day 30 fell on a day nobody restarted.
+  // The sweep is idempotent and compares dates, so an app opened on day 40 cleans exactly like one opened on day 31.
   const photosSwept = useRef(false);
-  useEffect(() => { if (!shop.data || photosSwept.current || !(isPhoneBuild())) return; photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }, [shop.data]);
+  useEffect(() => {
+    if (!shop.data || !isPhoneBuild()) return;
+    if (!photosSwept.current) { photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }
+    const daily = setInterval(() => { void sweepExpiredPhotos(); }, 24 * 60 * 60 * 1000);
+    return () => clearInterval(daily);
+  }, [shop.data]);
   useEffect(() => { document.title = shopName || 'FIX MANAGER'; }, [shopName]);        // Electron shows the page title in the window's title bar
 
   // The strip behind the status bar follows the screen: the app's own page surface in the shell (the banner is gone, so

@@ -235,7 +235,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
             </div>
             <div className="space-y-4">
               <InfoPanel details={d} />
-              <DevicePhotos repairId={d.repair.id} />
+              <DevicePhotos repairId={d.repair.id} photoCount={d.repair.photoCount} />
               <div className="overflow-hidden rounded-lg border border-border">
                 {!hideCosts && <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>}
                 {!hideCosts && <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>}
