@@ -82,11 +82,11 @@ for (const t of tables) {
 }
 check('every row of every shared table arrived', missing.length === 0, missing.join(', '));
 check('the child rows sit under the right parent', (await count(phone, "SELECT COUNT(*) AS n FROM repairs r JOIN customers c ON c.id = r.customer_id WHERE c.name = 'سيد عبد الله'")) === 2);
-// A delete travels as a notice, never as a column: the phone keeps the row it just received and tells him the computer
-// removed it, so nothing he typed here disappears without his word.
-const d136 = await phone.all<{ id: number; deleted_at: string | null; status: string }>("SELECT id, deleted_at, status FROM repairs WHERE device_code = 'DV-0136'");
-const notice = await phone.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_notice WHERE tbl = 'repairs' AND kind = 'deleted-elsewhere'");
-check('a device he deleted on the computer arrives as a notice, not a silent delete', d136.length === 1 && d136[0]!.deleted_at === null && (notice?.n ?? 0) >= 1, JSON.stringify({ d136, notice }));
+// A device he deleted on the computer arrives exactly as the computer has it — deleted — and he is not asked to confirm
+// a deletion he did not make on this phone.
+const d136 = await phone.all<{ id: number; deleted_at: string | null }>("SELECT id, deleted_at FROM repairs WHERE device_code = 'DV-0136'");
+const notices = (await phone.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_notice WHERE kind = 'deleted-elsewhere'"))?.n ?? 0;
+check('the deleted device came over as the computer has it, without a question', d136.length === 1 && d136[0]!.deleted_at !== null && notices === 0, JSON.stringify({ d136, notices }));
 check('the phone kept its own journal quiet', (await count(phone, 'SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL')) === 0);
 
 // ---- the seed itself must not trip over a shared table that has no `id` column of its own

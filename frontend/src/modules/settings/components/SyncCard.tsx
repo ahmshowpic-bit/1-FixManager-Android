@@ -3,7 +3,7 @@ import { CloudDownload, History, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
-import { syncApi, type SyncConflict, type SyncRecent, type SyncSkipped } from '@/api/sync';
+import { syncApi, type SyncConflict, type SyncRecent } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
@@ -88,7 +88,6 @@ export function SyncCard() {
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
-  const skipped: SyncSkipped[] = lastSyncResult()?.skipped ?? [];
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
@@ -224,12 +223,6 @@ export function SyncCard() {
       </div>
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
-
-      {skipped.length ? (
-        <p className="mt-3 rounded-xl bg-warning-soft px-3 py-2 text-xs leading-6 text-warning">
-          وصل {skipped.length === 1 ? 'حاجة واحدة' : `${skipped.length} حاجات`} الكومبيوتر شالها أو مش موجودة هنا، ومحدش غيّرها عندك. هتلاقيها تحت في «الكومبيوتر شال».
-        </p>
-      ) : null}
 
       {(dropped.data ?? []).length ? (
         <div className="mt-4">
