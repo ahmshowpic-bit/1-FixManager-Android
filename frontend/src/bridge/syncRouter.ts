@@ -130,7 +130,15 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         });
         return;
       }
-      summary = await exchangeOnce(db, mine);
+      // No queue session and no Drive link: the Drive fallback's own sentence talks about «كارت النسخ الاحتياطي», which is the
+      // computer's screen. On the phone the button is on THIS card, so say that instead — the same words the card uses.
+      summary = await exchangeOnce(db, mine).catch((e: unknown) => {
+        const m = (e as { message?: string } | null)?.message ?? '';
+        if (!hasQueueSession() && /مش مربوط بحساب Google/.test(m)) {
+          throw new AppError('CONFLICT', 'مفيش ربط بحساب Google على الموبايل. اضغط «ربط حساب Google» في كارت المزامنة ده، وبعدها التغييرات هتوصل لوحدها.', 409);
+        }
+        throw e;
+      });
     } catch (e) {
       if (e instanceof PacketTooLargeError) {
         // a row that can never fit: say so plainly, and say that nothing was sent

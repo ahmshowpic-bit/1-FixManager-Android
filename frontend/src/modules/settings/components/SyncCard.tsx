@@ -9,7 +9,8 @@ import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
-import { lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
+import { lastSyncAt, lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
+import { syncRunLine } from '@/lib/syncRunLine';
 import { linkGoogleAccount } from '@/lib/linkAccount';
 import { signOutQueue } from '@/lib/firebaseAuth';
 
@@ -80,7 +81,8 @@ const subject = (c: SyncConflict): string => {
 export function SyncCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
-  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
+  // five seconds while the card is open: the numbers and the listener line move by themselves, as on the computer
+  const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, refetchInterval: 5_000 });
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
@@ -90,6 +92,7 @@ export function SyncCard() {
 
   const open = (q.data ?? []).filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
+  const runLine = syncRunLine({ last: lastSyncResult(), at: lastSyncAt(), error: errorLine }, formatDateTime);
   /**
    * The listener, in one line with one number he can read out: «المستمع» and how many changes it delivered since the app
    * opened. Zero with a live listener means nothing has changed yet; zero with a dead one means sync is not instant, and the
@@ -195,9 +198,9 @@ export function SyncCard() {
       <p className="mt-1 text-xs leading-6 text-muted">
         التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل — وهي مفتوحة على الجهازين، بتوصل لوحدها من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
       </p>
-      {/* the old transport's counts («اتبعت X، ووصل Y») are gone with it; a FAILED exchange still says so, because silence
-          is exactly what he spent an afternoon on */}
-      {errorLine ? <p className="mt-2 text-xs leading-6 text-warning">آخر مزامنة ما كملتش: {errorLine}</p> : null}
+      {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
+          still wins, because silence is exactly what he spent an afternoon on. */}
+      {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
 
       {/* The link, here, always visible. It was only in the first-run onboarding, so a man who had passed that screen had no
