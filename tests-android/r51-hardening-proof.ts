@@ -10,7 +10,20 @@ import { AppError } from '../backend/src/core/errors';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const throws = (f: () => unknown): boolean => { try { f(); return false; } catch (e) { return e instanceof AppError && e.status === 422; } };
+// Only a 422 counts as "refused". Anything else — a missing sample file, a typo — is the harness failing, not the guard
+// passing, so it is re-thrown loudly instead of being counted as a refusal.
+const throws = (f: () => unknown): boolean => {
+  try { f(); return false; }
+  catch (e) {
+    if (e instanceof AppError) return e.status === 422;
+    throw e;
+  }
+};
+const SAMPLE = '/tmp/samples/android-R48-style-complete-SYNTHETIC-3000.msbak';
+if (!fs.existsSync(SAMPLE)) {
+  console.error(`FAIL the sample this proof crafts from is missing: ${SAMPLE}`);
+  process.exit(1);
+}
 const salt16 = Buffer.alloc(16, 7).toString('base64');
 const good = { name: 'scrypt' as const, N: 32768, r: 8, p: 1, salt: salt16 };
 
