@@ -51,7 +51,7 @@ export interface CompareMoneySource {
   (month?: string): Promise<{ profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number }>;
 }
 
-export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, money?: CompareMoneySource): MiniRouter {
+export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, moneySource?: CompareMoneySource): MiniRouter {
   const r = new MiniRouter();
   /**
    * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
@@ -130,10 +130,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       dropped: await droppedCount(db) + await suspectCount(db),
       rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
     };
-    const money = money ? await money(month || undefined).catch(() => null) : null;
+    const figures = moneySource ? await moneySource(month || undefined).catch(() => null) : null;
     res.json({ success: true, data: {
       device: mine, at: new Date().toISOString(), month: month || 'current', tables, queue,
-      money: money ?? { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
+      money: figures ?? { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
     } });
   });
 
