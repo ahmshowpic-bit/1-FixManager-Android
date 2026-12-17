@@ -98,11 +98,22 @@ const after = snapshot(raw);
 const changed = Object.keys(before).filter((t) => t !== 'schema_migrations' && before[t] !== after[t]);
 check('every pre-existing row is byte-identical after the migration (ids, values, codes)', changed.length === 0, changed.join(',') || 'no table changed');
 check('device_code values are exactly the same rows', JSON.stringify(raw.prepare('SELECT id, device_code FROM repairs ORDER BY id').all()) === JSON.stringify(beforeCodes));
-check('AUTOINCREMENT counters unchanged', JSON.stringify(sequences(raw)) === JSON.stringify(beforeSequences));
+// The invariant is about the counters that EXISTED: a migration must never renumber a row or move a table's counter. New
+// tables bring their own counter row at 0 (the schema grows every release), and `change_log` is the journal — a migration
+// that records its own work moves it by design, so it is not a data counter. Comparing the whole map made this assertion
+// fail on schema growth rather than on a renumbering, which is not what it is here to catch.
+const afterSequences = sequences(raw);
+const moved = Object.keys(beforeSequences).filter((t) => t !== 'change_log' && afterSequences[t] !== beforeSequences[t]);
+check('AUTOINCREMENT counters unchanged', moved.length === 0, moved.map((t) => `${t}: ${beforeSequences[t]} -> ${afterSequences[t]}`).join(', ') || 'no pre-existing counter moved');
 check('integrity_check ok', (raw.pragma('integrity_check') as { integrity_check: string }[])[0]?.integrity_check === 'ok');
 check('foreign_key_check clean', (raw.pragma('foreign_key_check') as unknown[]).length === 0);
-check('the migrations only ADDED columns (repairs gained code_prefix, updated_by and code_number, nothing else changed)',
-  JSON.stringify((raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name)) === JSON.stringify([...beforeCols.repairs!, 'code_prefix', 'updated_by', 'code_number']));
+// The invariant is that nothing was REMOVED or reordered: an additive column is allowed, and every release adds some
+// (019 added code_prefix/updated_by/code_number, 048 added photo_count). The old form listed the exact expected columns,
+// so every later migration broke a test that was never about those later columns.
+const afterRepairCols = (raw.prepare('PRAGMA table_info(repairs)').all() as { name: string }[]).map((c) => c.name);
+const keptPrefix = beforeCols.repairs!.every((c, i) => afterRepairCols[i] === c);
+check('the migrations only ADDED columns to repairs (nothing removed, nothing reordered)',
+  keptPrefix, afterRepairCols.slice(beforeCols.repairs!.length).join(',') || 'nothing added');
 check('every pre-existing repair has code_number NULL, so its sticker number is still the one in device_code',
   (raw.prepare('SELECT count(*) AS n FROM repairs WHERE code_number IS NOT NULL').get() as { n: number }).n === 0);
 check('every pre-existing row got a sync uid, and the counters did not move for it',
