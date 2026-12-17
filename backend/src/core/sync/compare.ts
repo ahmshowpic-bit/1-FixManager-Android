@@ -95,14 +95,21 @@ export interface DuplicateReport {
 
 const LEDGER_TABLES = ['profit_transactions', 'capital_transactions'] as const;
 
+/** Every column a row says something with — id is the only one that may differ between two copies of the same row. */
+const ledgerColumns = async (db: ADb, tbl: string): Promise<string[]> =>
+  (await db.all<{ name: string }>(`PRAGMA table_info(${JSON.stringify(tbl)})`)).map((c) => c.name).filter((c) => c !== 'id');
+
 export async function duplicateLedgerGroups(db: ADb): Promise<DuplicateGroup[]> {
   const out: DuplicateGroup[] = [];
   for (const tbl of LEDGER_TABLES) {
-    const rows = await db.all<{ id: number; amount: number; kind: string; ref_type: string | null; ref_id: number | null; created_at: string }>(
-      `SELECT id, amount, kind, ref_type, ref_id, created_at FROM ${JSON.stringify(tbl)} ORDER BY id`);
+    const cols = await ledgerColumns(db, tbl);
+    const rows = await db.all<{ id: number; amount: number; created_at: string }>(
+      // id is selected for the deletion that may follow; it is not part of the key (two copies differ only in their id)
+      `SELECT id, ${cols.map((c) => JSON.stringify(c)).join(', ')} FROM ${JSON.stringify(tbl)} ORDER BY id`);
     const groups = new Map<string, typeof rows>();
     for (const r of rows) {
-      const key = `${r.amount}|${r.kind}|${r.ref_type ?? ''}|${r.ref_id ?? ''}|${r.created_at}`;
+      // The key is the WHOLE row, not a chosen few columns: two rows that differ in note, reference or moment are two rows.
+      const key = JSON.stringify(cols.map((c) => (r as unknown as Record<string, unknown>)[c] ?? null));
       const list = groups.get(key) ?? [];
       list.push(r);
       groups.set(key, list);
@@ -121,10 +128,12 @@ export async function dedupeLedger(db: ADb, remove: boolean): Promise<DuplicateR
   const rowsBefore = await ledgerRowCount(db);
   const totalBefore = await ledgerTotal(db);
   if (remove && groups.length) {
-    // STRICTLY LOCAL. The journal triggers fire on a delete, and a tombstone from this device would be newer than the other
-    // device's rows and would delete HIS MONEY THERE. The deletes therefore run with the apply window open, which is the same
-    // switch the merge uses while it applies the other device's rows: nothing of this cleanup is ever published.
-    await db.run('UPDATE sync_state SET applying = 1 WHERE id = 1');
+    // Two switches, both restored in a finally:
+    //   deduping = 1 opens the ledger's delete trigger for exactly these statements (051);
+    //   applying = 1 keeps the journal quiet, so no tombstone leaves this device and nothing of his can be deleted on the
+    //   computer — he told us the computer is the reference.
+    // If anything throws, both go back and the error goes up: a cleanup that fails must never report success.
+    await db.run('UPDATE sync_state SET applying = 1, deduping = 1 WHERE id = 1');
     try {
       for (const g of groups) {
         const keep = Math.min(...g.ids);
@@ -132,7 +141,7 @@ export async function dedupeLedger(db: ADb, remove: boolean): Promise<DuplicateR
         if (drop.length) await db.run(`DELETE FROM ${JSON.stringify(g.tbl)} WHERE id IN (${drop.map(() => '?').join(',')})`, ...drop);
       }
     } finally {
-      await db.run('UPDATE sync_state SET applying = 0 WHERE id = 1');
+      await db.run('UPDATE sync_state SET applying = 0, deduping = 0 WHERE id = 1');
     }
   }
   return { groups, rowsBefore, rowsAfter: await ledgerRowCount(db), totalBefore, totalAfter: await ledgerTotal(db) };

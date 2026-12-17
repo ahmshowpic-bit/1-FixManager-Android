@@ -50,7 +50,9 @@ export async function exchangeOverQueue(db: ADb, mine: SyncPlatform): Promise<{ 
   // Silent, local, and only exact copies: the same money row written more than once on this device is one row. It runs after
   // every exchange, so the mess cannot rebuild itself, and it never leaves the device (see dedupeLedger: the deletes happen
   // with the journal paused, so no tombstone travels and nothing of his can be deleted on the computer).
-  const cleaned = await dedupeLedger(db, true).catch(() => null);
+  // A failure here must not be swallowed: a cleanup that could not delete would otherwise report money fixed that is not.
+  let cleaned: Awaited<ReturnType<typeof dedupeLedger>> | null = null;
+  try { cleaned = await dedupeLedger(db, true); } catch (e) { console.warn('dedupe failed', (e as Error).message); }
   if (cleaned && cleaned.rowsBefore > cleaned.rowsAfter) {
     await db.run(`INSERT INTO settings (key, value) VALUES ('last_dedupe', ?)
                   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
