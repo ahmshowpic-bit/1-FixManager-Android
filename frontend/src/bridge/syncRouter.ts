@@ -11,7 +11,7 @@ import { applyRemote, publishPending } from '../../../backend/src/core/sync/fire
 import { dedupeLedger, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
-import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount } from '../../../backend/src/core/sync/conflicts';
+import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, otherPlatform, type SyncPlatform } from '../lib/syncExchange';
 import { queueIdToken } from '../lib/firebaseAuth';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -106,6 +106,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (!watch?.running() && hasQueueSession() && queueIdToken()) void startWatch().catch(() => undefined);
     res.json({ success: true, data: {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      // rows held because the row they point at has not arrived yet: they apply by themselves, nothing to answer
+      waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
       // the listener, so a dead feed can never look alive: state, how many changes it delivered, and why it stopped
       listener: watch?.health() ?? null,

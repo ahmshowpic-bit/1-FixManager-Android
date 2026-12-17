@@ -36,6 +36,8 @@ export interface MergeDuplicateResult {
 export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number;
+  /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
+  waiting?: number;
   /** the feed that makes sync instant; null when it is not running at all */
   listener?: SyncListenerHealth | null;
   listenerWhy?: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null;

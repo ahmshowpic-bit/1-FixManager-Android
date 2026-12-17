@@ -298,6 +298,12 @@ export function SyncCard() {
         </div>
       ) : null}
 
+      {(status.data?.waiting ?? 0) > 0 ? (
+        <p className="mt-3 text-[11px] leading-6 text-muted">
+          {(status.data?.waiting ?? 0) === 1 ? 'فيه حركة مستنية' : `فيه ${status.data?.waiting} حاجات مستنية`} لحد ما توصل الحاجة اللي بتشاور عليها — هتتنقل لوحدها، مفيش حاجة تتعمل.
+        </p>
+      ) : null}
+
       {open.length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>

@@ -10,6 +10,7 @@ import { isSynced } from './transport';
 import { applyRemoteDelete } from './merge';
 import { retryRejected } from './conflicts';
 import { ensureInstance } from './instance';
+import { attachRefUids } from './refUids';
 import { applyMergeBundle, holdRejected, isConnectionFailure, MERGE_ORDER, POLYMORPHIC, snapshotOf, type MergeResult, type MergeTable, type Row } from './merge';
 import type { ChangeDocument, FirestoreClient } from './firestoreClient';
 
@@ -94,6 +95,7 @@ export async function publishPending(db: ADb, client: FirestoreClient, device: s
     let out: { row: Row | null; uid: string | null; agreed: boolean };
     try {
       out = await outgoing(db, e.tbl, e.rowId);
+      if (out.row) out.row = await attachRefUids(db, e.tbl, out.row);
       const parents = out.row ? await parentsFor(db, e.tbl, out.row) : [];
       doc = {
         id: `${device}_${instance}_${e.seq}`, instance, seq: e.seq, device, tbl: e.tbl, rowId: e.rowId,
