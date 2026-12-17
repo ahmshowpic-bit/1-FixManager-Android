@@ -267,71 +267,8 @@ public class DriveBackupPlugin extends Plugin {
   JSObject r=new JSObject();r.put("files",arr);call.resolve(r);
  });}
 
- // ------------------------------------------------ sync: one small file per device, kept apart from the backups
- // These two files carry the change packets the two devices exchange. They are named without the backup pattern, so
- // they never appear in his backup list and can never be restored as a backup by mistake.
- static final Pattern SYNC_PATH=Pattern.compile("^sync/[a-z0-9-]{1,60}\\.json$");
- static final long SYNC_MAX=4L*1024*1024;
- static final String SYNC_KIND="sync";
-
- private static String syncDriveName(String name){return name.replace('/','-');}
-
- private JSONObject findSync(String token,String name)throws Exception{
-  String q="name = '"+syncDriveName(name)+"' and trashed = false";
-  String url="https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=10&q="+URLEncoder.encode(q,"UTF-8")+"&fields="+URLEncoder.encode("files(id,name,size,modifiedTime,appProperties)","UTF-8");
-  HttpURLConnection c=open(url,"GET",token);check(c);
-  JSONArray a=new JSONObject(new String(readAll(c.getInputStream()),"UTF-8")).getJSONArray("files");
-  for(int i=0;i<a.length();i++){JSONObject f=a.getJSONObject(i);JSONObject ap=f.optJSONObject("appProperties");if(ap!=null&&SYNC_KIND.equals(ap.optString("kind","")))return f;}
-  return null;
- }
-
- /** Writes one sync file, replacing its previous content so Drive keeps exactly two small files. */
- @PluginMethod public void syncPut(PluginCall call){
-  final String name=call.getString("name","");final String body=call.getString("body","");
-  if(!SYNC_PATH.matcher(name).matches()){call.reject("اسم ملف المزامنة غير صالح.","FAILED");return;}
-  if(body==null||body.getBytes().length>SYNC_MAX){call.reject("بيانات المزامنة أكبر من الحد.","FAILED");return;}
-  withToken(call,token->{
-   byte[] data=body.getBytes("UTF-8");
-   JSONObject found=findSync(token,name);
-   if(found!=null){
-    HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files/"+found.getString("id")+"?uploadType=media&fields="+URLEncoder.encode("id,name,size","UTF-8"),"PATCH",token);
-    c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=UTF-8");c.setFixedLengthStreamingMode(data.length);
-    try(OutputStream out=c.getOutputStream()){out.write(data);}
-    check(c);
-    JSObject r=new JSObject();r.put("name",name);call.resolve(r);return;
-   }
-   String boundary="fm"+System.currentTimeMillis();
-   JSONObject meta=new JSONObject().put("name",syncDriveName(name)).put("parents",new JSONArray().put("appDataFolder"))
-    .put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("kind",SYNC_KIND));
-   ByteArrayOutputStream mp=new ByteArrayOutputStream();
-   try{
-    mp.write(("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta.toString()+"\r\n--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").getBytes("UTF-8"));
-    mp.write(data);
-    mp.write(("\r\n--"+boundary+"--\r\n").getBytes("UTF-8"));
-   }catch(IOException e){throw new DriveError("FAILED","تعذّر تجهيز بيانات المزامنة.");}
-   byte[] all=mp.toByteArray();
-   HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields="+URLEncoder.encode("id,name,size","UTF-8"),"POST",token);
-   c.setDoOutput(true);c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);c.setFixedLengthStreamingMode(all.length);
-   try(OutputStream out=c.getOutputStream()){out.write(all);}
-   check(c);
-   JSObject r=new JSObject();r.put("name",name);call.resolve(r);
-  });
- }
-
- /** Reads the other device's file; present=false when it has not written one yet. */
- @PluginMethod public void syncGet(PluginCall call){
-  final String name=call.getString("name","");
-  if(!SYNC_PATH.matcher(name).matches()){call.reject("اسم ملف المزامنة غير صالح.","FAILED");return;}
-  withToken(call,token->{
-   JSONObject found=findSync(token,name);
-   JSObject r=new JSObject();r.put("name",name);
-   if(found==null){r.put("present",false);r.put("body","");call.resolve(r);return;}
-   HttpURLConnection c=open("https://www.googleapis.com/drive/v3/files/"+found.getString("id")+"?alt=media","GET",token);check(c);
-   String text=new String(readAll(c.getInputStream()),"UTF-8");
-   if(text.getBytes().length>SYNC_MAX)throw new DriveError("FAILED","ملف المزامنة أكبر من الحد.");
-   r.put("present",true);r.put("body",text);call.resolve(r);
-  });
- }
+ // Drive is backup only under protocol 2: the sync packet files (syncPut/syncGet) are gone, and
+ // nothing in the app can write or read them. Sync with the computer is the Firestore exchange.
 
  /** A resumable chunk must be a multiple of 256 KB (except the last one); 1 MB keeps the request count low. */
  static final int CHUNK=1024*1024;

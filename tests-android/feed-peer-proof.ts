@@ -1,82 +1,97 @@
-// Run: npx tsx ../tests-android/feed-peer-proof.ts (from backend/)
+// Run: npx tsx tests-android/feed-peer-proof.ts (from the repo root; also works from backend/)
 //
-// Two things the phone's five-second feed must get right, both of which were wrong:
-//
-// 1. It read its OWN journal. applyRemote(db, client, peer) reads the journal of the device it is given, and the phone passed
-//    `mine` ('android'), so it polled its own changes, applied nothing and spent reads — the computer's work only appeared
-//    after the app was restarted.
-// 2. It only pulled. Publishing happened once, at launch, so an edit made on the phone waited for the next open.
-//
-// This drives the real router over the real database and a stand-in queue client that records what it is asked for.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { openDatabase } from '../backend/src/core/database/connection';
-import { migrate } from '../backend/src/core/database/migrator';
-import { NodeADb } from '../backend/src/core/database/adb-node';
+// The feed under protocol 2: it only starts for a pairing/bootstrapping/verified phone, speaks
+// as the phone's device identity (never the shop account), publishes only after verification
+// (send gate), reads only the authorised computer journal, stops when hidden and catches up
+// from the cursor when shown again. A local auth stub mints the phone identity; the Firestore
+// fake is the same one the protocol proofs use. No real Firebase.
+import http from 'node:http';
+import { makeWorld, claim, pairAndBootstrap, count, checker, SHOP, type Device } from './protocol-harness';
+import { firestoreExchange } from '../backend/src/core/sync/firestore';
+import { linkShop, localBootstrap } from '../backend/src/core/sync/protocol';
+import { forgetDeviceToken } from '../backend/src/core/sync/deviceAuth';
 import { MiniRouter, dispatch } from '../backend/src/bridge/miniexpress';
 import { createSyncRouter } from '../frontend/src/bridge/syncRouter';
-import { setQueueSession } from '../frontend/src/lib/syncExchange';
 
-let pass = 0, fail = 0;
-const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
+const { check, done } = checker();
+const { fake, pc, phone, freshPhone } = await makeWorld();
+await claim(pc);
+await pc.db.run("INSERT INTO customers (name) VALUES ('محمد')");
+const tick = async (d: Device) => firestoreExchange(d.db, d.ctx);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const H = { authorization: 'Bearer t', 'content-type': 'application/json' };
 
-process.env.FM_FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', apiKey: 'k' });
+// auth stub: signUp/refresh answer with the phone's uid as both uid and token (the fake's bearer)
+const auth = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      localId: phone.uid, idToken: phone.uid, refreshToken: 'refresh-stub', expiresIn: '3600',
+      user_id: phone.uid, id_token: phone.uid, refresh_token: 'refresh-stub', expires_in: '3600',
+    }));
+  });
+});
+await new Promise<void>((r) => auth.listen(0, '127.0.0.1', r));
+const authUrl = `http://127.0.0.1:${(auth.address() as { port: number }).port}`;
+process.env.FM_FIREBASE_CONFIG = JSON.stringify({
+  projectId: 'demo-shop', apiKey: 'test-key', baseUrl: fake.url, authBaseUrl: authUrl,
+});
+forgetDeviceToken();
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feed-peer-'));
-const fresh = (): NodeADb => {
-  const o = openDatabase({ path: path.join(dir, `shop-${crypto.randomBytes(4).toString('hex')}.db`), key: crypto.randomBytes(32) });
-  migrate({ db: o.db, dir: path.join(process.cwd(), 'src/migrations'), capabilities: { sqliteVersion: '3.50', fts5: true, fts5Trigram: true } });
-  return new NodeADb(o.db);
+const routerFor = (d: Device) => {
+  const r = new MiniRouter();
+  r.use('/sync', createSyncRouter(d.db, 'android') as never);
+  return r;
 };
 
-const asked: string[] = [];
-const published: Array<Record<string, unknown>> = [];
-const client = {
-  shopId: () => 'shop-1',
-  useToken: () => undefined,
-  token: () => 'tok',
-  publish: async (doc: Record<string, unknown>) => { published.push(doc); },
-  publishDevice: async () => undefined,
-  devices: async () => ['android', 'pc'],
-  deviceInfo: async (d: string) => { asked.push(`deviceInfo:${d}`); return { name: d, at: '', instance: 'inst-pc' }; },
-  changes: async (d: string) => { asked.push(`changes:${d}`); return []; },
-};
+// an unpaired phone: the feed does not start, nothing is published or read
+const stray = freshPhone('phone-uid-feed-stray');
+await linkShop(stray.db, SHOP);
+await stray.db.run("INSERT INTO categories (name) VALUES ('مش هتتنشر')");
+const strayRouter = routerFor(stray);
+const strayWatch = await dispatch(strayRouter, 'POST', '/sync/watch', { on: true }, {});
+check('the feed does not start before pairing',
+  (strayWatch.body as { data?: { watching?: boolean } }).data?.watching === false
+  && (await localBootstrap(stray.db)).state === 'unpaired');
+await tick(pc);
+check('and its queued rows never reach the computer',
+  (await count(pc.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'مش هتتنشر'")) === 0);
 
-// ---- a phone with one customer of its own, waiting to go out
-const db = fresh();
-await db.run("INSERT INTO customers (name, phone) VALUES ('عميل من الموبايل','01000000000')");
-setQueueSession(client as never);
-const api = new MiniRouter();
-api.use('/sync', createSyncRouter(db, 'android') as never);
-const watch = (on: boolean) => dispatch(api, 'POST', '/sync/watch', { on }, H);
+// a verified phone: the feed catches up from the computer journal
+await pairAndBootstrap(pc, phone);
+check('the phone verified first', (await localBootstrap(phone.db)).state === 'verified');
+await pc.db.run("INSERT INTO categories (name) VALUES ('جرابات')");
+await tick(pc);
+const router = routerFor(phone);
+const on = await dispatch(router, 'POST', '/sync/watch', { on: true }, {});
+await sleep(300);
+check('the feed starts for a verified phone and the computer change arrives',
+  (on.body as { data?: { watching?: boolean } }).data?.watching === true
+  && (await count(phone.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'جرابات'")) === 1);
 
-const started = await watch(true);
-await sleep(120);
-check('watching starts', started.status === 200);
-check('the feed reads the COMPUTER\'s journal', asked.includes('changes:pc') && !asked.includes('changes:android'), asked.slice(0, 4).join(','));
-check('and follows the computer\'s instance', asked.includes('deviceInfo:pc'));
-const mine = published.filter((d) => (d as { device?: string }).device === 'android');
-check('it publishes this device\'s own edit on the same tick', mine.some((d) => (d as { tbl?: string }).tbl === 'customers'), `published=${published.length}`);
-check('and the journal entry is marked sent', ((await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL'))?.n ?? -1) === 0);
-const cursors = await db.all<{ peer: string }>('SELECT peer FROM sync_cursor');
-check('the only cursor it keeps is the computer\'s', cursors.every((c) => c.peer === 'pc'), cursors.map((c) => c.peer).join(','));
+// and publishes the phone's own verified work
+await phone.db.run("INSERT INTO categories (name) VALUES ('اسكرينات')");
+await dispatch(router, 'POST', '/sync/watch', { on: true }, {});
+await sleep(300);
+await tick(pc);
+check('the feed publishes the verified phone’s work to the computer',
+  (await count(pc.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'اسكرينات'")) === 1);
 
-// ---- going to the background stops it: no calls at all while the app is away
-await watch(false);
-const callsWhenHidden = asked.length;
-await sleep(150);
-check('a hidden app makes no calls', asked.length === callsWhenHidden, `${asked.length - callsWhenHidden} calls`);
+// hidden: no calls, nothing arrives; shown again: one catch-up read
+await dispatch(router, 'POST', '/sync/watch', { on: false }, {});
+await pc.db.run("INSERT INTO categories (name) VALUES ('سماعات')");
+await tick(pc);
+await sleep(400);
+check('while hidden the feed makes no calls and nothing arrives',
+  (await count(phone.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'سماعات'")) === 0);
+await dispatch(router, 'POST', '/sync/watch', { on: true }, {});
+await sleep(300);
+check('shown again, it catches up from the cursor',
+  (await count(phone.db, "SELECT COUNT(*) AS n FROM categories WHERE name = 'سماعات'")) === 1);
+await dispatch(router, 'POST', '/sync/watch', { on: false }, {});
 
-// ---- and coming back catches up from the cursor in one read
-await watch(true);
-await sleep(60);
-check('coming back reads the computer\'s journal again', asked.length > callsWhenHidden);
-await watch(false);
-setQueueSession(null);
-
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+delete process.env.FM_FIREBASE_CONFIG;
+auth.close();
+await fake.close();
+done();

@@ -75,6 +75,17 @@ const subject = (c: SyncConflict): string => {
   return c.label ? `${base}: ${c.label}` : base;
 };
 
+/** A review-log value in his words: scalars as themselves, a whole row named by its table only. */
+const reviewValue = (column: string | null, raw: string | null): string => {
+  if (raw === null || raw === '') return 'فاضي';
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (v !== null && typeof v === 'object') return 'قيمة كاملة محفوظة في السجل';
+    return shownValue(column ?? '', v);
+  } catch { return shownValue(column ?? '', raw); }
+};
+const authorWord = (a: string | null): string => (a === 'pc' ? 'الكومبيوتر' : a === 'android' ? 'الموبايل' : 'جهاز تاني');
+
 
 /**
  * Phone only: the two devices changed the same thing. Nothing was overwritten: the list shows both values and he picks.
@@ -99,6 +110,13 @@ export function SyncCard() {
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
+  const [pairCode, setPairCode] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const boot = status.data?.bootstrap ?? null;
+  const review = useQuery({
+    queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
+    enabled: (status.data?.review ?? 0) > 0,
+  });
 
   const open = questions.filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
@@ -210,18 +228,73 @@ export function SyncCard() {
     }
   };
 
+  const submitCode = async (): Promise<void> => {
+    await runPending(setPairing, async () => {
+      try {
+        const r = await syncApi.submitPairing(pairCode.trim());
+        setPairCode('');
+        toast.success(r.bootstrap.state === 'verified'
+          ? 'تم الربط، وبيانات الكومبيوتر وصلت واتأكدت.'
+          : 'اتبعت الكود. سيب الكومبيوتر مفتوح، وأول نقلة هتوصل لوحدها.');
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'تعذّر إرسال الكود');
+      }
+    }, () => {
+      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+      void qc.invalidateQueries({ queryKey: key });
+    });
+  };
+
+  const reviewSeen = async (): Promise<void> => {
+    try {
+      await syncApi.reviewSeen();
+      void qc.invalidateQueries({ queryKey: ['sync', 'review'] });
+      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'تعذّر قفل السجل');
+    }
+  };
+
+  /** The first transfer, in his words: read-only until it verifies, then everything works by itself. */
+  const bootLine = ((): { text: string; warn?: boolean } | null => {
+    if (!boot) return null;
+    switch (boot.state) {
+      case 'verified': return { text: 'الموبايل مربوط بالكومبيوتر، والبيانات متأكدة على الجهازين.' };
+      case 'pairing': return boot.detail === 'pairing-rejected'
+        ? { text: 'الكود ما اتقبلش: يا غلط يا انتهت مدته. اطلب كود جديد من الكومبيوتر واكتبه هنا. الموبايل للقراءة بس لحد ما الربط يخلص.', warn: true }
+        : { text: 'مستنيين الكومبيوتر يوافق على الربط. سيبه مفتوح، والموبايل للقراءة بس لحد ما أول نقلة تخلص وتتأكد.' };
+      case 'bootstrapping':
+      case 'verifying': return {
+        text: boot.chunksTotal > 0
+          ? `أول نقلة من الكومبيوتر شغالة: وصل ${boot.chunksDone} من ${boot.chunksTotal}. الموبايل للقراءة بس لحد ما تخلص وتتأكد، وبعدها هيفتح لوحده.`
+          : 'أول نقلة من الكومبيوتر بدأت. الموبايل للقراءة بس لحد ما تخلص وتتأكد، وبعدها هيفتح لوحده.',
+      };
+      case 'verify-failed': return {
+        warn: true,
+        text: boot.detail === 'phone-has-data'
+          ? 'الموبايل ده عليه بيانات من قبل، فما استبدلناهاش ببيانات الكومبيوتر. خد نسخة احتياطية الأول، وبعدها اربط من جديد.'
+          : 'أول نقلة ما اتأكدتش، فالموبايل لسه للقراءة بس وبيانات الكومبيوتر زي ما هي. جرّب الربط من جديد بكود جديد من الكومبيوتر.',
+      };
+      case 'fenced': return { warn: true, text: 'الكومبيوتر ما عادش معترف بالموبايل ده، فهو للقراءة بس. اربطه من جديد بكود من شاشة الكومبيوتر.' };
+      case 'unpaired': return linkedKnown === true
+        ? { text: 'لسه ما اتربطش بالكومبيوتر. من الكومبيوتر اطلب كود ربط واكتبه هنا، وأول نقلة هتوصل لوحدها.' }
+        : null;
+      default: return null;
+    }
+  })();
+  const needsCode = !!boot && ['unpaired', 'pairing', 'fenced', 'verify-failed'].includes(boot.state) && linkedKnown === true;
+
   return (
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكومبيوتر</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل — وهي مفتوحة على الجهازين، بتوصل لوحدها من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، مش بنختار عنك: بنسألك.
+        التغييرات اللي بتعملها على الموبايل بتروح للكومبيوتر، واللي بتتعمل على الكومبيوتر بترجع للموبايل — وهي مفتوحة على الجهازين، بتوصل لوحدها من غير ما تعمل حاجة. لو نفس الحاجة اتغيرت على الجهازين، اللي يوصل الأول هو اللي يثبت، والتانية بتتحفظ في سجل تحت عشان تشوفها.
       </p>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {listenerLine ? <p className={`mt-2 text-xs leading-6 ${listenerLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{listenerLine.text}</p> : null}
       {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة من الجهاز. بنحاول تاني لوحدنا — مش محتاج تربط الحساب تاني.</p> : null}
-      {status.data?.deduped && status.data.deduped.removed > 0 ? <p className="mt-2 text-xs leading-6 text-muted">اتشال {status.data.deduped.removed} نسخة مكررة من حركات الفلوس على الجهاز ده.</p> : null}
 
       {/* The link, here, always visible. It was only in the first-run onboarding, so a man who had passed that screen had no
           way to sign in at all — and this card told him to press a button «فوق» that did not exist. */}
@@ -246,7 +319,40 @@ export function SyncCard() {
         )}
       </div>
 
-      {q.isError ? <p className="mt-3 text-sm text-muted">تعذّر قراءة قائمة الأسئلة.</p> : null}
+      {bootLine ? (
+        <p className={`mt-3 rounded-xl border border-border p-3 text-xs leading-6 ${bootLine.warn ? 'text-warning' : 'text-muted'}`}>{bootLine.text}</p>
+      ) : null}
+      {needsCode ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input value={pairCode} onChange={(e) => setPairCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            inputMode="numeric" maxLength={6} placeholder="الكود من الكومبيوتر" aria-label="كود الربط من الكومبيوتر"
+            className="w-44 rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.4em]" />
+          <Button size="sm" disabled={pairing || pairCode.length !== 6} onClick={() => void submitCode()}>
+            {pairing ? 'جارٍ الربط…' : 'اربط بالكومبيوتر'}
+          </Button>
+        </div>
+      ) : null}
+
+      {(review.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />حاجات اتغيرت على الجهازين</h3>
+          <p className="mt-1 text-xs leading-6 text-muted">اللي وصل الأول ثبت، والتانية محفوظة هنا عشان تشوفها. مفيش حاجة واقفة عليها.</p>
+          <ul className="mt-2 space-y-2">
+            {(review.data ?? []).slice(0, 10).map((r) => (
+              <li key={r.id} className="rounded-xl border border-border p-3 text-xs leading-6">
+                <span className="font-bold">{TABLE_LABEL[r.tbl] ?? 'بيانات'}{r.column ? `: ${columnLabel(r.column)}` : ''}</span>
+                <br /><span className="text-muted">اللي ثبت ({authorWord(r.keptAuthor)}):</span> {reviewValue(r.column, r.kept)}
+                <br /><span className="text-muted">اللي اتحفظ هنا ({authorWord(r.lostAuthor)}):</span> {reviewValue(r.column, r.lost)}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2">
+            <Button size="sm" variant="outline" onClick={() => void reviewSeen()}>شفتها، اقفل السجل</Button>
+          </div>
+        </div>
+      ) : null}
+
+      {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة.</p> : null}
 
       {(dropped.data ?? []).length ? (
         <div className="mt-4">

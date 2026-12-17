@@ -10,7 +10,7 @@
  * The plain reads and writes stay on the REST client. This file is only the feed.
  */
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithCredential, type UserCredential } from 'firebase/auth';
 import {
   getFirestore, collection, doc, getDoc, onSnapshot, orderBy, query, startAt, where,
   type DocumentChange, type QuerySnapshot, type Unsubscribe,
@@ -20,30 +20,33 @@ import type { FirestoreConfig } from './firestoreConfig';
 import type { ChangeDocument } from './firestoreClient';
 import { changeName } from './firestoreClient';
 import { applyDocuments, readCursor } from './firestore';
-
-/**
- * How the feed is doing, in words the card can print. `live` is only true once the SDK has actually delivered a snapshot: an
- * attached query that never answers is not alive, and the old code called it alive anyway.
- */
-export type QueueHealthState = 'attaching' | 'live' | 'error';
-export interface QueueHealth {
-  state: QueueHealthState;
-  /** documents applied through the feed since the app started: 0 while it is attaching, and 0 forever when it is dead */
-  delivered: number;
-  /** when the last one arrived, ISO, or null */
-  lastAt: string | null;
-  /** why it is not working, as the SDK said it (permission-denied, unavailable, ...), or null */
-  reason: string | null;
-}
+import { localBootstrap } from './protocol';
+import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
   stop(): Promise<void>;
   running(): boolean;
-  /** what the card shows: alive, attaching, or dead with a reason */
+  /** what the card shows: alive, attaching, or dead with the SDK's reason. Never a bare "running" again. */
   health(): QueueHealth;
   /** the SDK's own id token, so the REST client can share one sign-in instead of opening a second */
   token(): Promise<string | null>;
   uid(): string | null;
+}
+
+/**
+ * How the feed is doing, in words the card can print. `live` is only true once the SDK has delivered a snapshot: an attached
+ * query that never answers is not alive, and the old code called it alive anyway.
+ */
+export type QueueHealthState = 'attaching' | 'live' | 'error';
+export interface QueueHealth {
+  state: QueueHealthState;
+  /** documents applied through the feed since the program started: 0 while attaching, and 0 forever when it is dead */
+  delivered: number;
+  lastAt: string | null;
+  /** what the card prints: Arabic, and only ever his words */
+  reason: string | null;
+  /** the SDK's own text, for the log. Never rendered. */
+  detail?: string | null;
 }
 
 const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -51,18 +54,18 @@ const asNumber = (v: unknown): number => (typeof v === 'number' ? v : Number(v ?
 
 /** One document from the feed, in the shape the merge already understands. */
 function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
+  const accepted = data.acceptedAt as { toDate?: () => Date } | string | undefined;
   return {
-    id, instance: asString(data.instance), seq: asNumber(data.seq), device: asString(data.device), tbl: asString(data.tbl),
+    id, protocol: asNumber(data.protocol), generation: asNumber(data.generation), authorUid: asString(data.authorUid),
+    instance: asString(data.instance), seq: asNumber(data.seq), device: asString(data.device), tbl: asString(data.tbl),
     rowId: asNumber(data.rowId), op: asString(data.op), at: asString(data.at),
     row: asString(data.row) || null, uid: asString(data.uid) || null, agreed: data.agreed === true,
-    parents: asString(data.parents) || '[]',
+    parents: asString(data.parents) || '[]', base: asString(data.base), changed: asString(data.changed) || '[]',
+    tombstone: data.tombstone === true,
+    acceptedAt: typeof accepted === 'string' ? accepted : accepted?.toDate ? accepted.toDate().toISOString() : '',
   };
 }
 
-/**
- * Watch one device's queue while the program is open. Throws when there is no signed-in session — the caller then keeps the
- * run-on-open path and says nothing to him.
- */
 /**
  * Which way into the feed this caller needs.
  *
@@ -71,13 +74,17 @@ function toChange(id: string, data: Record<string, unknown>): ChangeDocument {
  * is what produced «Invalid id_token in IdP response» on his phone: a restored FIREBASE id token was fed to
  * GoogleAuthProvider.credential(), which only accepts a GOOGLE id token.
  *
- * `idToken` is the Windows path: a fresh consent, no SDK user yet, so the Google id token is exchanged once.
+ * `credential` is the fresh-consent path: no SDK user yet, so the Google id token is exchanged once.
  */
 export function queueIdentity(a: { app?: unknown; idToken?: string | null }): 'app' | 'credential' | 'none' {
   if (a.app) return 'app';
   return a.idToken ? 'credential' : 'none';
 }
 
+/**
+ * Watch one device's queue while the app is open. Throws when there is no signed-in session — the caller then keeps the
+ * run-on-open path and says nothing to him.
+ */
 export async function listenQueue(a: {
   config: FirestoreConfig;
   db: ADb;
@@ -85,14 +92,14 @@ export async function listenQueue(a: {
   peers: string[];
   /** an app whose Auth already holds the signed-in user: the feed uses it exactly as it is */
   app?: FirebaseApp | null;
-  /** the GOOGLE id_token from the consent (Windows). Never a Firebase id token. */
+  /** the GOOGLE id_token from the consent. Never a Firebase id token. */
   idToken?: string | null;
   onApplied?: (n: number) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
   const identity = queueIdentity(a);
   if (identity === 'none') throw new Error('no signed-in session: link the Google account first');
-  const ownsApp = identity === 'app' ? false : true;
+  const ownsApp = identity !== 'app';
   const app: FirebaseApp = a.app ?? initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const health: QueueHealth = { state: 'attaching', delivered: 0, lastAt: null, reason: null };
@@ -100,9 +107,10 @@ export async function listenQueue(a: {
   let chain: Promise<unknown> = Promise.resolve();
   try {
     const auth = getAuth(app);
-    // A restored session already has its user in this app: nothing to exchange. The Windows consent has no user yet, so its
+    // A restored session already has its user in this app: nothing to exchange. A fresh consent has no user yet, so its
     // GOOGLE id token is exchanged once here.
-    const cred = identity === 'credential' ? await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken!)) : null;
+    const cred: UserCredential | null = identity === 'credential'
+      ? await signInWithCredential(auth, GoogleAuthProvider.credential(a.idToken!)) : null;
     const fs = getFirestore(app);
     const shop = (cred?.user ?? auth.currentUser)?.uid ?? '';
     if (!shop) throw new Error('no signed-in session: link the Google account first');
@@ -119,21 +127,29 @@ export async function listenQueue(a: {
       unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
         // the first snapshot, even an empty one, is the proof the query attached: from here the feed is live
         health.state = 'live'; health.reason = null;
-        const docs = snap.docChanges()
+        const all = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
           .map((c: DocumentChange) => toChange(c.doc.id, c.doc.data() as Record<string, unknown>));
-        if (!docs.length) return;
+        if (!all.length) return;
+        // only the authorised generation is applied; anything else in the collection is fenced history.
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
-        chain = chain.then(() => applyDocuments(a.db, peer, docs))
+        chain = chain.then(async () => {
+          const local = await localBootstrap(a.db).catch(() => null);
+          const docs = local
+            ? all.filter((d) => d.protocol === 2 && d.generation === local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
+            : [];
+          return applyDocuments(a.db, peer as 'pc' | 'android', docs).then((o) => o.result);
+        })
           .then((r) => {
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
             if (n) { health.delivered += n; health.lastAt = new Date().toISOString(); if (a.onApplied) a.onApplied(n); }
           })
-          .catch((e: unknown) => { health.state = 'error'; health.reason = String((e as Error)?.message ?? e).slice(0, 160); });
+          .catch((e: unknown) => { health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e); });
       }, (e: unknown) => {
         // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
         health.state = 'error';
-        health.reason = String((e as { code?: string })?.code ?? (e as Error)?.message ?? e).slice(0, 160);
+        health.reason = failureText(e);
+        health.detail = failureDetail(e);
       }));
     }
     return {

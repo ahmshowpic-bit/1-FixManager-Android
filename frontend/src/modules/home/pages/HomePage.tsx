@@ -2,7 +2,6 @@ import { PageLoader } from '@/components/PageLoader';
 import { RefreshCw } from 'lucide-react';
 import { usePullToRefresh } from '@/lib/usePullToRefresh';
 import { refreshAllQueries } from '@/lib/queryClient';
-import { loadPull, pullNow } from '@/lib/pcPullJob';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import { useBackups } from '@/modules/settings/hooks/useSettings';
 import { itemLabel } from '@/lib/itemName';
@@ -59,11 +58,10 @@ export function HomePage() {
   const isManager = useIsManager();
   const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
   const q = useDashboard(month);
-  // Swipe down on الرئيسية: re-read every screen, and check Drive for a newer computer backup right away instead of
-  // waiting for the six-hour gap. The switch decides whether that check may replace anything.
+  // Swipe down on الرئيسية: re-read every screen. Drive is backup only — a computer backup is never
+  // pulled or applied from here; sync with the computer is the Firestore exchange.
   const pull = usePullToRefresh(async () => {
     await refreshAllQueries().catch(() => undefined);
-    if (loadPull().on) await pullNow(() => { void refreshAllQueries(); }, { announce: true });
   });
   const d = q.data;
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)

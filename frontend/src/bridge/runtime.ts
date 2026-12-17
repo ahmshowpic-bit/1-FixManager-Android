@@ -18,6 +18,7 @@ import { sessionTokenGuard } from '../../../backend/src/core/middleware/auth';
 import { createErrorHandler, notFoundHandler } from '../../../backend/src/core/errors/errorHandler';
 import { createLicenseRouter } from '../../../backend/src/modules/license/license.routes';
 import { licenseGuardAsync } from '../../../backend/src/bridge/licenseGuardAsync';
+import { bootstrapGuardAsync, resetBootstrapAfterRestore } from '../../../backend/src/bridge/bootstrapGuardAsync';
 import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/src/core/license/licenseService.web';
 import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
 import type { ADb } from '../../../backend/src/core/database/adb';
@@ -86,7 +87,12 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   await platform.migrate(db);
   // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
   // able to mark this journal's work as delivered.
-  if (consumeSyncInstanceReset()) await rotateInstance(db);
+  if (consumeSyncInstanceReset()) {
+    await rotateInstance(db);
+    // A restored database must never inherit another installation's verified pairing or device identity:
+    // back to unpaired, and syncing again means pairing again with a code from the computer.
+    await resetBootstrapAfterRestore(db);
+  }
   // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done
   await resetJournalWindow(db);
   bootStage = 'FTS_PROBE';
@@ -110,6 +116,8 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   const api = new MiniRouter();
   api.use(sessionTokenGuard(token) as never);
   api.use(licenseGuardAsync(licenseService as unknown as AsyncLicenseService) as never);
+  // Read-only from pairing start until the first transfer verifies; standalone use is untouched.
+  api.use(bootstrapGuardAsync(db) as never);
   api.use('/license', createLicenseRouter(licenseService) as never);
   // Android backup endpoints shadow the container's file-based ones (mounted first; unmatched
   // /settings paths fall through to the container router unchanged).

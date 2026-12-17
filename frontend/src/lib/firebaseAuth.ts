@@ -1,8 +1,9 @@
 /**
  * The shop's sign-in: one Google consent that covers who he is and the Drive folder the backup goes to.
  *
- * Nothing here is needed for the app to work — it opens and runs fully local without it. Signing in is what turns the queue
- * on: it gives the app a Firebase identity, and from then on the exchange uses the queue instead of the Drive files.
+ * Nothing here is needed for the app to work — it opens and runs fully local without it. Signing in names the shop
+ * (its uid is stored as the shop id); the exchange itself speaks as this installation's own device identity, which
+ * the computer authorises with a pairing code. Drive is backup only, never a sync fallback.
  *
  * The access token comes from the same consent the backup already asks for (Android: DriveBackupPlugin, Windows: the Google
  * OAuth flow), with the identity scopes added. Firebase accepts it directly, so there is no second screen and no password

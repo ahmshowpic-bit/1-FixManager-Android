@@ -4,6 +4,8 @@ export interface SyncSkipped { tbl: string; remoteId: number; why: string }
 export interface SyncRunResult {
   sent: number; acknowledged: number; received: number; updated: number;
   questions: number; pending: number; conflicts: number; notices: number;
+  /** pairing/bootstrap state after the tick, and why it is waiting when it is */
+  state?: BootstrapState; detail?: string | null; failed?: number;
   /** rows the other device reported and this device did not apply (deleted there, or gone here) */
   skipped: SyncSkipped[];
 }
@@ -21,7 +23,7 @@ export interface SyncCompare {
   device: string; at: string; month: string;
   money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
   tables: SyncCompareTable[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
 }
 
 export interface SyncDuplicate {
@@ -34,6 +36,21 @@ export interface MergeDuplicateResult {
   copied: string[]; reversed: { capital: number; profit: number } | null;
 }
 export interface SyncListenerHealth { state: 'attaching' | 'live' | 'error'; delivered: number; lastAt: string | null; reason: string | null }
+/** Where this phone stands with the computer: unpaired, pairing, receiving the first transfer, or verified. */
+export type BootstrapState = 'unpaired' | 'pairing' | 'bootstrapping' | 'verifying' | 'verified' | 'verify-failed' | 'fenced';
+export interface BootstrapStatus {
+  state: BootstrapState; generation: number; detail: string | null;
+  chunksDone: number; chunksTotal: number;
+  pairingCode: string | null; pairingExpiresAt: string | null; recoveryCodeOnce: string | null;
+}
+/** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
+export interface SyncReviewEntry {
+  id: number; at: string; tbl: string; uid: string | null; localId: number | null;
+  column: string | null; reason: string;
+  kept: string | null; lost: string | null;
+  keptAuthor: string | null; lostAuthor: string | null;
+}
+
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
@@ -45,6 +62,10 @@ export interface SyncStatus {
   deduped?: { removed: number; at: string; groups: number } | null;
   listenerError?: string | null;
   signedIn?: boolean;
+  /** pairing/bootstrap state and transfer progress; null on a build from before protocol 2 */
+  bootstrap?: BootstrapStatus | null;
+  /** open lines in the clear review log */
+  review?: number;
 }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
@@ -68,10 +89,14 @@ export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
   compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
-  /** what would be removed, and what the money totals are now — this deletes nothing */
+  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
   ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
-  /** the same report after removing every copy but the oldest, and only when he confirmed */
-  removeLedgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'POST', url: '/sync/duplicates/ledger', data: { confirm: true } })).data,
+  /** present the code shown on the computer; the phone stays read-only until the first transfer verifies */
+  submitPairing: async (code: string) =>
+    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/pairing/submit', data: { code }, timeout: 0 })).data,
+  /** the clear log: values that lost a conflict, with both sides */
+  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,

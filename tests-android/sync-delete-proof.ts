@@ -1,89 +1,85 @@
-// Run: npx tsx ../tests-android/sync-delete-proof.ts (from backend/) — a delete is a notice, never a question.
+// Run: npx tsx tests-android/sync-delete-proof.ts (from the repo root; also works from backend/)
 //
-// Seen live: a customer and a repair deleted on the phone came back on the phone as «فيه حاجتين اتغيروا على الجهازين»
-// with the field `deleted_at`, because the computer still carried the row and the merge compared content before it
-// looked at the delete. Deleting is a decision; the other device is told, and it answers.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { openDatabase } from '../backend/src/core/database/connection';
-import { migrate } from '../backend/src/core/database/migrator';
-import { NodeADb } from '../backend/src/core/database/adb-node';
-import { syncOnce, memoryStore } from '../backend/src/core/sync/transport';
-import { openConflicts, openNotices, resolveNotice } from '../backend/src/core/sync/conflicts';
+// A delete is a versioned tombstone (protocol 2): it wins over a concurrent edit (that edit goes to
+// the review log, never resurrects the row), an old copy never brings it back, only a deliberate
+// restore by someone who had seen the tombstone does, and no question/notice is ever filed.
+// Device clocks are never consulted: the stamps below are deliberately misleading.
+import { makeWorld, claim, pairAndBootstrap, count, checker, type Device } from './protocol-harness';
+import { firestoreExchange } from '../backend/src/core/sync/firestore';
+import { openReview } from '../backend/src/core/sync/merge';
+import { openConflictCount, openNotices } from '../backend/src/core/sync/conflicts';
 
-let pass = 0, fail = 0;
-const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-del-android-'));
-const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'src/migrations');
-const open = (name: string) => { const o = openDatabase({ path: path.join(tmp, name), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return { db: o.db, adb: new NodeADb(o.db) }; };
+const { check, done } = checker();
+const { fake, pc, phone } = await makeWorld();
+await claim(pc);
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('جوزيف','0111')");
+await pc.db.run("INSERT INTO repairs (repair_number, device_code, code_number, code_prefix, customer_id, labor_cost, total, status, problem) VALUES (1,'DV-0172',172,'MB',1,50000,50000,'in_repair','شاشة')");
+await pairAndBootstrap(pc, phone);
+const tick = async (d: Device) => firestoreExchange(d.db, d.ctx);
+const both = async () => { await tick(phone); await tick(pc); await tick(phone); await tick(pc); };
+const alive = async (d: Device, tbl: string) =>
+  (await d.db.get<{ deleted_at: string | null }>(`SELECT deleted_at FROM ${tbl} WHERE id = 1`))?.deleted_at === null;
 
-const setup = async () => {
-  const ph = open(`ph${Math.random()}.db`); const pc = open(`pc${Math.random()}.db`); const store = memoryStore();
-  const phone = () => syncOnce(ph.adb, { device: 'android', peer: 'pc', store });
-  const computer = () => syncOnce(pc.adb, { device: 'pc', peer: 'android', store });
-  const both = async () => { await phone(); await computer(); await phone(); await computer(); };
-  ph.db.prepare("INSERT INTO customers (name, phone) VALUES ('جوزيف','0111')").run();
-  ph.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, code_prefix, customer_id, labor_cost, total, status, problem) VALUES (1,'DV-0172',172,'MB',1,50000,50000,'in_repair','شاشة')").run();
-  await both();
-  return { ph, pc, phone, computer, both };
-};
-const del = (db: any, tbl: string, id: number) => db.prepare(`UPDATE ${tbl} SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).run(id);
-const alive = (db: any, tbl: string, id = 1) => (db.prepare(`SELECT deleted_at FROM ${tbl} WHERE id = ?`).get(id) as { deleted_at: string | null }).deleted_at === null;
+// 1. concurrent delete vs edit: tombstone wins, edit is logged, nothing asked
+await phone.db.run("UPDATE repairs SET notes = 'تعديل قبل الحذف' WHERE id = 1");
+await pc.db.run("UPDATE repairs SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 1");  // old stamp on purpose
+await both();
+check('the tombstone wins on the computer', !(await alive(pc, 'repairs')));
+check('and on the phone, despite the delete carrying an old device-clock stamp', !(await alive(phone, 'repairs')));
+check('no question and no notice about the delete',
+  (await openConflictCount(pc.db)) === 0 && (await openConflictCount(phone.db)) === 0
+  && (await openNotices(pc.db)).length === 0 && (await openNotices(phone.db)).length === 0);
+check('the concurrent edit is preserved in the review log',
+  (await openReview(pc.db)).some((e) => e.reason === 'delete-vs-edit' || e.reason === 'edit-vs-delete')
+  || (await openReview(phone.db)).some((e) => e.reason === 'delete-vs-edit' || e.reason === 'edit-vs-delete'),
+  JSON.stringify([...(await openReview(pc.db)), ...(await openReview(phone.db))].map((e) => e.reason)));
 
-// ---- 1. the phone deletes a repair and a customer: the computer applies the tombstone, silently
+// 2. an old live copy re-sent afterwards does not resurrect it
+await both();
+check('replaying exchanges does not resurrect the row', !(await alive(pc, 'repairs')) && !(await alive(phone, 'repairs')));
+
+// 3. deliberate restore: an edit whose base shows the author had seen the tombstone brings it back
+await phone.db.run("UPDATE repairs SET deleted_at = NULL, notes = 'رجعته قصدًا' WHERE id = 1");
+await both();
+check('a deliberate restore after seeing the tombstone brings the row back on both',
+  (await alive(pc, 'repairs')) && (await alive(phone, 'repairs')));
+check('with the restoring value',
+  (await pc.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE id = 1'))?.notes === 'رجعته قصدًا');
+
+// 4. both deleted: nothing to say; and a different-field edit is still not a question
+await phone.db.run("UPDATE repairs SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1");
+await pc.db.run("UPDATE repairs SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1");
+await both();
+check('a row deleted on both devices raises no notice and no question',
+  (await openNotices(phone.db)).length === 0 && (await openNotices(pc.db)).length === 0
+  && (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0);
+check('no question ever carries deleted_at as a field',
+  (await count(phone.db, "SELECT COUNT(*) AS n FROM sync_conflict WHERE column_name = 'deleted_at' AND resolved_at IS NULL")) === 0);
+
+await fake.close();
+
+// 5. KNOWN GAP CHECK (owner spec): the DELETER restoring after a delete-vs-edit. The reviewed
+// tombstone ack is excluded from baseline advance, so the restore's base does not show the
+// tombstone and the phone keeps the row deleted — the devices diverge. Encoded as spec, not
+// papered over: if this fails it is a core gap to fix, not a test to weaken.
 {
-  const s = await setup();
-  del(s.ph.db, 'repairs', 1);
-  del(s.ph.db, 'customers', 1);
-  await s.both();
-  const notices = await openNotices(s.pc.adb);
-  const conflicts = await openConflicts(s.pc.adb);
-  // His rule: a delete carries its time and the merge decides by it — no notice to answer, no question to answer.
-  check('the computer applies the deleted repair', !alive(s.pc.db, 'repairs'));
-  check('and the deleted customer', !alive(s.pc.db, 'customers'));
-  check('and it asks him nothing about either', notices.length === 0 && conflicts.length === 0,
-    `${notices.map((n) => n.tbl).join(',') || 'no notices'} | ${conflicts.map((c) => `${c.tbl}:${c.reason}`).join(',') || 'no questions'}`);
-  // a replay of the same deletion is a no-op
-  await s.both();
-  check('a replayed deletion changes nothing', !alive(s.pc.db, 'repairs') && (await openNotices(s.pc.adb)).length === 0);
+  const w = await makeWorld();
+  await claim(w.pc);
+  await w.pc.db.run("INSERT INTO customers (name) VALUES ('عميل')");
+  await w.pc.db.run("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (1,'DV-0001',1,1,1000,1000,'in_repair')");
+  await pairAndBootstrap(w.pc, w.phone);
+  const t = async (d: Device) => firestoreExchange(d.db, d.ctx);
+  const b = async () => { await t(w.phone); await t(w.pc); await t(w.phone); await t(w.pc); };
+  await w.phone.db.run("UPDATE repairs SET notes = 'تعديل متزامن' WHERE id = 1");
+  await w.pc.db.run("UPDATE repairs SET deleted_at = '2026-12-17T10:00:00.000Z' WHERE id = 1");
+  await b();
+  await w.pc.db.run("UPDATE repairs SET deleted_at = NULL, notes = 'رجعته قصدًا' WHERE id = 1");
+  await b();
+  const pcRow = await w.pc.db.get<{ deleted_at: string | null; notes: string }>('SELECT deleted_at, notes FROM repairs WHERE id = 1');
+  const phRow = await w.phone.db.get<{ deleted_at: string | null; notes: string }>('SELECT deleted_at, notes FROM repairs WHERE id = 1');
+  check('deleter deliberate restore after delete-vs-edit converges on both devices',
+    pcRow?.deleted_at === null && phRow?.deleted_at === null && phRow?.notes === 'رجعته قصدًا',
+    JSON.stringify({ pcRow, phRow }));
+  await w.fake.close();
 }
-
-// ---- 2. the computer still carries the row and sends an OLDER copy while the phone has deleted it
-{
-  const s = await setup();
-  del(s.ph.db, 'repairs', 1);
-  await s.phone();                                   // the delete is on its way to the computer
-  await s.computer();                                // the computer applies it
-  s.pc.db.prepare("UPDATE repairs SET status = 'ready', updated_at = '2000-01-01T00:00:00.000Z' WHERE id = 1").run();   // an older edit
-  await s.computer();
-  await s.phone();
-  const conflicts = await openConflicts(s.ph.adb);
-  check('an older copy of a row deleted here is not a question', conflicts.length === 0, conflicts.map((c) => `${c.tbl}:${c.reason}`).join(' | ') || 'none');
-  check('and the row stays deleted here', !alive(s.ph.db, 'repairs'));
-  check('no question ever carries deleted_at as a field', conflicts.every((c) => c.fields.every((f) => f.column !== 'deleted_at')));
-}
-
-// ---- 3. both deleted: nothing to say
-{
-  const s = await setup();
-  del(s.ph.db, 'repairs', 1);
-  del(s.pc.db, 'repairs', 1);
-  await s.both();
-  check('a row deleted on both devices raises no notice and no question', (await openNotices(s.ph.adb)).length === 0 && (await openConflicts(s.ph.adb)).length === 0 && (await openNotices(s.pc.adb)).length === 0 && (await openConflicts(s.pc.adb)).length === 0);
-}
-
-// ---- 4. a real two-sided edit still asks (this fix must not swallow edits)
-{
-  const s = await setup();
-  s.ph.db.prepare("UPDATE repairs SET notes = 'من الموبايل' WHERE id = 1").run();
-  s.pc.db.prepare("UPDATE repairs SET status = 'ready' WHERE id = 1").run();
-  await s.both();
-  const conflicts = await openConflicts(s.ph.adb);
-  check('an edit on both sides is still a question', conflicts.length === 1 && conflicts[0]!.fields.some((f) => f.column === 'notes' || f.column === 'status'), conflicts.map((c) => c.fields.map((f) => f.column).join('/')).join(' | ') || 'none');
-}
-
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+done();

@@ -13,5 +13,7 @@ export interface SettingsData {
 export interface ShopInfoBody { shopName?: string; shopPhone?: string; shopAddress?: string; autoLockMinutes?: number; lockTeaser?: boolean }
 export interface BackupInfo { name: string; size: number; createdAt: IsoDateTime; /** Which app made the file (older files: v2 = phone, v1 = computer). */ platform?: 'android' | 'pc'; schemaVersion?: number }
 
+/** The newest database schema this build knows how to open. A database or a backup above it belongs to a newer program. */
+export const APP_SCHEMA_MAX = 53;
 export interface BackupRecordCount { table: string; label: string; backup: number | null; current: number | null }
 export interface BackupVerification { createdAt: string; dbBytes: number; counts?: BackupRecordCount[] }

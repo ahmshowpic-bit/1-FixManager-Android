@@ -4,7 +4,8 @@ import { isBackupPin } from '../../../shared/backupPin';
 import { selectLocalCopiesToDelete } from './backupRetention';
 import { DriveBackup } from './driveBackup';
 import { driveJobBusy, startDriveBackup } from './driveJob';
-import { loadNudge } from './driveNudge';
+import { loadNudge, saveNudge, shouldRunDailyDriveBackup } from './driveNudge';
+import { syncApi } from '@/api/sync';
 import { SecretStore } from './secretStore';
 
 /**
@@ -52,17 +53,33 @@ export function failNoticeAllowed(s: AutoState, now: number, auto: boolean): { a
   return s.failNoticeDay === today ? { allowed: false, next: s } : { allowed: true, next: { ...s, failNoticeDay: today } };
 }
 
+/**
+ * While the first transfer from the computer is still pending, the phone holds seed or half-arrived
+ * data: an automatic backup would upload that as «the newest copy» and retention could push the real
+ * one out. Automatic copies (Drive and local) wait until verification; a manual copy stays available.
+ */
+export async function bootstrapPending(): Promise<boolean> {
+  const st = await syncApi.status().catch(() => null);
+  const state = st?.bootstrap?.state;
+  return !!state && state !== 'unpaired' && state !== 'verified';
+}
+
 let running = false;
 /** Called from the timer, from resume and from going to the background. Never throws. */
 export async function maybeAutoBackup(onDone: () => void = () => undefined): Promise<void> {
   if (running || driveJobBusy()) return;
   running = true;
   try {
-    if (!loadNudge().autoOn) return;
+    // Daily Drive backup is on by default once Drive is linked: linking is the consent, and there is
+    // no separate switch to forget. (It used to wait for an autoOn flag nothing ever set, so the daily
+    // copy silently never ran.) The flag is still recorded so the reminder knows it is handled.
     let s = loadAuto();
     if (s.dirtyAt === 0) { s = { ...s, dirtyAt: Date.now() }; saveAuto(s); }
-    if (!autoDue(s, Date.now())) return;
-    if (!(await DriveBackup.status()).connected) return;
+    const due = autoDue(s, Date.now());
+    if (!due) return;
+    const connected = (await DriveBackup.status()).connected;
+    if (!shouldRunDailyDriveBackup({ connected, due, bootstrapPending: await bootstrapPending() })) return;
+    if (!loadNudge().autoOn) saveNudge({ ...loadNudge(), autoOn: true });
     let pin: string;
     try { pin = await SecretStore.get(); if (!isBackupPin(pin)) throw new Error('bad'); }
     catch {
@@ -119,6 +136,7 @@ let localRunning = false;
 /** Never throws. Says nothing to him: the card states the rule, and a failure simply retries on the backoff. */
 export async function maybeLocalCopy(now = Date.now()): Promise<LocalCopyOutcome | 'busy'> {
   if (localRunning) return 'busy';
+  if (await bootstrapPending()) return 'not-due';   // seed/half-arrived data must not replace the previous copy
   localRunning = true;
   try {
     const out = await runLocalCopy({

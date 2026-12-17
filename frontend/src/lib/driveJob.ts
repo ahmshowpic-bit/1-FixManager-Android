@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
-import { afterBackupFail, afterBackupOk, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
+import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
 
 /**
@@ -34,6 +34,8 @@ export interface DriveJobOptions { /** a scheduled backup (not tapped by the own
 
 /** After a verified upload: keep only this copy (older android copies on Drive are removed one by one; PC copies are never touched). */
 async function applyRetention(keepName: string): Promise<void> {
+  // While the first transfer is pending, retention must not push older real copies out for a seed one.
+  if (await bootstrapPending().catch(() => false)) return;
   try {
     const files = (await DriveBackup.list()).files;
     const keep = files.find((f) => f.localName === keepName);

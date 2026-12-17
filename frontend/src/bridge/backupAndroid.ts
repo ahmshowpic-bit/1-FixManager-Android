@@ -17,6 +17,7 @@ import { lifecycleCode, type DiagnosticState } from './lifecycleDiagnostics';
 import { copyFailureId } from './backupDiagnostics';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { markSyncInstanceReset } from '@/lib/syncInstanceReset';
+import { resetBootstrapAfterRestore } from '../../../backend/src/bridge/bootstrapGuardAsync';
 import { AppError } from '../../../backend/src/core/errors';
 import {
   packBackupV2, checkBackupV2, readBackupHeaderAny, deriveKeyHex, extractBackupBytes, makeV2Kdf,
@@ -363,7 +364,9 @@ export class AndroidBackupService {
       const keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
       await this.importIntoLive(x.dbBytes, keyHex, true); // v1 = written by the PC: keep this phone's app lock
     }
-    // the database was replaced: the next start gives the journal a new id
+    // The database was replaced: it must not inherit the pairing state or device identity inside the
+    // backup (verified or not) — back to unpaired now, and the next start gives the journal a new id.
+    await resetBootstrapAfterRestore(this.db).catch(() => undefined);
     markSyncInstanceReset();
     return { staged: true, name };
   }

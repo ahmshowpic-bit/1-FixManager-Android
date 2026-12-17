@@ -6,7 +6,7 @@
    "tbl": "customers",
    "label": "محمد",
    "op": "update",
-   "at": "2026-12-15T22:31:14.799Z",
+   "at": "2026-12-17T17:58:27.901Z",
    "direction": "in"
   },
   {
@@ -14,7 +14,7 @@
    "tbl": "repairs",
    "label": "DV-0001",
    "op": "update",
-   "at": "2026-12-15T22:31:14.795Z",
+   "at": "2026-12-17T17:58:27.895Z",
    "direction": "out"
   }
  ]

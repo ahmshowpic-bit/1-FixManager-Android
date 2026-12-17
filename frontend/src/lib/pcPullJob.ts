@@ -9,6 +9,10 @@ import { refreshAllQueries } from './queryClient';
 import { canApplyNow, pullDue, runPull, type PullEvent, type PulledFile, type PullPorts } from './pcPull';
 
 /**
+ * DISABLED under protocol 2 — unreachable from production. Drive is backup only, never sync: nothing
+ * installs this, nothing calls pullNow, and a persisted fm.pcPull.v1 switch can no longer auto-apply
+ * a computer backup. The library stays only so its proofs keep describing the old behaviour.
+ *
  * The phone side of «جلب أحدث نسخة من الكمبيوتر تلقائيًا»: the switch (device-local, never inside a backup), the one
  * secret it needs (the computer backup's password, which also protects the safety copy), the real ports for
  * {@link runPull}, and the moments a pull is attempted (app opened / back to the screen, and the owner switching it on).

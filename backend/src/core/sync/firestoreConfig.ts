@@ -24,6 +24,8 @@ export interface FirestoreConfig {
   appId?: string;
   /** the emulator's REST base, for proofs only */
   baseUrl?: string;
+  /** the auth emulator's base, for proofs only (device identities sign up / refresh against it) */
+  authBaseUrl?: string;
   /**
    * The OAuth **web** client id of the same project. Android needs it for Sign in with Google (it is what the id token is
    * minted for), and it is not the app id: both come from the same Firebase project.
@@ -65,7 +67,7 @@ export function loadFirestoreConfig(env: NodeJS.ProcessEnv = nodeEnv(), readFile
     let parsed: Partial<FirestoreConfig>;
     try { parsed = JSON.parse(raw) as Partial<FirestoreConfig>; } catch { throw new Error(`Firebase config is not valid JSON (${from})`); }
     if (!parsed.projectId || !parsed.apiKey) throw new Error(`Firebase config is missing projectId or apiKey (${from})`);
-    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl, webClientId: parsed.webClientId };
+    return { projectId: parsed.projectId, apiKey: parsed.apiKey, authDomain: parsed.authDomain, appId: parsed.appId, baseUrl: parsed.baseUrl, authBaseUrl: parsed.authBaseUrl, webClientId: parsed.webClientId };
   };
   if (injected) return injected;
   if (env.FM_FIREBASE_CONFIG) return parse(env.FM_FIREBASE_CONFIG, 'FM_FIREBASE_CONFIG');

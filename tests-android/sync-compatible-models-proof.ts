@@ -1,63 +1,51 @@
-// Run from backend/: npx tsx ../tests-android/sync-compatible-models-proof.ts — the models an item fits, travelling between the devices.
-// Migration 040 gave the table a row id and journal triggers: it was the one shop table that never left the device, so a
-// model marked on the computer was invisible on the phone. Proven over the queue: a row entered on one side arrives on the
-// other with its references translated, and deleting it travels as a delete notice.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { openDatabase } from '../backend/src/core/database/connection';
-import { migrate } from '../backend/src/core/database/migrator';
-import { NodeADb } from '../backend/src/core/database/adb-node';
-import { createFirestoreClient } from '../backend/src/core/sync/firestoreClient';
+// Run: npx tsx tests-android/sync-compatible-models-proof.ts (from the repo root; also works from backend/)
+//
+// The models an item fits, travelling between the devices — under protocol 2 the computer's links
+// arrive in the bootstrap snapshot, and post-verified links travel as ordinary changes with
+// their references translated. A hard-deleted link tombstones; it never stays live.
+import { makeWorld, claim, pairAndBootstrap, count, checker, type Device } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
-import { openNotices } from '../backend/src/core/sync/conflicts';
-import { fakeFirestore } from './firestore-fake';
+import { openConflictCount, openNotices } from '../backend/src/core/sync/conflicts';
 
-let pass = 0, fail = 0;
-const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'icm-'));
-const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'src/migrations');
-const open = (n: string) => { const o = openDatabase({ path: path.join(tmp, n), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return { db: o.db, adb: new NodeADb(o.db) }; };
-const ph = open('ph.db'); const pc = open('pc.db');
-const fake = await fakeFirestore();
-const target = { projectId: 'demo', apiKey: 'k', baseUrl: fake.url };
-const phClient = createFirestoreClient(target); const pcClient = createFirestoreClient(target);
-await phClient.useToken('owner', 'emulator-shop'); await pcClient.useToken('owner', 'emulator-shop');
-const phone = () => firestoreExchange(ph.adb, phClient, 'phone');
-const computer = () => firestoreExchange(pc.adb, pcClient, 'pc');
+const { check, done } = checker();
+const { fake, pc, phone } = await makeWorld();
+await claim(pc);
+await pc.db.run("INSERT INTO categories (name) VALUES ('شاشات')");
+await pc.db.run("INSERT INTO items (name, name_norm, category_id, quantity, purchase_price, sell_price) VALUES ('شاشة X626','شاشة x626',1,0,10000,15000)");
+await pc.db.run("INSERT INTO device_models (name, name_norm) VALUES ('X626','x626')");
+await pc.db.run('INSERT INTO item_compatible_models (item_id, device_model_id) VALUES (1,1)');
+await pairAndBootstrap(pc, phone);
+const tick = async (d: Device) => firestoreExchange(d.db, d.ctx);
+const both = async () => { await tick(phone); await tick(pc); await tick(phone); await tick(pc); };
+const links = async (d: Device) => d.db.all<{ item: string; model: string }>(
+  `SELECT i.name AS item, m.name AS model FROM item_compatible_models c
+   JOIN items i ON i.id = c.item_id JOIN device_models m ON m.id = c.device_model_id
+   WHERE c.deleted_at IS NULL ORDER BY m.name`);
 
-// the item and the model are entered on the phone, with one compatible model
-ph.db.prepare("INSERT INTO categories (name) VALUES ('بطاريات')").run();
-ph.db.prepare("INSERT INTO items (name, name_norm, category_id, sell_price, purchase_price) VALUES ('بطارية X626','بطارية x626',1,25000,15000)").run();
-ph.db.prepare("INSERT INTO device_models (name, name_norm, brand) VALUES ('X626','x626','Infinix')").run();
-ph.db.prepare('INSERT INTO item_compatible_models (item_id, device_model_id) VALUES (1,1)').run();
-await phone(); await computer();
-const onPc = pc.db.prepare('SELECT item_id, device_model_id FROM item_compatible_models').all() as Array<{ item_id: number; device_model_id: number }>;
-check('the compatible model reaches the computer', onPc.length === 1, JSON.stringify(onPc));
-const pcItem = (pc.db.prepare("SELECT id FROM items WHERE name = 'بطارية X626'").get() as { id: number }).id;
-const pcModel = (pc.db.prepare("SELECT id FROM device_models WHERE name = 'X626'").get() as { id: number }).id;
-check('and it points at the computer\'s own item and model rows', onPc[0]?.item_id === pcItem && onPc[0]?.device_model_id === pcModel, JSON.stringify({ onPc, pcItem, pcModel }));
+check('the snapshot link points at the phone’s own item and model rows',
+  JSON.stringify(await links(phone)) === JSON.stringify([{ item: 'شاشة X626', model: 'X626' }]),
+  JSON.stringify(await links(phone)));
 
-// a second model marked on the computer must reach the phone
-pc.db.prepare("INSERT INTO device_models (name, name_norm, brand) VALUES ('A03','a03','Samsung')").run();
-const pcModel2 = (pc.db.prepare("SELECT id FROM device_models WHERE name = 'A03'").get() as { id: number }).id;
-pc.db.prepare('INSERT INTO item_compatible_models (item_id, device_model_id) VALUES (?,?)').run(pcItem, pcModel2);
-await computer(); await phone();
-check('a model marked on the computer arrives on the phone', (ph.db.prepare('SELECT COUNT(*) AS n FROM item_compatible_models').get() as { n: number }).n === 2,
-  JSON.stringify(ph.db.prepare('SELECT item_id, device_model_id FROM item_compatible_models').all()));
+// the phone adds a model and a link after verification
+await phone.db.run("INSERT INTO device_models (name, name_norm) VALUES ('A03','a03')");
+await phone.db.run(`INSERT INTO item_compatible_models (item_id, device_model_id)
+  SELECT i.id, m.id FROM items i, device_models m WHERE i.name = 'شاشة X626' AND m.name = 'A03'`);
+await both();
+check('a phone link reaches the computer pointing at its own rows',
+  (await links(pc)).some((l) => l.model === 'A03') && (await links(pc)).length === 2,
+  JSON.stringify(await links(pc)));
 
-// deleting one travels as a tombstone, never as a question and never as a resurrection
-const phIcm = (ph.db.prepare('SELECT id FROM item_compatible_models ORDER BY id DESC LIMIT 1').get() as { id: number }).id;
-pc.db.prepare('DELETE FROM item_compatible_models WHERE id = ?').run((pc.db.prepare('SELECT id FROM item_compatible_models ORDER BY id DESC LIMIT 1').get() as { id: number }).id);
-await computer(); await phone();
-const notices = await openNotices(ph.adb);
-check('a delete on the computer is applied on the phone as a tombstone, not asked about', !notices.some((n) => n.tbl === 'item_compatible_models'),
-  JSON.stringify(notices.map((n) => n.tbl)));
-check('and the phone no longer shows that link', (ph.db.prepare('SELECT COUNT(*) AS n FROM item_compatible_models WHERE id = ? AND deleted_at IS NULL').get(phIcm) as { n: number }).n === 0,
-  JSON.stringify(ph.db.prepare('SELECT id, deleted_at FROM item_compatible_models WHERE id = ?').all(phIcm)));
+// the computer hard-deletes the X626 link
+await pc.db.run(`DELETE FROM item_compatible_models WHERE device_model_id =
+  (SELECT id FROM device_models WHERE name = 'X626')`);
+await both();
+check('a hard-deleted link tombstones on the phone, not live, no notice or question',
+  !(await links(phone)).some((l) => l.model === 'X626')
+  && (await count(phone.db, 'SELECT COUNT(*) AS n FROM item_compatible_models WHERE deleted_at IS NOT NULL')) >= 1
+  && (await openNotices(phone.db)).length === 0 && (await openConflictCount(phone.db)) === 0,
+  JSON.stringify(await links(phone)));
+check('the surviving link is untouched on both',
+  (await links(phone)).length === 1 && (await links(pc)).length === 1);
 
 await fake.close();
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+done();

@@ -1,23 +1,24 @@
 /**
  * The phone's side of the exchange with the computer, for the Settings screen and the app's own start.
- * Everything it does goes through the sync engine (build a packet from the journal, apply the other device's packet),
- * so the popup and the ledger rules apply exactly as they do in the proofs.
+ * Protocol 2: the computer is the reference, this phone pairs with a code from its screen, receives the
+ * whole shop as a verified snapshot while read-only, and only then exchanges changes. Sync is Firestore
+ * only — Google Drive is backup, never a sync fallback.
  */
 import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backend/src/bridge/miniexpress';
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { applyRemote, publishPending } from '../../../backend/src/core/sync/firestore';
 import { dedupeLedger, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
-import { exchangeOnce, exchangeOverQueue, ensureQueueClient, hasQueueSession, otherPlatform, type SyncPlatform } from '../lib/syncExchange';
-import { queueIdToken } from '../lib/firebaseAuth';
+import { ensureLinked, exchangeOverQueue, hasQueueSession, submitPairing, type SyncPlatform } from '../lib/syncExchange';
+import { bootstrapStatus, localBootstrap } from '../../../backend/src/core/sync/protocol';
+import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
+import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
-import { PacketTooLargeError } from '../../../backend/src/core/sync/transport';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
 /** The row a question is about, in his words: «جهاز PC-0001», «عميل: محمد». */
@@ -63,21 +64,20 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const startWatch = async (): Promise<boolean> => {
     if (watch?.running()) return true;
     const cfg = loadFirestoreConfig();
-    if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: the run-on-open path is all there is
-    const client = await ensureQueueClient();
-    if (!client) { watchWhy = 'no-session'; return false; }
-    // The feed is the SAME drain the launch exchange runs, on a five-second timer while the app is in front: the SDK listener
-    // cannot attach on this build (two copies of the Firebase SDK), and this path is proven by the run-on-open exchange.
+    if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
+    const shopId = await ensureLinked(db);
+    if (!shopId) { watchWhy = 'no-session'; return false; }
+    const local = await localBootstrap(db).catch(() => null);
+    // Before pairing there is nothing to receive, and a fenced/failed phone must not spin against the
+    // rules every five seconds: the card's pairing entry / a manual run is the way forward there.
+    if (!local || !['pairing', 'bootstrapping', 'verifying', 'verified'].includes(local.state)) return false;
+    // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
+    // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
+    // runs twice at once, so a slow one delays the next rather than piling up.
     watch = startRestFeed({
       drain: async () => {
-        // Both directions on the same tick: our own edits leave now instead of waiting for the next launch, and the other
-        // device's journal is read from where the cursor is. A short publish budget keeps the tick near its interval; the
-        // feed never runs two ticks at once, so a slow one delays the next rather than piling up.
-        await publishPending(db, client, mine, 3000);
-        const r = await applyRemote(db, client, otherPlatform(mine));   // the OTHER device's journal: `mine` is our own name
-        const ins = r.applied ? Object.values(r.applied.inserted).reduce((s, n) => s + n, 0) : 0;
-        const upd = r.applied ? Object.values(r.applied.updated).reduce((s, n) => s + n, 0) : 0;
-        return ins + upd;
+        const r = await exchangeOverQueue(db, mine);
+        return r?.received ?? 0;
       },
     });
     watchWhy = null; lastWatchError = null;
@@ -92,18 +92,17 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const whyNoListener = (): typeof watchWhy => {
     if (watch?.running()) return null;
     if (!loadFirestoreConfig()) return 'no-config';
-    if (!hasQueueSession()) return 'no-session';
-    if (!queueIdToken()) return 'no-token';
-    // The reason an EARLIER attempt failed is not the state now. A session that arrived after that attempt (an upgrade
-    // restoring it, a link completing) used to leave «الحساب مش مربوط» on the card next to «مربوط بحساب Google» — the two
-    // surfaces disagreed because one read a stale string. Only the SDK's own refusal is worth keeping.
-    return watchWhy === 'sdk' ? 'sdk' : null;
+    // startWatch runs on every status poll and records why it could not start; a Google session is no
+    // longer required once the shop is linked (the device identity carries the exchange), so the old
+    // no-session/no-token guesses would only contradict the bootstrap state shown beside them.
+    return watchWhy;
   };
 
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
     // The feed starts itself the moment the pieces are there. The card polls this route, so a session restored after an
     // upgrade (or a link that completed a second ago) brings the feed up within one poll, with nothing pressed.
-    if (!watch?.running() && hasQueueSession() && queueIdToken()) void startWatch().catch(() => undefined);
+    await ensureLinked(db).catch(() => null);   // a Google session that just arrived stores the shop id here
+    if (!watch?.running()) void startWatch().catch(() => undefined);
     res.json({ success: true, data: {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       // rows held because the row they point at has not arrived yet: they apply by themselves, nothing to answer
@@ -114,6 +113,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: hasQueueSession(),
+      // pairing/bootstrap state and progress, so the card can show the read-only transfer and when it lifts
+      bootstrap: await bootstrapStatus(db, 'android').catch(() => null),
+      // values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log
+      review: await reviewCount(db).catch(() => 0),
       // «اتشال N نسخة مكررة»: what the silent cleanup removed on this device, so the answer exists if he ever asks. It is a
       // muted line, not an announcement.
       deduped: await (async () => {
@@ -136,6 +139,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const tables = await tableCounts(db);
     const queue = {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
+      waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
       rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
     };
@@ -146,11 +150,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     } });
   });
 
-  /** The duplicate money rows, reported only. Nothing is deleted here. */
+  /** The duplicate money rows, reported only. Financial history is never erased: nothing is deleted here, ever. */
   r.get('/duplicates/ledger', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: await dedupeLedger(db, false) });
   });
-  /** …and the deletion, only when he says so: { confirm: true }. Keeps the oldest copy of each group. */
+  /** Older builds deleted here on confirm. Protocol 2 keeps the endpoint answering the same report — and deletes nothing. */
   r.post('/duplicates/ledger', async (req: MiniRequest, res: MiniResponse) => {
     const body = (req.body ?? {}) as { confirm?: unknown };
     if (body.confirm !== true) throw new AppError('VALIDATION_ERROR', 'لازم تأكيد قبل الحذف', 422);
@@ -158,66 +162,64 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
-    let summary;
+    let queued;
     try {
-      // The queue first, exactly as the computer does it: a config plus a session means the queue, and Drive only when one
-      // of the two is missing. Not a second switch in a file — the transport follows what the build actually has.
-      const queued = await exchangeOverQueue(db, mine);
-      if (queued) {
-        void detectDuplicates(db).catch(() => undefined);   // L9: the scan runs once per exchange, not on every read
-        void startWatch();                            // now that the queue works, listen while the app is in front
-        void pruneQueue(db).catch(() => undefined);   // history he will never read is not free on his plan
-        res.json({
-          success: true,
-          data: {
-            sent: queued.sent,
-            acknowledged: 0,
-            received: queued.received,
-            updated: 0,
-            failed: queued.failed,
-            questions: queued.questions,
-            pending: await pendingCount(db),
-            conflicts: await openConflictCount(db),
-            notices: await openNoticeCount(db),
-            skipped: [],
-          },
-        });
-        return;
-      }
-      // No queue session and no Drive link: the Drive fallback's own sentence talks about «كارت النسخ الاحتياطي», which is the
-      // computer's screen. On the phone the button is on THIS card, so say that instead — the same words the card uses.
-      summary = await exchangeOnce(db, mine).catch((e: unknown) => {
-        const m = (e as { message?: string } | null)?.message ?? '';
-        if (!hasQueueSession() && /مش مربوط بحساب Google/.test(m)) {
-          throw new AppError('CONFLICT', 'مفيش ربط بحساب Google على الموبايل. اضغط «ربط حساب Google» في كارت المزامنة ده، وبعدها التغييرات هتوصل لوحدها.', 409);
-        }
-        throw e;
-      });
+      queued = await exchangeOverQueue(db, mine);
     } catch (e) {
-      if (e instanceof PacketTooLargeError) {
-        // a row that can never fit: say so plainly, and say that nothing was sent
-        throw new AppError('INTERNAL_ERROR',
-          'فيه حاجة واحدة في البيانات أكبر من الحد المسموح للمزامنة، فمفيش حاجة اتبعتت النهاردة. بياناتك زي ما هي.', 422);
-      }
-      throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّرت المزامنة مع الكومبيوتر. بياناتك على الجهاز لم تتغير.'), 422);
+      throw new AppError('INTERNAL_ERROR', arabicOr(e, failureText(e)), 422);
     }
-    const applied = summary.applied;
-    if (applied) void detectDuplicates(db).catch(() => undefined);   // L9: once per exchange, whichever transport carried it
+    if (!queued) {
+      // No config or no shop linked: Drive is backup only, so there is no fallback to pretend with.
+      throw new AppError('CONFLICT', 'مفيش ربط بحساب Google على الموبايل. اضغط «ربط حساب Google» في كارت المزامنة ده، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.', 409);
+    }
+    // Unpaired/fenced is a state the card explains (with the pairing entry beside it), not an error
+    // to shout on every launch: the run simply reports where the phone stands and sends nothing.
+    void detectDuplicates(db).catch(() => undefined);   // L9: the scan runs once per exchange, not on every read
+    void startWatch();                            // now that the exchange works, listen while the app is in front
+    void pruneQueue(db).catch(() => undefined);   // history he will never read is not free on his plan
     res.json({
       success: true,
       data: {
-        sent: summary.sent,
-        acknowledged: summary.acknowledged,
-        received: applied ? Object.values(applied.inserted).reduce((s, n) => s + n, 0) : 0,
-        updated: applied ? Object.values(applied.updated).reduce((s, n) => s + n, 0) : 0,
-        questions: applied ? applied.conflicts.length : 0,
+        sent: queued.sent,
+        acknowledged: 0,
+        received: queued.received,
+        updated: 0,
+        failed: queued.failed,
+        questions: queued.questions,
+        state: queued.state,
+        detail: queued.detail,
         pending: await pendingCount(db),
         conflicts: await openConflictCount(db),
         notices: await openNoticeCount(db),
-        // nothing the other device did may arrive invisibly: rows it deleted or could not apply are reported here
-        skipped: applied ? applied.skipped : [],
+        skipped: [],
       },
     });
+  });
+
+  /**
+   * «اكتب الكود اللي ظاهر على الكومبيوتر»: present the pairing code. From here the phone is read-only
+   * until the snapshot verifies; approval and the download then arrive through the normal exchange tick,
+   * one of which runs right now so a computer that already approved answers at once.
+   */
+  r.post('/pairing/submit', async (req: MiniRequest, res: MiniResponse) => {
+    const code = String(bodyOf(req).code ?? '').trim();
+    if (!/^\d{6}$/.test(code)) throw new AppError('VALIDATION_ERROR', 'الكود ٦ أرقام زي ما هو ظاهر على الكومبيوتر.', 422);
+    try {
+      await submitPairing(db, code);
+    } catch (e) {
+      throw new AppError('INTERNAL_ERROR', arabicOr(e, failureText(e)), 422);
+    }
+    void startWatch();
+    await exchangeOverQueue(db, mine).catch(() => null);
+    res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
+  });
+
+  /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
+  r.get('/review', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await openReview(db) });
+  });
+  r.post('/review/seen', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: { seen: await markReviewSeen(db) } });
   });
 
   /** The app came to the front (start watching, and catch up from the cursor) or went to the background (stop). */
@@ -225,7 +227,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const b = bodyOf(req);
     if (b.on === false) { stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
     const started = await startWatch();
-    if (started) await applyRemote(db, (await ensureQueueClient())!, otherPlatform(mine)).catch(() => undefined);   // catch up from the cursor
+    if (started) await exchangeOverQueue(db, mine).catch(() => undefined);   // catch up now, not at the next tick
     res.json({ success: true, data: { watching: started } });
   });
 

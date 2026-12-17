@@ -1,247 +1,205 @@
-/**
- * An adversarial pass over the sync work, the way a reviewer who did not write it would go at it. Every case runs against
- * the real engine and real databases; nothing is mocked except the packet folder.
- *
- * Run from backend/: npx tsx ../tests-android/adversarial-proof.ts
- */
+// Run: npx tsx tests-android/adversarial-proof.ts (from the repo root; also works from backend/)
+//
+// An adversarial pass over protocol 2, the way a reviewer who did not write it would go at it:
+// concurrent ticks, a killed apply, partial bundles, malformed rows/documents, a large shop,
+// skewed device clocks (never consulted), junk in the queue, an old installation's journal, and
+// a restore mid-flight. Packet-folder cases are replaced: Drive packets no longer exist.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import Database from 'better-sqlite3-multiple-ciphers';
+import type Database from 'better-sqlite3-multiple-ciphers';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
-import { buildPacket, syncOnce, memoryStore, PACKET_MAX_BYTES, type PacketStore, type SyncPacket } from '../backend/src/core/sync/transport';
-import { applyMergeBundle, bundleFrom, type MergeBundle } from '../backend/src/core/sync/merge';
-import { ensureInstance, rotateInstance } from '../backend/src/core/sync/instance';
-import { openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { applyMergeBundle, bundleFrom, openReview, setFieldState, type MergeBundle } from '../backend/src/core/sync/merge';
+import { applyDocuments, firestoreExchange } from '../backend/src/core/sync/firestore';
+import { ensureInstance, resetJournalWindow, rotateInstance } from '../backend/src/core/sync/instance';
+import { openConflictCount } from '../backend/src/core/sync/conflicts';
+import { makeWorld, claim, pairAndBootstrap, count, checker, SHOP, type Device } from './protocol-harness';
+import { linkShop, localBootstrap, startPairing, submitPairingRequest } from '../backend/src/core/sync/protocol';
+import { shopDigest } from '../backend/src/core/sync/canonical';
 
-let pass = 0, fail = 0;
-const rows: Array<{ mode: string; expected: string; actual: string; ok: boolean }> = [];
-const check = (mode: string, expected: string, ok: boolean, actual: string) => {
-  rows.push({ mode, expected, actual, ok });
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${mode} — ${actual}`);
-  ok ? pass++ : fail++;
-};
+const { check, done } = checker();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-adv-android-'));
 const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'src/migrations');
+const dir = path.join(path.dirname(new URL(import.meta.url).pathname), '../backend/src/migrations');
 let seq = 0;
 const open = () => { const o = openDatabase({ path: path.join(tmp, `d${++seq}.db`), key: crypto.randomBytes(32) }); migrate({ db: o.db, dir, capabilities: caps }); return o; };
-const count = (db: Database.Database, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
+const cnt = (db: Database.Database, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
 const seedShop = (db: Database.Database): void => {
   db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد','0100')").run();
   db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (1,'DV-0001',1,1,50000,50000,'in_repair')").run();
 };
 
-// ============================================================ 1. two exchanges at once on the same device
+// 1. two exchanges at once on the same device
 {
-  const P = open(), C = open();
-  const p = new NodeADb(P.db), c = new NodeADb(C.db);
-  seedShop(C.db);
-  const store = memoryStore();
-  await syncOnce(c, { device: 'pc', peer: 'android', store });          // leave a packet for the phone
+  const { fake, pc, phone } = await makeWorld();
+  await claim(pc);
+  await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد','0100')");
+  await pc.db.run("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status) VALUES (1,'DV-0001',1,1,50000,50000,'in_repair')");
+  await pairAndBootstrap(pc, phone);
+  await pc.db.run("INSERT INTO customers (name) VALUES ('عميل متزامن')");
+  await firestoreExchange(pc.db, pc.ctx);
   const both = await Promise.allSettled([
-    syncOnce(p, { device: 'android', peer: 'pc', store }),
-    syncOnce(p, { device: 'android', peer: 'pc', store }),
+    firestoreExchange(phone.db, phone.ctx),
+    firestoreExchange(phone.db, phone.ctx),
   ]);
-  const repairs = count(P.db, 'SELECT count(*) AS n FROM repairs');
-  const applying = (P.db.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number }).applying;
-  const dupGroups = (P.db.prepare('SELECT count(*) AS n FROM (SELECT code_number FROM repairs GROUP BY code_number HAVING count(*) > 1)').get() as { n: number }).n;
-  const why = both.filter((b) => b.status === 'rejected').map((b) => String((b as PromiseRejectedResult).reason?.message ?? b)).join('; ');
-  check('two exchanges at once on one device', 'both callers get an answer, one repair, nothing duplicated, the journal window closed again',
-    repairs === 1 && dupGroups === 0 && applying === 0 && both.every((b) => b.status === 'fulfilled'),
-    `repairs=${repairs} duplicateGroups=${dupGroups} applying=${applying} settled=${both.map((b) => b.status).join('/')} ${why}`);
+  check('two exchanges at once on one device: both answer, nothing duplicated, journal window closed',
+    both.every((b) => b.status === 'fulfilled')
+    && (await count(phone.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل متزامن'")) === 1
+    && (await count(phone.db, 'SELECT COUNT(*) AS n FROM repairs')) === 1
+    && ((await phone.db.get<{ applying: number }>('SELECT applying FROM sync_state WHERE id = 1'))?.applying ?? -1) === 0,
+    both.map((b) => b.status).join('/'));
+  await fake.close();
 }
 
-// ============================================================ 2. the program dies in the middle of an apply
+// 2. the program dies in the middle of an apply: the next start reopens the journal
 {
-  const P = open(), C = open();
-  const p = new NodeADb(P.db), c = new NodeADb(C.db);
-  seedShop(C.db);
-  // what a killed process leaves behind: the journal window still open
+  const P = open();
+  const p = new NodeADb(P.db);
   P.db.prepare('UPDATE sync_state SET applying = 1 WHERE id = 1').run();
-  const before = count(P.db, 'SELECT count(*) AS n FROM change_log');
-  const { resetJournalWindow } = await import('../backend/src/core/sync/instance');
-  await ensureInstance(p);                                     // the startup path
+  const before = cnt(P.db, 'SELECT count(*) AS n FROM change_log');
+  await ensureInstance(p);
   await resetJournalWindow(p);
   P.db.prepare("INSERT INTO customers (name) VALUES ('سيد')").run();
-  const logged = count(P.db, 'SELECT count(*) AS n FROM change_log') - before;
-  const applying = (P.db.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number }).applying;
-  check('a run cut off halfway (the app was closed)', 'the next start reopens the journal, so later work is still recorded',
-    applying === 0 && logged >= 1, `applying after start=${applying} entries logged after=${logged}`);
+  check('a run cut off halfway: the next start reopens the journal, later work is still recorded',
+    cnt(P.db, 'SELECT applying AS n FROM sync_state WHERE id = 1') === 0
+    && cnt(P.db, 'SELECT count(*) AS n FROM change_log') - before >= 1);
 }
 
-// ============================================================ 3. half a packet applied, then the whole packet
+// 3. half a bundle applied, then the whole bundle, then again
 {
   const A = open(), B = open();
   const a = new NodeADb(A.db), b = new NodeADb(B.db);
   seedShop(B.db);
   B.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,'2026-12-13T10:00:00.000Z')").run();
   const full = await bundleFrom(b, 'pc');
-  const half: MergeBundle = { ...full, rows: { customers: full.rows.customers } };   // the customer arrived, the repair did not
-  await applyMergeBundle(a, half);
-  await applyMergeBundle(a, full);                              // the same packet again, this time complete
-  await applyMergeBundle(a, full);                              // and once more for good measure
-  check('a partial apply followed by the whole packet', 'the shop ends exactly as if the packet had arrived once',
-    count(A.db, 'SELECT count(*) AS n FROM customers') === 1 && count(A.db, 'SELECT count(*) AS n FROM repairs') === 1
-    && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 1,
-    `customers=${count(A.db, 'SELECT count(*) AS n FROM customers')} repairs=${count(A.db, 'SELECT count(*) AS n FROM repairs')} payments=${count(A.db, 'SELECT count(*) AS n FROM repair_payments')}`);
+  await applyMergeBundle(a, { ...full, rows: { customers: full.rows.customers } });
+  await applyMergeBundle(a, full);
+  await applyMergeBundle(a, full);
+  check('a partial apply followed by the whole bundle ends exactly as if it arrived once',
+    cnt(A.db, 'SELECT count(*) AS n FROM customers') === 1
+    && cnt(A.db, 'SELECT count(*) AS n FROM repairs') === 1
+    && cnt(A.db, 'SELECT count(*) AS n FROM repair_payments') === 1);
 }
 
-// ============================================================ 4-6. a packet that is valid JSON but wrong
+// 4. a bundle that is valid JSON but wrong: unknown table/column, a huge field, a bogus id
 {
   const A = open(), B = open();
   const a = new NodeADb(A.db), b = new NodeADb(B.db);
   seedShop(B.db);
-  const packet = (await buildPacket(b, 'pc'))!;
-  const bad: SyncPacket = JSON.parse(JSON.stringify(packet)) as SyncPacket;
+  const bad = JSON.parse(JSON.stringify(await bundleFrom(b, 'pc'))) as MergeBundle;
   (bad.rows as Record<string, unknown[]>).table_that_does_not_exist = [{ id: 1, name: 'x' }];
   (bad.rows.customers![0] as Record<string, unknown>).column_that_was_dropped = 'x';
   (bad.rows.repairs![0] as Record<string, unknown>).problem = 'x'.repeat(200_000);
-  // and one row whose id is not a number at all: it must be refused on its own, not take the packet down with it
   (bad.rows.customers as Record<string, unknown>[]).push({ id: 'abc', name: 'عميل مش ولابد' });
   let threw = '';
-  try { await applyMergeBundle(a, { v: bad.v, device: bad.device, instance: bad.instance, at: bad.at, rows: bad.rows, deletes: bad.deletes } as MergeBundle); }
-  catch (e) { threw = (e as Error).message; }
-  const customers = count(A.db, 'SELECT count(*) AS n FROM customers');
-  const repairs = count(A.db, 'SELECT count(*) AS n FROM repairs');
-  check('a packet naming a table and a column that do not exist', 'the unknown ones are ignored, the rest applies, nothing throws',
-    threw === '' && repairs === 1 && customers === 1, `threw=${threw || 'no'} customers=${customers} repairs=${repairs}`);
-  const big = A.db.prepare('SELECT length(problem) AS n FROM repairs').get() as { n: number } | undefined;
-  check('a row carrying a 200 KB field', 'it lands whole, not cut', (big?.n ?? 0) === 200_000, `length=${big?.n ?? 0}`);
-  const badId = count(A.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل مش ولابد'");
-  check('a row id of the wrong type ("abc")', 'that row alone is refused, and the rest of the packet still applies',
-    badId === 0 && customers === 1 && repairs === 1, `bogusRows=${badId} customers=${customers} repairs=${repairs}`);
+  try { await applyMergeBundle(a, bad); } catch (e) { threw = (e as Error).message; }
+  check('unknown table/column are ignored, the rest applies, nothing throws',
+    threw === '' && cnt(A.db, 'SELECT count(*) AS n FROM repairs') === 1 && cnt(A.db, 'SELECT count(*) AS n FROM customers') === 1,
+    `threw=${threw || 'no'}`);
+  check('a row carrying a 200 KB field lands whole',
+    (A.db.prepare('SELECT length(problem) AS n FROM repairs').get() as { n: number }).n === 200_000);
+  check('a row id of the wrong type is refused alone',
+    cnt(A.db, "SELECT count(*) AS n FROM customers WHERE name = 'عميل مش ولابد'") === 0);
 }
 
-// ============================================================ 7-8. a very large shop
+// 5. a large shop bootstraps complete and verified (chunked snapshot, record-by-record digest)
 {
-  const A = open(), B = open();
-  const b = new NodeADb(B.db);
-  const a = new NodeADb(A.db);
-  B.db.prepare("INSERT INTO customers (name) VALUES ('محمد')").run();
-  const ins = B.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status, problem) VALUES (?,?,?,1,50000,50000,'in_repair',?)");
-  const t0 = Date.now();
-  B.db.transaction(() => { for (let i = 1; i <= 5000; i++) ins.run(i, `DV-${String(i).padStart(4, '0')}`, i, i % 50 === 0 ? 'ع'.repeat(400) : 'شاشة'); })();
-  const seeded = Date.now() - t0;
-  const t1 = Date.now();
-  const first = (await buildPacket(b, 'pc'))!;
-  const built = Date.now() - t1;
-  const bytes = Buffer.byteLength(JSON.stringify(first));
-  const t2 = Date.now();
-  let applied = 0;
-  let guard = 0;
-  let packet: SyncPacket | null = first;
-  while (packet && guard++ < 200) {
-    const r = await applyMergeBundle(a, { v: packet.v, device: packet.device, instance: packet.instance, at: packet.at, rows: packet.rows, deletes: packet.deletes } as MergeBundle);
-    applied += Object.values(r.inserted).reduce((s, n) => s + n, 0);
-    await new Promise((res) => setImmediate(res));
-    break;                                        // one packet is enough for the timing claim; the loop guard stays
+  const { fake, pc, phone } = await makeWorld();
+  await claim(pc);
+  await pc.db.run("INSERT INTO customers (name) VALUES ('محمد')");
+  for (let i = 1; i <= 500; i++) {
+    await pc.db.run(
+      "INSERT INTO repairs (repair_number, device_code, code_number, customer_id, labor_cost, total, status, problem) VALUES (?,?,?,1,50000,50000,'in_repair',?)",
+      i, `DV-${String(i).padStart(4, '0')}`, i, i % 50 === 0 ? 'ع'.repeat(400) : 'شاشة');
   }
-  const applyMs = Date.now() - t2;
-  check('a shop with 5,000 repairs and a long backlog', 'the packet stays under the cap and carries a whole prefix, not a torn row',
-    bytes <= PACKET_MAX_BYTES && (first.rows.repairs?.length ?? 0) > 0 && (first.rows.repairs?.length ?? 0) < 5000,
-    `packet=${(bytes / 1024 / 1024).toFixed(2)} MiB repairs=${first.rows.repairs?.length ?? 0} seeded=${seeded}ms built=${built}ms`);
-  check('applying that packet', 'it applies in a reasonable time and inserts what it carries',
-    applied === (first.rows.repairs?.length ?? 0) + (first.rows.customers?.length ?? 0), `inserted=${applied} in ${applyMs}ms`);
+  await pairAndBootstrap(pc, phone);
+  check('a shop with 500 repairs bootstraps complete',
+    (await count(phone.db, 'SELECT COUNT(*) AS n FROM repairs')) === 500
+    && (await localBootstrap(phone.db)).state === 'verified');
+  check('and record-by-record digests match', (await shopDigest(phone.db)) === (await shopDigest(pc.db)));
+  await fake.close();
 }
 
-// ============================================================ 9. a clock that is days off
+// 6. skewed device clocks are never consulted
 {
   const A = open(), B = open();
   const a = new NodeADb(A.db), b = new NodeADb(B.db);
   seedShop(B.db);
-  // the phone believes it is three days ahead: everything it writes carries that stamp
-  B.db.prepare("UPDATE customers SET updated_at = '2026-12-17T10:00:00.000Z' WHERE id = 1").run();
-  B.db.prepare("UPDATE repairs SET updated_at = '2026-12-17T10:00:00.000Z' WHERE id = 1").run();
-  const packet = (await buildPacket(b, 'pc'))!;
-  const r = await applyMergeBundle(a, { v: packet.v, device: packet.device, instance: packet.instance, at: packet.at, rows: packet.rows, deletes: packet.deletes } as MergeBundle);
-  const applied = Object.values(r.inserted).reduce((s, n) => s + n, 0);
-  // and the future-dated rows must not be pruned away before they are delivered
-  A.db.prepare("UPDATE change_log SET sent_at = '2026-12-17T10:00:00.000Z' WHERE seq = (SELECT max(seq) FROM change_log)").run();
-  const pendingBefore = count(A.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL');
-  const { pruneDelivered } = await import('../backend/src/core/database/changeLog');
-  const pruned = await pruneDelivered(a);
-  const pendingAfter = count(A.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL');
-  check('the phone\'s clock is three days ahead', 'its rows still apply, and nothing unsent is pruned away',
-    applied >= 2 && pendingAfter === pendingBefore, `applied=${applied} pendingBefore=${pendingBefore} pendingAfter=${pendingAfter} pruned=${pruned}`);
-}
-
-// ============================================================ 9b. what a skewed clock really costs (documented, not a crash)
-{
-  const A = open(), B = open();
-  const a = new NodeADb(A.db), b = new NodeADb(B.db);
-  seedShop(A.db);
-  await applyMergeBundle(b, await bundleFrom(a, 'phone'));               // the same shop, shared
-  const STAMP = '2026-12-13T10:00:00.000Z';
-  A.db.prepare('INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,?)').run(STAMP);
-  // the phone's clock is 3 days ahead, so the same payment typed there carries a different stamp
-  B.db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (1,20000,'2026-12-16T10:00:00.000Z')").run();
+  B.db.prepare("UPDATE customers SET updated_at = '2999-01-01T00:00:00.000Z' WHERE id = 1").run();
+  B.db.prepare("UPDATE repairs SET updated_at = '2999-01-01T00:00:00.000Z', notes = 'من المستقبل' WHERE id = 1").run();
   const r = await applyMergeBundle(a, await bundleFrom(b, 'pc'));
-  // nothing about that repair differs between the two devices, so there is no question and the money lands at once
-  const asked = (await openConflicts(a)).length;
-  const payments = count(A.db, 'SELECT count(*) AS n FROM repair_payments');
-  check('the same payment typed on a device whose clock is 3 days off', 'it is counted TWICE (the rule matches on the exact time) — known limit of the approved rule',
-    asked === 0 && payments === 2 && (r.deduped.repair_payments ?? 0) === 0, `questions=${asked} payments=${payments} deduped=${JSON.stringify(r.deduped)}`);
+  check('future-stamped rows still apply', Object.values(r.inserted).reduce((s, n) => s + n, 0) >= 2);
+  // same field: the future-stamped edit accepted LATER loses to the earlier-accepted one
+  A.db.prepare("UPDATE repairs SET notes = 'القيمة المقبولة أولًا' WHERE id = 1").run();
+  await setFieldState(a, 'repairs', 1, ['notes'], 'android', 10, '2026-12-17T10:00:00.000Z');
+  const incoming = await bundleFrom(b, 'pc');
+  incoming.rows.repairs = (incoming.rows.repairs ?? []).map((row) => ({ ...row, notes: 'من المستقبل',
+    __author: 'pc', __seq: 11, __acceptedAt: '2026-12-17T11:00:00.000Z', __changed: ['notes'],
+    __base: { fields: { notes: null }, deleted: false } }));
+  await applyMergeBundle(a, incoming as never);
+  check('a future device-clock stamp does not beat first acceptance',
+    (A.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'القيمة المقبولة أولًا'
+    && (await openReview(a)).some((e) => e.column === 'notes' && e.lost === 'من المستقبل'));
+  // unsent work is never pruned, whatever its stamp
+  const pendingBefore = cnt(A.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL');
+  const { pruneDelivered } = await import('../backend/src/core/database/changeLog');
+  await pruneDelivered(a);
+  check('nothing unsent is pruned away', cnt(A.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL') === pendingBefore);
 }
 
-// ============================================================ 10. the file on Drive is not our packet
+// 7. junk in the queue: a malformed document is held as a named problem, the next one still applies
 {
-  const P = open(), C = open();
-  const p = new NodeADb(P.db), c = new NodeADb(C.db);
-  seedShop(P.db);
-  const store = memoryStore();
-  const broken: PacketStore = {
-    put: (n, b) => store.put(n, b),
-    get: (n) => (n === 'sync/packet-pc.json' ? '{"v":1,"device":"pc","rows":{"customers":[' : store.get(n)),
-  };
-  let threw = '';
-  try { await syncOnce(p, { device: 'android', peer: 'pc', store: broken }); } catch (e) { threw = (e as Error).message; }
-  const pending = count(P.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL');
-  const applying = (P.db.prepare('SELECT applying FROM sync_state WHERE id = 1').get() as { applying: number }).applying;
-  const customers = count(P.db, 'SELECT count(*) AS n FROM customers');
-  check('the packet file is replaced by half-written junk', 'it refuses cleanly, applies nothing, and the work is still pending',
-    threw !== '' && customers === 1 && pending > 0 && applying === 0,
-    `threw=${threw ? 'yes' : 'no'} customers=${customers} pending=${pending} applying=${applying}`);
+  const { fake, pc, phone } = await makeWorld();
+  await claim(pc);
+  await pc.db.run("INSERT INTO customers (name) VALUES ('محمد')");
+  await pairAndBootstrap(pc, phone);
+  const doc = (seq: number, row: string, tbl = 'customers') => ({
+    id: `pc_junk_${seq}`, protocol: 2, generation: 2, authorUid: pc.uid, instance: 'junk', seq,
+    device: 'pc', tbl, rowId: 900 + seq, op: 'insert', at: '2026-12-17T10:00:00.000Z',
+    row, uid: `uid-junk-${seq}`, agreed: false, parents: '[]',
+    base: '{"fields":{},"deleted":false}', changed: '[]', tombstone: false,
+    acceptedAt: '2026-12-17T10:00:00.000Z',
+  });
+  const res = await applyDocuments(phone.db, 'pc', [
+    doc(1, '{"id":901,"name":12345,"phone":{}}') as never,
+    doc(2, JSON.stringify({ id: 902, name: 'عميل سليم' })) as never,
+  ]);
+  check('a malformed document does not stop the queue: the good row after it applies',
+    (await count(phone.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل سليم'")) === 1,
+    JSON.stringify(res.result.rejected));
+  await fake.close();
 }
 
-// ============================================================ 11. a device reads its own packet back
+// 8. an old installation's journal is ignored and its writes are fenced; a restore re-pairs cleanly
 {
-  const P = open(), C = open();
-  const p = new NodeADb(P.db);
-  seedShop(P.db);
-  const mine = (await buildPacket(p, 'android'))!;
-  const selfStore = memoryStore();
-  await selfStore.put('sync/packet-pc.json', JSON.stringify(mine));      // as if the names were crossed
-  const before = count(P.db, 'SELECT count(*) AS n FROM repairs');
-  await syncOnce(p, { device: 'android', peer: 'pc', store: selfStore });
-  const after = count(P.db, 'SELECT count(*) AS n FROM repairs');
-  const questions = count(P.db, 'SELECT count(*) AS n FROM sync_conflict WHERE resolved_at IS NULL');
-  check('a device is handed its own packet (crossed file names)', 'nothing is duplicated and nothing is asked',
-    after === before && questions === 0, `repairs ${before}->${after} questions=${questions}`);
+  const { fake, pc, phone, freshPhone } = await makeWorld();
+  await claim(pc);
+  await pc.db.run("INSERT INTO customers (name) VALUES ('محمد')");
+  await pairAndBootstrap(pc, phone);
+  const phone2 = freshPhone('phone-uid-adv');
+  await linkShop(phone2.db, SHOP);
+  const { code } = await startPairing(pc.db, pc.client);
+  await submitPairingRequest(phone2.db, phone2.client, phone2.uid, code);
+  await firestoreExchange(pc.db, pc.ctx);
+  await firestoreExchange(phone2.db, phone2.ctx);
+  await firestoreExchange(pc.db, pc.ctx);
+  check('the fresh install verifies', (await localBootstrap(phone2.db)).state === 'verified');
+  await phone.db.run("INSERT INTO customers (name) VALUES ('عميل النسخة القديمة')");
+  const oldTick = await firestoreExchange(phone.db, phone.ctx);
+  await firestoreExchange(pc.db, pc.ctx);
+  check('the old installation is fenced and its journal never reaches the computer',
+    oldTick.state === 'fenced'
+    && (await count(pc.db, "SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل النسخة القديمة'")) === 0,
+    oldTick.state);
+  await rotateInstance(phone2.db);
+  const restored = await firestoreExchange(phone2.db, phone2.ctx);
+  check('a restore fences the phone until it pairs again, duplicating nothing',
+    restored.state === 'fenced' && (await count(pc.db, 'SELECT COUNT(*) AS n FROM customers')) === 1);
+  check('and no question was filed by any of it', (await openConflictCount(pc.db)) === 0);
+  await fake.close();
 }
 
-// ============================================================ 12. a backup is restored while a packet waits
-{
-  const P = open(), C = open();
-  const p = new NodeADb(P.db), c = new NodeADb(C.db);
-  seedShop(C.db);
-  const store = memoryStore();
-  await syncOnce(c, { device: 'pc', peer: 'android', store });            // a packet is waiting in the folder
-  await rotateInstance(p);                                               // the phone restores a backup
-  await syncOnce(p, { device: 'android', peer: 'pc', store });
-  await syncOnce(c, { device: 'pc', peer: 'android', store });
-  await syncOnce(p, { device: 'android', peer: 'pc', store });
-  check('a restore while a packet is waiting', 'the waiting work is applied once, not twice, and nothing is lost',
-    count(P.db, 'SELECT count(*) AS n FROM repairs') === 1 && count(P.db, 'SELECT count(*) AS n FROM customers') === 1,
-    `repairs=${count(P.db, 'SELECT count(*) AS n FROM repairs')} customers=${count(P.db, 'SELECT count(*) AS n FROM customers')}`);
-}
-
-// ============================================================ the table
-console.log('\n| failure mode | expected | actual |');
-console.log('| --- | --- | --- |');
-for (const r of rows) console.log(`| ${r.mode} | ${r.expected} | ${r.ok ? 'ok' : 'FAILED'} — ${r.actual} |`);
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+done();

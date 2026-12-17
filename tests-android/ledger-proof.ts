@@ -1,6 +1,8 @@
 /**
- * Ledger rows are events: the same one entered on both devices counts once, a genuinely different one is kept, and the
- * owner can post a compensating entry that is itself synced back.
+ * Ledger rows are append-only movements identified by uid alone (protocol 2): two identical movements with
+ * distinct uids are two real movements and both land, the same movement re-delivered lands once, and the
+ * owner can post a compensating entry that is itself synced back. A wrong movement is corrected by a
+ * reversing movement, never by erasing history.
  * Run from backend/: npx tsx ../tests-android/ledger-proof.ts
  */
 import crypto from 'node:crypto';
@@ -12,7 +14,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, bundleFrom } from '../backend/src/core/sync/merge';
-import { openConflicts, postCompensation, repairLedgerTotal, resolveConflict } from '../backend/src/core/sync/conflicts';
+import { openConflictCount, postCompensation, repairLedgerTotal } from '../backend/src/core/sync/conflicts';
 import { displayDeviceCode } from '../shared/deviceCode';
 import { pendingChanges } from '../backend/src/core/database/changeLog';
 
@@ -57,31 +59,27 @@ const phoneRepairOnB = onB[1]!.id;
 pay(A.db, 1);
 pay(B.db, phoneRepairOnB);
 const back = await applyMergeBundle(a, await bundleFrom(b, 'computer'));
-check('the same payment typed on both devices was recognised as one event', (back.deduped.repair_payments ?? 0) === 1 && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 1, JSON.stringify(back.deduped));
-check('and so was its cash row', (back.deduped.capital_transactions ?? 0) === 1 && count(A.db, 'SELECT count(*) AS n FROM capital_transactions') === 1);
-check('the repair did not end up paid twice', count(A.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments') === 20000);
+check('an identical payment with a distinct uid is a second real movement and lands', (back.inserted.repair_payments ?? 0) === 1 && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2, JSON.stringify(back.inserted));
+check('and so does its cash row', count(A.db, 'SELECT count(*) AS n FROM capital_transactions') === 2);
+check('both movements count: duplication is judged by uid, never by similar numbers', count(A.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments') === 40000);
 check('the repair that came back mapped onto the one already here instead of a copy', count(A.db, 'SELECT count(*) AS n FROM repairs') === 2);
 
 // ---- a genuinely different payment on the other device is a second real payment ---------------------------------
 pay(B.db, phoneRepairOnB, 5000, '2026-12-13T12:30:00.000Z');
 const second = await applyMergeBundle(a, await bundleFrom(b, 'computer'));
-// that repair is under a question here, so the money waits with it rather than landing on a repair that has not settled
-// (DV-0167: a payment landing on a held repair made the card say «nothing left to pay» about one still in الصيانة)
-check('a payment for a repair still waiting on his answer waits with it', second.deferred.some((d) => d.tbl === 'repair_payments')
-  && count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 1, JSON.stringify(second.deferred));
-const waiting = (await openConflicts(a)).find((c) => c.tbl === 'repairs' && c.localId === 1);
-check('the question it waits on is on the card', !!waiting, waiting ? `#${waiting.id} ${waiting.reason}` : 'none');
-if (waiting) await resolveConflict(a, waiting.id, 'local');
-check('a different payment of the same repair is kept as its own row', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2);
-check('the two payments add up', count(A.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments') === 25000);
+// No owner question can hold money back any more: the payment lands on arrival.
+check('a payment lands at once, never held behind a question', !(second.deferred ?? []).some((d) => d.tbl === 'repair_payments')
+  && (await openConflictCount(a)) === 0, JSON.stringify(second.deferred));
+check('a different payment of the same repair is kept as its own row', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 3);
+check('the payments add up', count(A.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM repair_payments') === 45000);
 
 // ---- the ledger total for a repair, and the compensating entry he can post ---------------------------------------
 const localRepair = 1;
 const before = await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' });
-check('the capital book matches the payments entered for that repair', before === 25000, String(before));
+check('the capital book matches the payments entered for that repair', before === 45000, String(before));
 const comp = await postCompensation(a, { repairId: localRepair, book: 'capital', amount: -5000, note: 'تصحيح' });
 check('the compensating entry is written as an adjustment', (A.db.prepare('SELECT kind, ref_type, ref_id FROM capital_transactions WHERE id = ?').get(comp.id) as { kind: string; ref_type: string; ref_id: number }).kind === 'adjustment');
-check('it brings the book to the corrected total', (await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' })) === 20000);
+check('it brings the book to the corrected total', (await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' })) === 40000);
 check('it is a local change and therefore journaled, so the other device hears about it', (await pendingChanges(a)).some((e) => e.tbl === 'capital_transactions' && e.op === 'insert'));
 let bad = '';
 try { await postCompensation(a, { repairId: localRepair, book: 'capital', amount: 0, note: '' }); } catch (e) { bad = String((e as Error).message); }
@@ -90,22 +88,20 @@ check('a zero adjustment is refused', bad === 'BAD_AMOUNT');
 // ---- gate 1: applying the same bundle again changes none of it ----------------------------------------------------
 const again = await applyMergeBundle(a, await bundleFrom(b, 'computer'));
 check('re-applying changes nothing', Object.values(again.inserted).reduce((s, n) => s + n, 0) === 0, JSON.stringify(again.inserted));
-check('the payments are still two rows', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 2);
-check('the corrected total survives', (await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' })) === 20000);
+check('the payments are still three rows (re-delivery by uid lands once)', count(A.db, 'SELECT count(*) AS n FROM repair_payments') === 3);
+check('the corrected total survives', (await repairLedgerTotal(a, { repairId: localRepair, book: 'capital' })) === 40000);
 check('the adjustment comes back to the computer as its own row, not as a duplicate payment', (await applyMergeBundle(b, await bundleFrom(a, 'phone'))) && count(B.db, "SELECT count(*) AS n FROM capital_transactions WHERE kind = 'adjustment'") === 1);
 
-// ---- taking the computer's version of a repair must not collide on the number this device owns -------------------
+// ---- different fields on the same repair both apply, and the storage code never collides -----------------------
 const target = A.db.prepare('SELECT id, device_code, code_number FROM repairs WHERE id = 2').get() as { id: number; device_code: string; code_number: number };
 B.db.prepare("UPDATE repairs SET labor_cost = 31000, total = 31000 WHERE id = 1").run();
 A.db.prepare("UPDATE repairs SET notes = 'على الموبايل' WHERE id = 2").run();
 await applyMergeBundle(a, await bundleFrom(b, 'computer'));
-const q = (await openConflicts(a)).find((x) => x.tbl === 'repairs' && x.localId === target.id);
-check('a two-sided edit on a repair waits as a question', !!q, JSON.stringify((await openConflicts(a)).map((x) => [x.tbl, x.localId])));
-let took = '';
-try { if (q) await resolveConflict(a, q.id, 'remote'); } catch (e) { took = String((e as Error).message); }
-check('taking the computer version does not collide on the number this device owns', took === '', took);
-const after = A.db.prepare('SELECT device_code, code_number, notes FROM repairs WHERE id = ?').get(target.id) as { device_code: string; code_number: number; notes: string };
-check('it keeps its own storage code and takes the version he chose', after.device_code === target.device_code && after.code_number === target.code_number && after.notes !== 'على الموبايل', JSON.stringify({ target, after }));
+check('a different-field edit files no question', (await openConflictCount(a)) === 0);
+const after = A.db.prepare('SELECT device_code, code_number, notes, labor_cost FROM repairs WHERE id = ?').get(target.id) as { device_code: string; code_number: number; notes: string; labor_cost: number };
+check('both different-field edits are on the row and it keeps its own storage code',
+  after.device_code === target.device_code && after.code_number === target.code_number
+  && after.notes === 'على الموبايل' && after.labor_cost === 31000, JSON.stringify({ target, after }));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

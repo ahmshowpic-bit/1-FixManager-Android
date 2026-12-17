@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { DatabaseBackup, RotateCcw } from 'lucide-react';
+import { CloudDownload, CloudUpload, DatabaseBackup, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { settingsApi } from '@/api/settings';
@@ -9,6 +9,9 @@ import { SecretStore } from '@/lib/secretStore';
 import { clearBackupPinNeeded } from '@/lib/autoBackup';
 import { takeOnce } from './backupTake';
 import { runPending } from '@/lib/pendingAction';
+import { DriveBackup, readDownloaded, type DriveFile } from '@/lib/driveBackup';
+import { startDriveBackup } from '@/lib/driveJob';
+import { formatDateTime } from '@/lib/dates';
 
 /**
  * Two buttons, nothing else.
@@ -20,8 +23,13 @@ import { runPending } from '@/lib/pendingAction';
  * asks for if the data ever has to be restored without him opening this card.
  */
 export function BackupActionsCard() {
-  const [busy, setBusy] = useState<'backup' | 'restore' | null>(null);
-  const [asking, setAsking] = useState<'backup' | 'restore' | null>(null);
+  const [busy, setBusy] = useState<'backup' | 'restore' | 'drive' | null>(null);
+  const [asking, setAsking] = useState<'backup' | 'restore' | 'drive-restore' | null>(null);
+  /** Drive linked on this phone: then the daily copy runs by itself, and a manual one is one press. */
+  const [driveOn, setDriveOn] = useState(false);
+  const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
+  const [drivePick, setDrivePick] = useState<DriveFile | null>(null);
+  useEffect(() => { void DriveBackup.status().then((r) => setDriveOn(r.connected)).catch(() => setDriveOn(false)); }, []);
   const [pin, setPin] = useState('');
   /** the file he saved through the system picker, so the card can say where the reachable copy is */
   const [savedName, setSavedName] = useState<string | null>(null);
@@ -92,6 +100,61 @@ export function BackupActionsCard() {
     });
   };
 
+  const storedPin = async (): Promise<string | null> => {
+    try { const stored = await SecretStore.get(); return isBackupPin(stored) ? stored : null; } catch { return null; }
+  };
+
+  /** One press: a copy on Drive now. The daily copy already runs by itself once Drive is linked. */
+  const driveTake = async (): Promise<void> => {
+    const pin = (await storedPin()) ?? (await askForPin());
+    if (!pin) return;
+    if (!(await storedPin())) { await SecretStore.set(pin); clearBackupPinNeeded(); }
+    if (startDriveBackup(pin, () => undefined)) toast.success('بنرفع نسخة على Drive دلوقتي.');
+  };
+
+  const listDrive = async (): Promise<void> => {
+    await runPending(() => setBusy('drive'), async () => {
+      try {
+        const files = (await DriveBackup.list()).files
+          .filter((f) => f.localName.endsWith('.msbak'))
+          .sort((a, b) => (a.createdTime < b.createdTime ? 1 : -1))
+          .slice(0, 5);
+        setDriveFiles(files);
+        if (!files.length) toast.error('مفيش نسخ على Drive ترجع لها.');
+      } catch (e) {
+        toast.error(`تعذّر الوصول لنسخ Drive. ${(e as Error)?.message ?? ''}`);
+      } finally { setBusy(null); }
+    });
+  };
+
+  /**
+   * Put a Drive copy back, by hand and only by hand: a safety copy of what is here now first (same
+   * number), then the chosen file replaces the data and the program reopens. Nothing here is automatic.
+   */
+  const driveRestore = async (): Promise<void> => {
+    if (!drivePick || pin.trim().length < 4) return;
+    await runPending(() => setBusy('drive'), async () => {
+      try {
+        const password = pin.trim();
+        await settingsApi.createBackup(password);            // the undo copy, before anything is replaced
+        const d = await DriveBackup.download({ id: drivePick.id });
+        const bytes = await readDownloaded(d.cachePath);
+        let name = drivePick.localName;
+        try {
+          name = (await settingsApi.importFile(new File([bytes as BlobPart], drivePick.localName))).name;
+        } catch {
+          const local = await settingsApi.backups();
+          if (!local.some((b) => b.name === name)) throw new Error('تعذّر تنزيل النسخة على الجهاز.');
+        }
+        await settingsApi.restore(name, password);
+        toast.success('تم الاسترجاع من Drive. بنفتح البرنامج تاني…');
+        setTimeout(() => window.location.reload(), 800);
+      } catch (e) {
+        toast.error(`تعذّر الاسترجاع من Drive. ${(e as Error)?.message ?? ''}`);
+      } finally { setBusy(null); }
+    });
+  };
+
   return (
     <Card className="p-4">
       <h2 className="text-lg font-bold">النسخة الاحتياطية</h2>
@@ -106,6 +169,34 @@ export function BackupActionsCard() {
           <RotateCcw size={16} aria-hidden="true" />استعادة
         </Button>
       </div>
+      {driveOn ? (
+        <div className="mt-3 border-t border-border pt-3">
+          <p className="text-xs leading-6 text-muted">Drive مربوط: النسخة اليومية بتترفع لوحدها لما يكون فيه جديد. ولو عايز واحدة دلوقتي، أو ترجّع نسخة من Drive بإيدك، الاتنين هنا.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void driveTake()}>
+              <CloudUpload size={16} aria-hidden="true" />نسخة على Drive دلوقتي
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void listDrive()}>
+              <CloudDownload size={16} aria-hidden="true" />استرجاع من Drive
+            </Button>
+          </div>
+          {driveFiles?.length ? (
+            <ul className="mt-2 space-y-2">
+              {driveFiles.map((f) => (
+                <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border p-3 text-xs leading-6">
+                  <span className="min-w-0 flex-1">
+                    {f.platform === 'pc' ? 'نسخة الكومبيوتر' : 'نسخة الموبايل'} · {formatDateTime(f.createdTime)}
+                  </span>
+                  <Button size="sm" variant="outline" disabled={busy !== null}
+                    onClick={() => { setDrivePick(f); setAsking('drive-restore'); setPin(''); }}>
+                    استرجع دي
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       {savedName ? (
         <p className="mt-2 text-xs leading-6 text-muted">
           آخر نسخة حفظتها في الملفات: <span dir="ltr">{savedName}</span> — تلاقيها من تطبيق «الملفات» على الموبايل.
@@ -114,12 +205,18 @@ export function BackupActionsCard() {
       {asking ? (
         <div className="mt-3 rounded-xl border border-border p-3">
           <p className="text-xs leading-6 text-muted">
-            {asking === 'backup' ? 'اختار ٤ أرقام تحمي بيهم النسخ (هنسألك عليهم عند الاستعادة).' : 'اكتب الـ ٤ أرقام اللي عملت بيهم النسخة.'}
+            {asking === 'backup'
+              ? 'اختار ٤ أرقام تحمي بيهم النسخ (هنسألك عليهم عند الاستعادة).'
+              : asking === 'drive-restore'
+                ? 'اكتب الرقم أو كلمة المرور اللي النسخة دي اتعملت بيهم. هناخد نسخة أمان من اللي عندك دلوقتي الأول.'
+                : 'اكتب الـ ٤ أرقام اللي عملت بيهم النسخة.'}
           </p>
-          <input value={pin} onChange={(e) => setPin(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4}
+          <input value={pin} onChange={(e) => setPin(asking === 'drive-restore' ? e.target.value : backupPinDigits(e.target.value))}
+            inputMode={asking === 'drive-restore' ? 'text' : 'numeric'} maxLength={asking === 'drive-restore' ? 64 : 4}
             className="mt-2 w-32 rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
           <div className="mt-2 flex gap-2">
-            <Button size="sm" disabled={!isBackupPin(pin)} onClick={() => void (asking === 'backup' ? answer(pin) : restore())}>
+            <Button size="sm" disabled={asking === 'drive-restore' ? pin.trim().length < 4 : !isBackupPin(pin)}
+              onClick={() => void (asking === 'backup' ? answer(pin) : asking === 'drive-restore' ? driveRestore() : restore())}>
               {asking === 'backup' ? 'خد النسخة' : 'استرجع'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => (asking === 'backup' ? answer(null) : (setAsking(null), setPin('')))}>إلغاء</Button>

@@ -54,16 +54,13 @@ export async function openConflicts(db: ADb, limit = 100): Promise<OpenConflict[
   for (const r of rows) {
     const local = r.local_row ? JSON.parse(r.local_row) as Row : null;
     const remote = JSON.parse(r.remote_row) as Row;
+    // a refused row has nothing to compare column by column: the sentence says what happened
     const fields = r.reason === 'rejected' ? [] : differingFields(local, remote);
     // A question only exists when the two sides really disagree on a value he would see. One that compares equal was never a
     // question — a timestamp, an id, a null against an empty string — so it is closed here, silently, instead of asking him
     // «فيه حاجتين اتغيروا» about two rows that say the same thing.
     if (r.reason !== 'rejected' && fields.length === 0) { equal.push(r.id); continue; }
-    open.push({
-      id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at,
-      localRow: local, remoteRow: remote, peer: r.peer, detail: r.detail,
-      fields,
-    });
+    open.push({ id: r.id, tbl: r.tbl, remoteId: r.remote_id, localId: r.local_id, reason: r.reason, at: r.at, localRow: local, remoteRow: remote, peer: r.peer, detail: r.detail, fields });
   }
   if (equal.length) {
     await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'equal'
@@ -92,7 +89,8 @@ export const openConflictCount = async (db: ADb): Promise<number> =>
 
 /**
  * L12, the rule, stated once: a question is NEVER dropped — every one that is filed can be answered. The LIST shows the newest
- * hundred, and the count the card already reads tells it how many more there are, so nothing is hidden.
+ * hundred, and the count the card already reads tells it how many more there are, so nothing is hidden. That is why the cap is
+ * on reading, not on filing: dropping a question at the door would be the one thing worse than a long list.
  */
 export const CONFLICT_PAGE = 100;
 
@@ -108,7 +106,8 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
     'SELECT tbl, remote_id, local_id, local_row, remote_row, resolved_at, reason, peer FROM sync_conflict WHERE id = ?', id);
   if (!c) throw new Error('CONFLICT_NOT_FOUND');
   if (c.resolved_at) throw new Error('ALREADY_RESOLVED');
-  // A row the database refused: «جرّبه تاني» applies it now, «سيبه» closes it without pretending it landed.
+  // A row the database refused: «جرّبه تاني» applies it now, «سيبه» closes it without pretending it landed. It is never
+  // silently dropped on the way in, and it is never lost either: the values are still here.
   if (c.reason === 'rejected') {
     if (choice === 'remote') {
       const out = await applyRejectedRow(db, id);
@@ -157,7 +156,8 @@ export async function resolveConflict(db: ADb, id: number, choice: 'local' | 're
 
 /**
  * Apply a row the database refused, exactly as it arrived. Used when he answers «جرّبه تاني», and automatically on the next
- * exchange: the usual cause is an order of arrival, which fixes itself.
+ * exchange: the usual cause is an order of arrival (a sale before the purchase it draws on), which fixes itself.
+ * If the database refuses it again, the sentence is refreshed and the row stays open — never a silent drop.
  */
 export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: boolean; localId: number; detail?: string }> {
   const c = await db.get<{ tbl: string; remote_id: number; remote_row: string; peer: string | null; resolved_at: string | null }>(
@@ -182,6 +182,7 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
     await db.run('INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')',
       c.tbl, localId, snapshotOf(stored ?? row));
     await db.run("UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote' WHERE id = ?", id);
+    if (c.peer) await db.run("UPDATE sync_remote SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE device = ?", c.peer).catch(() => undefined);
     return { applied: true, localId };
   } catch (e) {
     // Same rule as the bundle: a statement here is one row, so anything that is not the connection itself is about this
@@ -196,7 +197,10 @@ export async function applyRejectedRow(db: ADb, id: number): Promise<{ applied: 
   }
 }
 
-/** Try the refused rows again — the usual cause is an order of arrival, which fixes itself. */
+/**
+ * Try the refused rows again — on every exchange, before anything else is asked of him. A row that arrived before the row
+ * it depends on (a sale before its purchase) lands by itself once that row is here, and closes without a question.
+ */
 export async function retryRejected(db: ADb, peer?: string | null, limit = 20): Promise<{ applied: number; still: number }> {
   const rows = peer
     ? await db.all<{ id: number }>("SELECT id FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected' AND peer = ? ORDER BY id LIMIT ?", peer, limit)

@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { installAutoBackup } from '@/lib/autoBackup';
 import { dismissDriveJob, resumeDriveBackup, useDriveJob } from '@/lib/driveJob';
-import { installPcPull } from '@/lib/pcPullJob';
 
 /** Small non-blocking strip with the progress of a Drive backup (mounted once, in the app layout). */
 export function DriveJobBar() {
@@ -11,7 +10,7 @@ export function DriveJobBar() {
   const qc = useQueryClient();
   useEffect(() => { installAutoBackup(() => { void qc.invalidateQueries({ queryKey: ['drive-backup'] }); }); }, []);   // daily-if-changed: timer + resume + background triggers
   useEffect(() => { void resumeDriveBackup(() => { void qc.invalidateQueries({ queryKey: ['drive-backup'] }); }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
-  useEffect(() => { installPcPull(() => { void qc.invalidateQueries({ queryKey: ['drive-backup'] }); void qc.invalidateQueries({ queryKey: ['settings'] }); }); }, []);   // a newer computer backup is pulled on open, added to the list, never restored
+  // Drive is backup only: a computer backup is never pulled or applied automatically (protocol 2 sync is Firestore).
   if (job.phase === 'idle') return null;
   const busy = job.phase === 'creating' || job.phase === 'uploading';
   const pct = job.phase === 'uploading' ? job.percent : null;

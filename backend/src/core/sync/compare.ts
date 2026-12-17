@@ -31,13 +31,15 @@ export interface CompareTable {
   duplicates: number;
 }
 
+export type ComparePayload = DeviceCompare;
+
 export interface DeviceCompare {
   device: string;
   at: string;
   month: string;
   money: CompareMoney;
   tables: CompareTable[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number };
+  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
 }
 
 /** Every table the exchange carries, with how many rows this device holds and how many of them are tombstones. */
@@ -79,9 +81,13 @@ export async function duplicateGroups(db: ADb, tbl: string): Promise<number> {
  * Copies of the same money row.
  *
  * After one upgrade his phone held the same 2:07 profit row a hundred times, each copy asking its own question. The copies are
- * identical in every value he would see, so they are one row that was written more than once. This reports them first — the
- * groups, how many copies each holds, and the totals before and after — and deletes only when it is told to, keeping the
- * OLDEST copy (lowest id) and never touching a row that differs in any value.
+ * identical in every value he would see, so they are one row that was written more than once.
+ *
+ * Protocol 2: this REPORTS only, and never deletes. Financial history is append-only — two identical movements are two
+ * real movements unless the change-id dedupe already recognised them as one delivery, and erasing a ledger row here
+ * would rewrite history the other device still holds. A wrong movement is corrected by a reversing movement, typed by
+ * the owner, never by a cleanup. Rows carrying different sync uids are different movements by definition and are
+ * never even grouped together.
  */
 export interface DuplicateGroup { tbl: string; ids: number[]; copies: number; total: number; createdAt: string }
 export interface DuplicateReport {
@@ -103,13 +109,15 @@ export async function duplicateLedgerGroups(db: ADb): Promise<DuplicateGroup[]> 
   const out: DuplicateGroup[] = [];
   for (const tbl of LEDGER_TABLES) {
     const cols = await ledgerColumns(db, tbl);
-    const rows = await db.all<{ id: number; amount: number; created_at: string }>(
-      // id is selected for the deletion that may follow; it is not part of the key (two copies differ only in their id)
-      `SELECT id, ${cols.map((c) => JSON.stringify(c)).join(', ')} FROM ${JSON.stringify(tbl)} ORDER BY id`);
+    const rows = await db.all<{ id: number; amount: number; created_at: string; __uid: string | null }>(
+      // the sync uid rides along: distinct uids are distinct movements, whatever the values say
+      `SELECT t.id, ${cols.map((c) => `t.${JSON.stringify(c)}`).join(', ')},
+              (SELECT u.uid FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) AS __uid
+         FROM ${JSON.stringify(tbl)} t ORDER BY t.id`, tbl);
     const groups = new Map<string, typeof rows>();
     for (const r of rows) {
       // The key is the WHOLE row, not a chosen few columns: two rows that differ in note, reference or moment are two rows.
-      const key = JSON.stringify(cols.map((c) => (r as unknown as Record<string, unknown>)[c] ?? null));
+      const key = JSON.stringify([r.__uid ?? null, ...cols.map((c) => (r as unknown as Record<string, unknown>)[c] ?? null)]);
       const list = groups.get(key) ?? [];
       list.push(r);
       groups.set(key, list);
@@ -122,29 +130,12 @@ export async function duplicateLedgerGroups(db: ADb): Promise<DuplicateGroup[]> 
   return out;
 }
 
-/** The report, and — only when `remove` is true — the deletion of every copy but the oldest. Idempotent. */
-export async function dedupeLedger(db: ADb, remove: boolean): Promise<DuplicateReport> {
+/** The report. `remove` is accepted for older callers and deliberately ignored: nothing is ever deleted here. */
+export async function dedupeLedger(db: ADb, _remove = false): Promise<DuplicateReport> {
   const groups = await duplicateLedgerGroups(db);
-  const rowsBefore = await ledgerRowCount(db);
-  const totalBefore = await ledgerTotal(db);
-  if (remove && groups.length) {
-    // Two switches, both restored in a finally:
-    //   deduping = 1 opens the ledger's delete trigger for exactly these statements (051);
-    //   applying = 1 keeps the journal quiet, so no tombstone leaves this device and nothing of his can be deleted on the
-    //   computer — he told us the computer is the reference.
-    // If anything throws, both go back and the error goes up: a cleanup that fails must never report success.
-    await db.run('UPDATE sync_state SET applying = 1, deduping = 1 WHERE id = 1');
-    try {
-      for (const g of groups) {
-        const keep = Math.min(...g.ids);
-        const drop = g.ids.filter((id) => id !== keep);
-        if (drop.length) await db.run(`DELETE FROM ${JSON.stringify(g.tbl)} WHERE id IN (${drop.map(() => '?').join(',')})`, ...drop);
-      }
-    } finally {
-      await db.run('UPDATE sync_state SET applying = 0, deduping = 0 WHERE id = 1');
-    }
-  }
-  return { groups, rowsBefore, rowsAfter: await ledgerRowCount(db), totalBefore, totalAfter: await ledgerTotal(db) };
+  const rows = await ledgerRowCount(db);
+  const total = await ledgerTotal(db);
+  return { groups, rowsBefore: rows, rowsAfter: rows, totalBefore: total, totalAfter: total };
 }
 
 const ledgerRowCount = async (db: ADb): Promise<number> =>
