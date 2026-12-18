@@ -29,8 +29,11 @@ export async function bootstrapState(db: ADb): Promise<string> {
   }
 }
 
+export async function hasVerifiedData(db: ADb): Promise<boolean> {
+  try { const row = await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_bootstrap_verified_generation'"); return Number(row?.value ?? 0) > 0; } catch { return false; }
+}
 export const isBootstrapPending = async (db: ADb): Promise<boolean> =>
-  BOOTSTRAP_PENDING_STATES.has(await bootstrapState(db));
+  BOOTSTRAP_PENDING_STATES.has(await bootstrapState(db)) && !(await hasVerifiedData(db));
 
 /**
  * What may still move while the transfer is pending: the exchange itself and the pairing code, licence

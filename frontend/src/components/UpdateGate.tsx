@@ -25,26 +25,26 @@ export function UpdateGate() {
           <>
             {u.error && <p role="alert" data-update-error className="mt-3 rounded-lg border border-danger/30 bg-danger-soft p-3 text-sm leading-7 text-danger">{u.error}</p>}
             <button type="button" data-update-start onClick={() => void startUpdate()} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary font-extrabold text-white"><Download size={18} />{u.error ? 'إعادة المحاولة' : 'تحديث الآن'}</button>
-            <p className="mt-2 text-center text-xs text-muted">بياناتك ومحلّك كما هي. التحديث يتركّب فوق التطبيق.</p>
+            <p className="mt-2 text-center text-xs text-muted">بياناتك محفوظة.</p>
           </>
         )}
         {u.phase === 'downloading' && (
           <>
             <p className="mt-4 text-sm font-bold">جارٍ تنزيل التحديث… {u.percent}%</p>
             <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-border"><div data-update-progress className="h-full rounded-full bg-primary transition-all" style={{ width: `${u.percent}%` }} /></div>
-            <p className="mt-2 text-xs text-muted">لا تقفل التطبيق. بعد التنزيل نتأكد من سلامة الملف تلقائيًا.</p>
+            <p className="mt-2 text-xs text-muted">لا تغلق التطبيق أثناء التنزيل.</p>
             <button type="button" onClick={() => void cancelUpdate()} className="mt-3 flex h-11 w-full items-center justify-center rounded-xl border border-border font-bold">إلغاء</button>
           </>
         )}
         {u.phase === 'permission' && (
           <>
-            <p className="mt-4 text-sm leading-7">أول مرة فقط: أندرويد يطلب منك السماح لـ Fix Manager بتثبيت التحديثات. فعّل «السماح من هذا المصدر»، ثم عد بزر الرجوع وسيستمر التحديث تلقائيًا.</p>
+            <p className="mt-4 text-sm leading-7">فعّل «السماح من هذا المصدر»، ثم عد لاستكمال التحديث.</p>
             <button type="button" data-update-permission onClick={() => void openInstallSettings()} className="mt-4 flex h-12 w-full items-center justify-center rounded-xl bg-primary font-extrabold text-white">فتح إعدادات السماح</button>
           </>
         )}
         {u.phase === 'installing' && (
           <>
-            <p className="mt-4 flex items-center gap-2 text-sm leading-7"><ShieldCheck size={18} className="text-success" />الملف سليم. اضغط "تحديث" في شاشة أندرويد. لو أغلقتها، اضغط الزر تحت.</p>
+            <p className="mt-4 flex items-center gap-2 text-sm leading-7"><ShieldCheck size={18} className="text-success" />اضغط «تحديث» في شاشة أندرويد.</p>
             <button type="button" data-update-retry onClick={() => void retryInstall()} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary font-extrabold text-white"><Loader2 size={16} className="hidden" />فتح شاشة التثبيت</button>
           </>
         )}

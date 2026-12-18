@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { customerError } from '@/lib/customerMessage';
-import { CloudDownload, History, Loader2, TriangleAlert } from 'lucide-react';
+import { CloudDownload, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
-import { syncApi, type SyncConflict, type SyncRecent } from '@/api/sync';
+import { syncApi, type SyncConflict } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
@@ -29,12 +29,6 @@ const COLUMN_LABEL: Record<string, string> = {
   cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
   code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
 };
-/** One line of the "what moved lately" list: the row in his words. */
-const recentLine = (r: SyncRecent): string => {
-  const base = TABLE_LABEL[r.tbl] ?? 'بيانات';
-  return r.label ? `${base}: ${r.label}` : base;
-};
-
 const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
   technicians: 'فني', repair_items: 'قطعة في جهاز', repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة',
@@ -128,9 +122,6 @@ export function SyncCard() {
   }, [status.data, qc]);
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
-  const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
-  const [compareOpen, setCompareOpen] = useState(false);
-  const compare = useQuery({ queryKey: ['sync', 'compare'] as const, queryFn: () => syncApi.compare(), enabled: compareOpen, refetchInterval: compareOpen ? 10_000 : false });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [pairCode, setPairCode] = useState('');
@@ -154,13 +145,13 @@ export function SyncCard() {
   // shows «ربط حساب Google» — never «مرتبط» beside an error asking him to link (lib/syncLinkState).
   const linked = effectiveLinked({ linkedKnown, listenerWhy: why, statusFresh: status.dataUpdatedAt > linkActionAt.current });
   const syncStateLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
-    if (lh?.state === 'live') return { text: 'المزامنة تعمل. تصل التغييرات تلقائيًا بين الهاتف والكمبيوتر.', tone: 'ok' };
+    if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
-    if (lh?.state === 'error') return { text: 'توقفت المزامنة مؤقتًا. عملك محفوظ، وستصل التغييرات عند فتح التطبيق مرة أخرى.', tone: 'warn' };
-    if (why === 'no-session' && status.data?.sessionActionNeeded) return { text: 'المزامنة متوقفة لأن الحساب غير مرتبط. اربط حساب Google أدناه لتصل التغييرات تلقائيًا.', tone: 'warn' };
-    if (why === 'no-token' && status.data?.sessionActionNeeded) return { text: 'المزامنة متوقفة لانتهاء تصريح الحساب. افصل الحساب ثم اربطه مرة أخرى.', tone: 'warn' };
+    if (lh?.state === 'error') return { text: 'المزامنة متوقفة مؤقتًا.', tone: 'warn' };
+    if (why === 'no-session' && status.data?.sessionActionNeeded) return { text: 'الحساب غير مرتبط.', tone: 'warn' };
+    if (why === 'no-token' && status.data?.sessionActionNeeded) return { text: 'انتهت جلسة الحساب.', tone: 'warn' };
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذه النسخة.', tone: 'warn' };
-    if (why === 'sdk') return { text: 'تعذّر الاتصال بالمزامنة. عملك محفوظ، وستصل التغييرات عند فتح التطبيق مرة أخرى.', tone: 'warn' };
+    if (why === 'sdk') return { text: 'تعذّر الاتصال بالمزامنة.', tone: 'warn' };
     return null;
   })();
 
@@ -262,7 +253,7 @@ export function SyncCard() {
         setPairCode('');
         toast.success(r.bootstrap.state === 'verified'
           ? 'تم الربط، ووصلت بيانات الكمبيوتر وتم التحقق منها.'
-          : 'تم إرسال الكود. اترك الكمبيوتر مفتوحًا، وسيصل النقل الأول تلقائيًا.');
+          : 'تم إرسال الكود.');
       } catch (e) {
         // The session died under a card that said «مرتبط»: flip to the link button at once, in the same
         // words the error uses, instead of leaving the contradiction on screen until the next poll.
@@ -287,7 +278,7 @@ export function SyncCard() {
       try {
         await syncApi.replaceData();
         setConfirmReplace(false);
-        toast.success('تم حذف بيانات المحل من الهاتف. سيصل النقل الأول من الكمبيوتر تلقائيًا دون أي خطوة أخرى.');
+        toast.success('تم حذف بيانات المحل من الهاتف.');
       } catch (e) {
         toast.error(customerError(e, 'تعذّر استبدال بيانات الهاتف.'));
       }
@@ -301,9 +292,9 @@ export function SyncCard() {
     await runPending(setRetrying, async () => {
       try {
         await syncApi.retry();
-        toast.success('أُلغي العمل السابق، وبدأ نقل جديد من الكمبيوتر تلقائيًا دون أي خطوة أخرى.');
+        toast.success('بدأ نقل جديد من الكمبيوتر.');
       } catch (e) {
-        toast.error(customerError(e, 'تعذّرت إعادة المحاولة. ستُعاد تلقائيًا في الخلفية.'));
+        toast.error(customerError(e, 'تعذّرت إعادة المحاولة.'));
       }
     }, () => { void qc.invalidateQueries({ queryKey: key }); void qc.invalidateQueries({ queryKey: ['sync', 'status'] }); });
   };
@@ -319,34 +310,32 @@ export function SyncCard() {
     // Disconnected is a stopped state, said plainly: no spinner, no progress bar
     // pretending the transfer is running while the account is unlinked.
     if (linked === false && boot.state !== 'unpaired') {
-      return { warn: true, text: 'الحساب مفصول، والمزامنة متوقفة. أعد ربط حساب Google لتستكمل من حيث توقفت.' };
+      return { warn: true, text: 'الحساب مفصول.' };
     }
     // Computer closed mid-transfer: paused and waiting, never a receiving
     // spinner aimed at a shut PC. Resumes by itself when the computer reopens.
     if (boot.transferPaused) {
       return {
         paused: true,
-        step: 'النقل في الانتظار — الكمبيوتر غير متصل',
+        step: 'الكمبيوتر غير متصل',
         progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
-        text: 'النقل الأول متوقف مؤقتًا لأن الكمبيوتر غير متصل. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه.',
+        text: '',
       };
     }
     if (boot.detail === 'waiting-phone-changes') return {
-      step: 'جارٍ إرسال تغييرات الهاتف قبل مطابقة البيانات…',
-      text: 'لن تُستبدل بيانات الهاتف قبل وصول تغييراته إلى الكمبيوتر وتأكيد استلامها. أبقِ الجهازين مفتوحين.',
+      step: 'جارٍ المزامنة…', text: '',
     };
     if (boot.reconciling) return {
-      step: 'جارٍ مطابقة البيانات…',
+      step: 'جارٍ المزامنة…',
       progress: boot.state === 'bootstrapping' && boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
-      text: 'وُجد اختلاف بين بيانات الجهازين، وتتم مطابقته تلقائيًا على بيانات الكمبيوتر. أبقِ الجهازين مفتوحين حتى تنتهي المطابقة.',
+      text: '',
     };
     switch (boot.state) {
-      case 'verified': return { text: 'الهاتف مرتبط بالكمبيوتر، والبيانات مؤكدة على الجهازين.' };
+      case 'verified': return null;
       case 'pairing': return boot.detail === 'pairing-rejected'
-        ? { text: 'لم يُقبل الكود؛ فقد يكون غير صحيح أو منتهيًا. اطلب كودًا جديدًا من الكمبيوتر وأدخله هنا. يبقى الهاتف للقراءة فقط حتى يكتمل الربط.', warn: true }
+        ? { text: 'لم يُقبل الكود. اطلب كودًا جديدًا من الكمبيوتر.', warn: true }
         : {
-          step: 'في انتظار موافقة الكمبيوتر…',
-          text: 'وصل الكود إلى الكمبيوتر، وننتظر موافقته على الربط. اتركه مفتوحًا. يبقى الهاتف للقراءة فقط حتى يكتمل النقل الأول ويتم التحقق منه.',
+          step: 'في انتظار موافقة الكمبيوتر…', text: '',
         };
       case 'bootstrapping': {
         const currentSection = boot.sections?.find((s) => s.state === 'current');
@@ -357,7 +346,7 @@ export function SyncCard() {
               ? `جارٍ استلام بيانات المحل من الكمبيوتر: اكتمل ${Math.round((boot.chunksDone / boot.chunksTotal) * 100)}٪…`
               : 'جارٍ استلام بيانات المحل من الكمبيوتر…',
           progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
-          text: 'النقل الأول من الكمبيوتر جارٍ، وتصل الأقسام بالترتيب: الرئيسية، ثم المخزون، ثم العملاء، ثم بقية الأقسام. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه، ثم يفتح تلقائيًا.',
+          text: '',
         };
       }
       case 'verifying': {
@@ -370,20 +359,20 @@ export function SyncCard() {
             ? `جارٍ تطبيق بيانات المحل دفعة واحدة: ${doneRows.toLocaleString('ar-EG')} من ${totalRows.toLocaleString('ar-EG')} سجل…`
             : 'جارٍ التحقق من البيانات سجلًا بسجل…',
           progress: applying && totalRows > 0 ? Math.min(1, doneRows / totalRows) : 1,
-          text: 'وصل النقل كاملًا، ويُطبَّق الآن دفعة واحدة ثم يتم التحقق من مطابقة كل سجل للكمبيوتر. لن تظهر بيانات ناقصة؛ يبقى الهاتف للقراءة فقط حتى ينتهي التحقق، ثم يفتح تلقائيًا.',
+          text: '',
         };
       }
       case 'verify-failed': return {
         warn: true,
         text: boot.detail === 'phone-has-data' && boot.canReplace
-          ? 'يحتوي هذا الهاتف على بيانات سابقة، لذلك لم تُستبدل تلقائيًا. إذا كانت بيانات الكمبيوتر هي الصحيحة، احفظ نسخة احتياطية أولًا، ثم اضغط «استبدال بيانات الهاتف ببيانات الكمبيوتر» أدناه.'
-          : 'النقل الأول لم يكتمل بعد، وسيستكمل تلقائيًا من الكمبيوتر دون أي خطوة أخرى. اترك الجهازين مفتوحين؛ يبقى الهاتف للقراءة فقط حتى يتم التحقق من البيانات.',
+          ? 'توجد بيانات سابقة على الهاتف.'
+          : 'لم يكتمل النقل بعد.',
       };
-      case 'fenced': return { warn: true, text: 'لم يعد الكمبيوتر يعترف بهذا الهاتف، لذلك فهو للقراءة فقط. اربطه من جديد بكود من شاشة الكمبيوتر.' };
+      case 'fenced': return { warn: true, text: 'اربط الهاتف من جديد بكود من الكمبيوتر.' };
       case 'unpaired': return boot.detail === 'replaced'
-        ? { step: 'جارٍ الارتباط بالكمبيوتر تلقائيًا…', text: 'تم استبدال بيانات الهاتف كما أكدت. اترك الجهازين مفتوحين، وسيصل النقل الأول كاملًا ويتم التحقق منه دون أي خطوة أخرى.' }
+        ? { step: 'جارٍ الارتباط بالكمبيوتر…', text: '' }
         : linked === true
-          ? { text: 'لم يتم الربط بالكمبيوتر بعد. اطلب كود ربط من الكمبيوتر وأدخله هنا، وسيصل النقل الأول تلقائيًا.' }
+          ? { text: 'الهاتف غير مرتبط بالكمبيوتر.' }
           : null;
       default: return null;
     }
@@ -405,7 +394,7 @@ export function SyncCard() {
         : 'لا نسخة احتياطية بعد.'}</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}
-      {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة. ستتم المحاولة تلقائيًا؛ لا حاجة إلى ربط الحساب مرة أخرى.</p> : null}
+      {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة.</p> : null}
 
       {/* The link, here, always visible. It was only in the first-run onboarding, so a man who had passed that screen had no
           way to sign in at all — and this card told him to press a button «فوق» that did not exist. */}
@@ -465,16 +454,16 @@ export function SyncCard() {
                   )}
                   <span className={section.state === 'pending' ? 'text-muted' : 'font-bold text-foreground'}>
                     {section.label}
-                    {section.state === 'done' ? ' — وصل، بانتظار التطبيق والتحقق' : section.state === 'current' && !boot.transferPaused ? ' — جارٍ الاستلام' : ' — في الانتظار'}
+                    {section.state === 'done' ? ' — اكتمل' : section.state === 'current' && !boot.transferPaused ? ' — جارٍ الاستلام' : ' — في الانتظار'}
                   </span>
                 </li>
               ))}
             </ul>
           ) : null}
-          <p className={bootLine.step ? 'mt-2' : undefined}>{bootLine.text}</p>
+          {bootLine.text ? <p className={bootLine.step ? 'mt-2' : undefined}>{bootLine.text}</p> : null}
           {boot?.stalled ? (
             <div className="mt-2">
-              <p className="text-warning">توقف النقل منذ فترة دون تقدم جديد. ستُلغى المحاولة الحالية ويبدأ نقل جديد من الكمبيوتر تلقائيًا؛ تأكد فقط من أنه مفتوح ومتصل بالإنترنت.</p>
+              <p className="text-warning">توقف النقل.</p>
               <Button size="sm" variant="outline" className="mt-2" disabled={retrying} onClick={() => void retryNow()}>
                 {retrying ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ إعادة المحاولة…</> : 'إعادة المحاولة'}
               </Button>
@@ -496,14 +485,10 @@ export function SyncCard() {
       ) : null}
       {boot?.canReplace ? (
         <div className="mt-3 rounded-xl border border-border p-3">
-          <p className="text-xs leading-6 text-muted">
-            يحتوي هذا الهاتف على بيانات محل سابقة. إذا كانت بيانات الكمبيوتر هي الصحيحة، يمكنك استبدال بيانات الهاتف بها: تُحذف بيانات المحل الحالية، ثم يرتبط الهاتف بالكمبيوتر ويستلم نسخة كاملة منه.
-          </p>
+          <p className="text-xs leading-6 text-muted">توجد بيانات سابقة على الهاتف.</p>
           {confirmReplace ? (
             <>
-              <p className="mt-2 text-xs leading-6 text-warning">
-                تأكيد أخير: ستُحذف بيانات المحل من هذا الهاتف ولا يمكن استعادتها من التطبيق. تأكد أولًا من وجود نسخة احتياطية، ومن أن الكمبيوتر يحتوي على البيانات الصحيحة. لن يتأثر التفعيل أو قفل التطبيق أو ربط Drive.
-              </p>
+              <p className="mt-2 text-xs leading-6 text-warning">ستُحذف بيانات المحل من الهاتف ولا يمكن استعادتها من التطبيق.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" disabled={replacing} onClick={() => void replaceData()}>
                   {replacing ? 'جارٍ الاستبدال…' : 'نعم، استبدال البيانات'}
@@ -521,32 +506,6 @@ export function SyncCard() {
         </div>
       ) : null}
 
-      <div className="mt-3">
-        <Button size="sm" variant="outline" onClick={() => setCompareOpen((v) => !v)}>{compareOpen ? 'إخفاء مقارنة الجهازين' : 'مقارنة الجهازين'}</Button>
-        {compareOpen && (
-          <div className="mt-2 rounded-lg border border-border p-3 text-xs leading-6">
-            {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. حاول مرة أخرى بعد قليل.</p> : null}
-            {compare.data && (
-              <>
-                                <table className="mt-2 w-full text-start"><tbody>
-                  {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
-                    <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
-                  ))}
-                </tbody></table>
-                {(compare.data.owing ?? []).length ? (
-                  <table className="mt-3 w-full text-start">
-                    <thead><tr className="text-muted"><th className="py-0.5">عميل عليه مبلغ</th><th className="py-0.5">الأجهزة</th><th className="py-0.5">المتبقي</th></tr></thead>
-                    <tbody>{(compare.data.owing ?? []).map((o) => (
-                      <tr key={o.uid ?? o.name}><td className="py-0.5">{o.name}</td><td className="py-0.5">{o.repairs}</td><td className="py-0.5 font-semibold">{formatEgp(o.owed)}</td></tr>
-                    ))}</tbody>
-                  </table>
-                ) : null}
-                              </>
-            )}
-          </div>
-        )}
-      </div>
-
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة.</p> : null}
 
       {(dropped.data ?? []).length ? (
@@ -559,7 +518,7 @@ export function SyncCard() {
                 {d.kind === 'suspect' ? (
                   <>
                     <p className="mt-1 text-xs leading-6 text-muted">
-                      توجد دفعة أخرى بالمبلغ نفسه على الجهاز نفسه: {d.aAt ? formatDateTime(d.aAt) : ''} و{d.bAt ? formatDateTime(d.bAt) : ''}. كلتاهما محسوبة كما هي. إذا كانتا دفعة واحدة، يمكنك حذف إحداهما من الجهاز.
+                      {d.aAt ? formatDateTime(d.aAt) : ''} — {d.bAt ? formatDateTime(d.bAt) : ''}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void dismiss(d.id)}>هما دفعتان</Button>
@@ -568,7 +527,7 @@ export function SyncCard() {
                 ) : (
                   <>
                     <p className="mt-1 text-xs leading-6 text-muted">
-                      هذه الدفعة مطابقة لدفعة أخرى بالمبلغ والوقت نفسيهما، لذلك حُسبت مرة واحدة. إذا كانت دفعة مستقلة، سجّلها مرة أخرى.
+                      حُسبت مرة واحدة.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" variant="outline" disabled={busy === d.id} onClick={() => void restore(d.id)}>تسجيلها دفعة مستقلة</Button>
@@ -588,7 +547,7 @@ export function SyncCard() {
             {(notices.data ?? []).map((n) => (
               <li key={`n${n.id}`} className="rounded-xl border border-border p-3">
                 <p className="text-sm font-bold">{TABLE_LABEL[n.tbl] ?? 'بيانات'}{n.label ? `: ${n.label}` : ''}</p>
-                <p className="mt-1 text-xs leading-6 text-muted">حذف الكمبيوتر هذا العنصر. ما زال موجودًا على الهاتف، ويمكنك اختيار حذفه أو الاحتفاظ به.</p>
+                <p className="mt-1 text-xs leading-6 text-muted">حُذف من الكمبيوتر.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'deleted-here')}>حذفه من الهاتف أيضًا</Button>
                   <Button size="sm" variant="outline" disabled={busy === n.id} onClick={() => void answerNotice(n.id, 'kept')}>الاحتفاظ به</Button>
@@ -599,20 +558,10 @@ export function SyncCard() {
         </div>
       ) : null}
 
-      {(status.data?.waiting ?? 0) > 0 ? (
-        <p className="mt-3 text-[11px] leading-6 text-muted">
-          {(status.data?.waiting ?? 0) === 1 ? 'يوجد تغيير واحد في الانتظار' : `توجد ${status.data?.waiting} تغييرات في الانتظار`} حتى يصل العنصر المرتبط بها. ستتم مزامنتها تلقائيًا، ولا يلزم أي إجراء.
-        </p>
-      ) : null}
 
       {open.length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />{changed(open.length)}</h3>
-          {(status.data?.conflicts ?? 0) > open.length ? (
-            <p className="mt-1 text-[11px] leading-6 text-muted">
-              وتوجد {(status.data?.conflicts ?? 0) - open.length} أخرى. تُعرض الأحدث فقط، وجميعها محفوظة ويمكن الرد عليها تباعًا.
-            </p>
-          ) : null}
           <ul className="mt-2 space-y-3">
             {open.map((c) => (
               <li key={c.id} className="rounded-xl border border-border p-3">
@@ -636,12 +585,12 @@ export function SyncCard() {
                     plain line saying why. */}
                 {c.fields.length === 0 ? (
                   <p className="mt-3 rounded-lg bg-muted/40 p-2 text-xs leading-6">
-                    لا يوجد فرق ظاهر بين الجهازين في هذه البيانات.
+                    لا يوجد فرق ظاهر.
                   </p>
                 ) : null}
                 {deliveredThere(c) ? (
                   <p className="mt-3 rounded-lg bg-muted/40 p-2 text-xs leading-6">
-                    سلّم الكمبيوتر الفاتورة وسجّل المبلغ. لا يمكن التراجع عن التسليم، لذلك لا يوجد خيار آخر هنا.
+                    تم التسليم على الكمبيوتر.
                   </p>
                 ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -665,18 +614,6 @@ export function SyncCard() {
 
       <DuplicateNotice />
 
-      {(recent.data ?? []).length ? (
-        <div className="mt-4">
-          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />أحدث التغييرات بين الجهازين</h3>
-          <ul className="mt-2 space-y-1">
-            {(recent.data ?? []).slice(0, 5).map((r) => (
-              <li key={r.key} className="text-xs leading-6">
-                <span className="block">{recentLine(r)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </Card>
   );
 }

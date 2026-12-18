@@ -78,6 +78,7 @@ export interface BootstrapStatus {
   recoveryCodeOnce: string | null;
   /** phone only: this phone holds shop data of its own, so a first transfer would refuse (phone-has-data) */
   phoneHasData: boolean;
+  everVerified?: boolean;
   /** phone only: the owner may confirm replacing this phone's shop data with the computer's snapshot */
   canReplace: boolean;
   /** phone only: visible-first transfer sections with done/current/pending, once a manifest is known */
@@ -325,7 +326,7 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),
-    phoneHasData,
+    phoneHasData, everVerified: (Number(await setting(db, 'sync_bootstrap_verified_generation') ?? 0) || 0) > 0,
     canReplace: phoneHasData && !snapshotPartial
       && ['unpaired', 'verify-failed', 'fenced'].includes(local.state)
       && replaceAllowed(local.state, chunksDone),
@@ -798,6 +799,7 @@ export async function readManifest(client: FirestoreClient, generation: number):
  * generation instead of being mistaken for the owner's data.
  */
 const VERIFIED_GENERATION_KEY = 'sync_bootstrap_verified_generation';
+export async function hasVerifiedData(db: ADb): Promise<boolean> { return (Number(await setting(db, VERIFIED_GENERATION_KEY) ?? 0) || 0) > 0; }
 
 export async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
   const verifiedGen = Number(await setting(db, VERIFIED_GENERATION_KEY) ?? 0) || 0;
@@ -1265,6 +1267,10 @@ export async function downloadBootstrap(
   // sections ever exposed — and the batch re-stages automatically (bounded).
   let mine: Awaited<ReturnType<typeof digestDatabase>>;
   const totalRows = MERGE_ORDER.reduce((n, t) => n + (manifest.tables[t]?.count ?? 0), 0);
+  if (await hasVerifiedData(db)) {
+    const unacked = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0;
+    if (unacked > 0) { await setLocal(db, { state: 'bootstrapping', detail: 'waiting-local-changes' }); return { state: 'bootstrapping', detail: 'waiting-local-changes', chunksDone: applied.size, chunksTotal: manifest.chunks.length }; }
+  }
   await setLocal(db, { state: 'verifying', detail: `applying:0/${totalRows}` });
   await writeBootstrapProgress(phoneClient, generation, phoneUid,
     applied.size, manifest.chunks.length, initialSections, 'applying');

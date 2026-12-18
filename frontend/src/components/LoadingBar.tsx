@@ -1,15 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { nextLoadingProgress } from '@/lib/loadingProgress';
+import { useEffect, useState } from 'react';
+import { currentLoadingProgress } from '@/lib/loadingProgress';
 import './loading-bar.css';
 
 /** Normal determinate loading bar: fills once from the inline start (right in RTL),
  *  monotonically, with no back-and-forth oscillation. */
 export function LoadingBar({ className = '' }: { className?: string }) {
-  const [progress, setProgress] = useState(4);
-  const started = useRef(Date.now());
+  const [progress, setProgress] = useState(currentLoadingProgress);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setProgress((previous) => nextLoadingProgress(previous, Date.now() - started.current));
+      setProgress(currentLoadingProgress());
     }, 100);
     return () => window.clearInterval(timer);
   }, []);

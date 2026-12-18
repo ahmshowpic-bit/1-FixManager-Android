@@ -61,7 +61,7 @@ function Banner({ n, onNavigate }: { n: Notice; onNavigate?: () => void }) {
  * (about 6-11 s per notice, longer for longer text); pressing a ball, swiping the row, or tabbing to a ball brings it to the middle. Pointing at the panel pauses it.
  * A sound plays only when something new or worse shows up (that logic lives in useSmartAlerts).
  */
-export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: boolean; onNavigate?: () => void } = {}) {
+export function SmartAlertsPanel({ compact = false, full = false, onNavigate, onOpen }: { compact?: boolean; full?: boolean; onNavigate?: () => void; onOpen?: () => void } = {}) {
   const { alerts, loaded, sound, toggleSound } = useSmartAlerts();
   const update = useAppUpdate();
   const up = useUpdateState();
@@ -72,8 +72,8 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
     ...(update ? [{
       key: 'update', tone: 'success' as const, icon: Sparkles, onClick: openUpdateDialog,
       count: up.phase === 'downloading' ? `${up.pct}%` : null,
-      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جارٍ تحميل التحديث' : 'تحديث جديد',
-      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يستمر التحميل في الخلفية` : `الإصدار ${update.version} · اضغط لمعرفة الجديد`,
+      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جارٍ تنزيل التحديث' : 'تحديث جديد',
+      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يكتمل تلقائيًا` : `الإصدار ${update.version} · اضغط لعرض التفاصيل`,
     }] : []),
   ];
 
@@ -104,11 +104,11 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
   const swipe = useRef<{ x: number; moved: boolean } | null>(null);
 
   return (
-    <section aria-label="التنبيهات الذكية" className="px-3 pt-3" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+    <section aria-label="التنبيهات" className={full ? "mx-auto w-full max-w-3xl px-4 py-5" : "px-3 pt-3"} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <header className="mb-2 flex items-center justify-between gap-1">
-        <h2 className="flex items-center gap-1.5 px-1 py-1 text-xs font-bold text-white/80">
+        <h2 className={full ? "flex items-center gap-2 px-1 py-1 text-2xl font-extrabold text-white" : "flex items-center gap-1.5 px-1 py-1 text-xs font-bold text-white/80"} onClick={onOpen} role={onOpen ? "button" : undefined}>
           <Bell size={14} aria-hidden="true" />التنبيهات
-          {urgent > 0 && <span className="notice-badge" aria-label={`${urgent} تنبيهات تحتاج متابعة`}>{urgent}</span>}
+          {!full && urgent > 0 && <span className="notice-badge" aria-label={`${urgent} تنبيهات تحتاج متابعة`}>{urgent}</span>}
         </h2>
         <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف أصوات التطبيق' : 'تشغيل أصوات التطبيق'} aria-label={sound ? 'إيقاف أصوات التطبيق' : 'تشغيل أصوات التطبيق'}
           className="flex size-7 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-sidebar-hover hover:text-white">
@@ -116,8 +116,8 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
         </button>
       </header>
 
-      {compact && items.length > 0 && <div className="space-y-2">{items.map(item => <Banner key={item.key} n={item} onNavigate={onNavigate} />)}</div>}
-      {!compact && items.length > 0 && current && (
+      {(compact || full) && items.length > 0 && <div className={full ? "space-y-3" : "space-y-2"}>{items.map(item => <Banner key={item.key} n={item} onNavigate={onNavigate} />)}</div>}
+      {!compact && !full && items.length > 0 && current && (
         <div className="pb-2" aria-live="polite">
           <div className="notice-orbit" role="group" aria-label="التنبيهات"
             onPointerDown={(e) => { swipe.current = { x: e.clientX, moved: false }; }}

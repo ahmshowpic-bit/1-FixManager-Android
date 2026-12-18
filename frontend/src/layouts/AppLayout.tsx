@@ -1,12 +1,12 @@
 import { CacheFreshness } from '@/components/CacheFreshness';
 import { StartupSplash } from '@/components/StartupSplash';
-import { DialogShell } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { reportsApi } from '@/api/reports';
+import { settingsApi } from '@/api/settings';
 import { syncApi } from '@/api/sync';
 import { runSyncOnOpen } from '@/lib/syncAutoRun';
 import { shouldShowBootstrapBanner } from '@/lib/syncActivity';
@@ -45,10 +45,10 @@ function useBootData(enabled: boolean): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!enabled || ready) return;
-    const done = () => setReady(true);
-    const cap = window.setTimeout(done, 2500);
-    void qc.prefetchQuery({ queryKey: ['dashboard', 'current'], queryFn: () => reportsApi.dashboard() }).catch(() => {}).finally(() => { window.clearTimeout(cap); done(); });
-    return () => window.clearTimeout(cap);
+    void Promise.allSettled([
+      qc.prefetchQuery({ queryKey: ['dashboard', 'current'], queryFn: () => reportsApi.dashboard() }),
+      ...(PERSONAL_ANDROID ? [qc.prefetchQuery({ queryKey: ['settings', 'backups'], queryFn: settingsApi.backups })] : []),
+    ]).then(() => setReady(true));
   }, [enabled, ready, qc]);
   return ready;
 }
@@ -116,7 +116,7 @@ function BootstrapPendingBanner() {
 export function AppLayout() {
   const shop = useSettings();
   // Only when the app opens straight into the shell (no PIN): the lock screen has its own screen and must not wait.
-  const bootReady = useBootData(!!shop.data && !(shop.data.pinEnabled ?? false));
+  const bootReady = useBootData(!!shop.data);
   // A child query can re-subscribe to settings during navigation. After a failed
   // first boot, never unmount the entire shell again for that background retry.
   const startupSettled = useRef(false);
@@ -165,7 +165,7 @@ export function AppLayout() {
   // The strip behind the status bar follows the screen: the app's own page surface in the shell (the banner is gone, so
   // the top of every screen is the page background), and the light surface on the splash and the start-up error screen.
   // The first-run intro owns the strip itself (OnboardingFlow), so it gets null.
-  const splashScreen = (!startupSettled.current && !shop.data && !shop.isError) || (!!shop.data && !(shop.data.pinEnabled ?? false) && !bootReady);
+  const splashScreen = (!startupSettled.current && !shop.data && !shop.isError) || (!!shop.data && !bootReady && (!(shop.data.pinEnabled ?? false) || role !== null));
   const barTone = splashScreen ? TONE_LIGHT
     : !shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED' ? null
     : !shop.data ? TONE_LIGHT
@@ -174,10 +174,10 @@ export function AppLayout() {
 
   if (!startupSettled.current && !shop.data && !shop.isError) return <StartupSplash />;
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
-  if (shop.data && !(shop.data.pinEnabled ?? false) && !bootReady) return <StartupSplash />;
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
   if (!shop.data) return <StartupBlocked error={shop.error} retrying={shop.isFetching} onRetry={() => void shop.refetch()} />;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={unlock} allowGuest />;
+  if (!bootReady) return <StartupSplash />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;
   if (isBlockedFor(current, pathname)) return <Navigate to="/" replace />;
@@ -194,9 +194,7 @@ export function AppLayout() {
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       <AlertsBell onOpen={() => setAlertsOpen(true)} />
       <MobileNav nav={nav} pathname={pathname} />
-      <DialogShell open={alertsOpen} onOpenChange={setAlertsOpen} title="التنبيهات" description="تنبيهات العمل داخل التطبيق">
-        <div className="rounded-xl bg-sidebar pb-3 text-white"><SmartAlertsPanel compact onNavigate={() => setAlertsOpen(false)} /></div>
-      </DialogShell>
+      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-sidebar text-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"><button type="button" aria-label="إغلاق التنبيهات" onClick={() => setAlertsOpen(false)} className="sticky top-3 z-10 ms-3 flex size-11 items-center justify-center rounded-full bg-white/10 text-2xl">×</button><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />

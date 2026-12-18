@@ -5,15 +5,15 @@ import { syncRunLine } from '../src/lib/syncRunLine';
 const when = (iso: string) => `T(${iso})`;
 
 describe('the last exchange, on the phone', () => {
-  it('says what left and what arrived, with the time', () => {
+  it('shows only the last sync time', () => {
     const line = syncRunLine({ last: { sent: 4, received: 7 }, at: '2026-12-17T12:40:00.000Z', error: null }, when);
-    expect(line).toEqual({ tone: 'muted', text: 'آخر مزامنة: أُرسل 4 إلى الكمبيوتر، ووصل 7 من الكمبيوتر — T(2026-12-17T12:40:00.000Z).' });
+    expect(line).toEqual({ tone: 'muted', text: 'آخر مزامنة: T(2026-12-17T12:40:00.000Z).' });
   });
 
-  it('says zero plainly instead of hiding it', () => {
+  it('keeps the same concise line when nothing moved', () => {
     const line = syncRunLine({ last: { sent: 0, received: 0 }, at: '2026-12-17T12:40:00.000Z', error: null }, when);
-    expect(line?.text).toContain('أُرسل 0 إلى الكمبيوتر');
-    expect(line?.text).toContain('وصل 0 من الكمبيوتر');
+    expect(line?.text).toContain('آخر مزامنة:');
+    expect(line?.text).not.toContain('أُرسل');
   });
 
   it('a failure wins and says why', () => {

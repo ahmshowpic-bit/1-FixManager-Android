@@ -50,8 +50,6 @@ export function SignInCard() {
     <Card className="p-4">
       <h2 className="text-lg font-bold">ربط حساب Google</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        عند ربط الحساب، تنتقل التغييرات تلقائيًا بين الهاتف والكمبيوتر، وتُحفظ النسخة الاحتياطية في Drive.
-        دون ربط، يعمل التطبيق على هذا الجهاز فقط، ولا تضيع أي بيانات.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {linked === true ? (
@@ -66,7 +64,6 @@ export function SignInCard() {
         )}
       </div>
       <p className="mt-2 text-[11px] leading-6 text-muted">
-        موافقة واحدة من Google تشمل التحقق من الحساب ومجلد النسخة الاحتياطية. لا نطّلع على كلمة المرور ولا نخزّنها.
       </p>
     </Card>
   );

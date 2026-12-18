@@ -159,7 +159,6 @@ export function BackupActionsCard() {
     <Card className="p-4">
       <h2 className="text-lg font-bold">النسخة الاحتياطية</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        تُحفظ نسخة تلقائيًا كل يوم عند وجود تغييرات، وتحل محل النسخة السابقة. يمكنك إنشاء نسخة الآن أو استعادة النسخة الموجودة من هنا.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" disabled={busy !== null} onClick={() => void take()}>
@@ -171,7 +170,6 @@ export function BackupActionsCard() {
       </div>
       {driveOn ? (
         <div className="mt-3 border-t border-border pt-3">
-          <p className="text-xs leading-6 text-muted">Drive مرتبط: تُرفع النسخة اليومية تلقائيًا عند وجود تغييرات. يمكنك رفع نسخة الآن أو استعادة نسخة من Drive يدويًا من هنا.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void driveTake()}>
               <CloudUpload size={16} aria-hidden="true" />رفع نسخة إلى Drive الآن

@@ -10,12 +10,6 @@ export interface SyncRunResult {
   /** rows the other device reported and this device did not apply (deleted there, or gone here) */
   skipped: SyncSkipped[];
 }
-/** One row of the "what moved lately" list: which row, in his words, and which way it went. */
-export interface SyncRecent {
-  key: string; tbl: string; label: string; op: 'insert' | 'update'; at: string; direction: 'in' | 'out';
-}
-/** «مقارنة الجهازين»: this device's own numbers, table by table, next to the five figures the home screen shows. */
-/** Copies of the same money row: identical in every value he would see, written more than once. */
 export interface LedgerDuplicateGroup { tbl: string; ids: number[]; copies: number; total: number; createdAt: string }
 export interface LedgerDuplicateReport { groups: LedgerDuplicateGroup[]; rowsBefore: number; rowsAfter: number; totalBefore: number; totalAfter: number }
 
@@ -46,7 +40,7 @@ export interface BootstrapStatus {
   chunksDone: number; chunksTotal: number;
   pairingCode: string | null; pairingExpiresAt: string | null; recoveryCodeOnce: string | null;
   /** this phone holds shop data of its own, so a first transfer would refuse (phone-has-data) */
-  phoneHasData?: boolean;
+  phoneHasData?: boolean; everVerified?: boolean;
   /** the owner may confirm replacing this phone's shop data with the computer's snapshot */
   canReplace?: boolean;
   /** visible-first transfer sections: done / current / pending, named for the progress card */
@@ -62,14 +56,8 @@ export interface BootstrapStatus {
   reconcileState?: string | null;
   backup?: BackupCoordinationState;
 }
-/** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
-export interface SyncReviewEntry {
-  id: number; at: string; tbl: string; uid: string | null; localId: number | null;
-  column: string | null; reason: string;
-  kept: string | null; lost: string | null;
-  keptAuthor: string | null; lostAuthor: string | null;
-}
 
+export interface SyncReviewEntry { id: number; at: string; tbl: string; uid: string | null; localId: number | null; column: string | null; reason: string; kept: string | null; lost: string | null; keptAuthor: string | null; lostAuthor: string | null }
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number;
   /** duplicate-payment notes awaiting his answer (already sent by the status route) */
@@ -86,8 +74,6 @@ export interface SyncStatus {
   sessionActionNeeded?: boolean;
   /** pairing/bootstrap state and transfer progress; null on a build from before protocol 2 */
   bootstrap?: BootstrapStatus | null;
-  /** open lines in the clear review log */
-  review?: number;
 }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
@@ -108,29 +94,21 @@ export interface SyncConflict {
 
 /** The exchange with the computer (phone build only: the router lives in the Android bridge). */
 export const syncApi = {
-  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
-  /** what this device holds, table by table, and the five figures the home screen shows — read it on both devices */
-  compare: async (month?: string) => (await request<SyncCompare>({ method: 'GET', url: `/sync/compare${month ? `?month=${month}` : ''}` })).data,
-  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
+  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
   ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
   /** present the code shown on the computer; the phone stays read-only until the first transfer verifies */
   submitPairing: async (code: string) =>
     (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/pairing/submit', data: { code }, timeout: 30_000 })).data,
   /** «استبدال بيانات الموبايل ببيانات الكومبيوتر»: confirmed erase of this phone's shop data, back to empty-phone pairing */
   replaceData: async () =>
-    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 30_000 })).data,
-  /** the clear log: values that lost a conflict, with both sides */
-  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
-  reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
-  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
-  backupState: async (done: boolean, day: string) =>
+    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 30_000 })).data,  backupState: async (done: boolean, day: string) =>
     (await request<{ ok: boolean }>({ method: 'POST', url: '/sync/backup-state', data: { done, day, at: new Date().toISOString() } })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,
   /** cancel completed/partial transfer work and request a fresh snapshot from the computer */
   retry: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: { retry: true }, timeout: 60_000 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
-  watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,
-  recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
+  watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
+  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
