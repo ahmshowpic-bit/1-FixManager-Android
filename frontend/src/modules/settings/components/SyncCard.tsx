@@ -356,7 +356,7 @@ export function SyncCard() {
         const applying = m?.[1] === 'applying';
         return {
           step: applying
-            ? `جارٍ تطبيق بيانات المحل دفعة واحدة: ${doneRows.toLocaleString('ar-EG')} من ${totalRows.toLocaleString('ar-EG')} سجل…`
+            ? `جارٍ تطبيق بيانات المحل دفعة واحدة: ${doneRows.toLocaleString('en-US')} من ${totalRows.toLocaleString('en-US')} سجل…`
             : 'جارٍ التحقق من البيانات سجلًا بسجل…',
           progress: applying && totalRows > 0 ? Math.min(1, doneRows / totalRows) : 1,
           text: '',
@@ -387,10 +387,10 @@ export function SyncCard() {
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
       {boot?.peerOnline === true ? <p className="mt-2 text-xs leading-6 text-muted">الكمبيوتر متصل الآن.</p>
-        : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">آخر نشاط للكمبيوتر: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
+        : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">آخر نشاط للكمبيوتر: {formatDateTime(boot.peerLastSeenAt)}.</p> : null}
       {boot?.backup ? <p className="mt-2 text-xs leading-6 text-muted">{boot.backup.peerDoneAt && (!boot.backup.ownDoneAt || boot.backup.peerDoneAt > boot.backup.ownDoneAt)
-        ? `آخر نسخة احتياطية: ${new Date(boot.backup.peerDoneAt).toLocaleString('ar-EG')}.`
-        : boot.backup.ownDoneAt ? `آخر نسخة احتياطية: ${new Date(boot.backup.ownDoneAt).toLocaleString('ar-EG')}.`
+        ? `آخر نسخة احتياطية: ${formatDateTime(boot.backup.peerDoneAt)}.`
+        : boot.backup.ownDoneAt ? `آخر نسخة احتياطية: ${formatDateTime(boot.backup.ownDoneAt)}.`
         : 'لا نسخة احتياطية بعد.'}</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}

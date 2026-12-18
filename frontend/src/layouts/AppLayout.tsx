@@ -102,7 +102,7 @@ function BootstrapPendingBanner() {
   const stage = /^(applying|verifying):(\d+)\/(\d+)$/.exec(b.detail ?? '');
   const stageText = b.state === 'verifying'
     ? stage?.[1] === 'applying'
-      ? `جارٍ تطبيق البيانات دفعة واحدة: ${Number(stage[2]).toLocaleString('ar-EG')} من ${Number(stage[3]).toLocaleString('ar-EG')} سجل…`
+      ? `جارٍ تطبيق البيانات دفعة واحدة: ${Number(stage[2]).toLocaleString('en-US')} من ${Number(stage[3]).toLocaleString('en-US')} سجل…`
       : 'جارٍ التحقق من البيانات سجلًا بسجل…'
     : null;
   return (

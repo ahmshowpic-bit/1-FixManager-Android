@@ -49,7 +49,7 @@ export function InventoryPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
   const cats = useCategories();
@@ -61,26 +61,26 @@ export function InventoryPage() {
   const total = ANDROID ? cards.data?.pages[0]?.total ?? 0 : paged.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || categoryId || status);
+  const searching = text.trim().length > 0;
 
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-extrabold">المخزون</h1>
-      <div className="relative min-w-0">
+      <div className="flex items-center gap-2"><div className="relative min-w-0 flex-1">
         <Search size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-primary" />
-        <Input aria-label="بحث في المخزون" className="h-11 search-field filter-field border-2 border-primary bg-search ps-10 font-medium text-search-text placeholder:text-search-text/70 focus:bg-card focus:outline-none" placeholder="ابحث عن قطعة أو صنف" value={text} onChange={(e) => setText(e.target.value)} />
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Input aria-label="بحث في المخزون" className="h-11 search-field filter-field border-2 border-primary bg-search ps-10 font-medium text-search-text placeholder:text-search-text/70 focus:bg-card focus:outline-none" placeholder="ابحث عن قطعة أو صنف" value={text} onChange={(e) => setText(e.target.value)} /></div>{searching && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح</Button>}</div>
+      {!searching && <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setShortagesOpen(true)}><MessageCircle size={18} />تقرير النواقص</Button>
           <Button variant="outline" onClick={() => setCatsOpen(true)}><Tags size={18} />التصنيفات</Button>
           <Button title="صنف جديد (F4)" onClick={openNewItem}><Plus size={18} />صنف جديد<Kbd>F4</Kbd></Button>
         </div>
-      </div>
+      </div>}
 
-      <StockSummary status={status} onStatus={(s) => patch({ status: s ?? null })} />
+      {!searching && <StockSummary status={status} onStatus={(s) => patch({ status: s ?? null })} />}
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
+        {!searching && <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
           <Select aria-label="تصفية بالتصنيف" className="filter-field w-44" value={categoryId ?? ''} onChange={(e) => patch({ category: e.target.value || null })}>
             <option value="">كل التصنيفات</option>
             {(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -89,7 +89,7 @@ export function InventoryPage() {
             <option value="">كل الحالات</option><option value="ok">متوفر</option><option value="low">منخفض</option><option value="out">نافد</option>
           </Select>
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
-        </div>
+        </div>}
 
         {list.isError && rows.length === 0 ? (
           <ErrorState title="تعذّر تحميل المخزون." error={list.error} onRetry={() => void list.refetch()} />
