@@ -8,7 +8,7 @@ import { MiniRouter, type MiniRequest, type MiniResponse } from '../../../backen
 import { AppError } from '../../../backend/src/core/errors';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { pendingCount } from '../../../backend/src/core/database/changeLog';
-import { dedupeLedger, tableCounts } from '../../../backend/src/core/sync/compare';
+import { dedupeLedger, owingCustomers, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
@@ -172,7 +172,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     };
     const figures = moneySource ? await moneySource(month || undefined).catch(() => null) : null;
     res.json({ success: true, data: {
-      device: mine, at: new Date().toISOString(), month: month || 'current', tables, queue,
+      device: mine, at: new Date().toISOString(), month: month || 'current', tables, queue, owing: await owingCustomers(db),
       money: figures ?? { profit: 0, drawer: 0, stockValue: 0, customerRemaining: 0, supplierDue: 0 },
     } });
   });

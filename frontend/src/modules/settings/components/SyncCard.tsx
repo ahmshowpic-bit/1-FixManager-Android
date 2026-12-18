@@ -142,6 +142,8 @@ export function SyncCard() {
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
   const recent = useQuery({ queryKey: ['sync', 'recent'] as const, queryFn: syncApi.recent });
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compare = useQuery({ queryKey: ['sync', 'compare'] as const, queryFn: () => syncApi.compare(), enabled: compareOpen, refetchInterval: compareOpen ? 10_000 : false });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [pairCode, setPairCode] = useState('');
@@ -556,6 +558,34 @@ export function SyncCard() {
           </div>
         </div>
       ) : null}
+
+      <div className="mt-3">
+        <Button size="sm" variant="outline" onClick={() => setCompareOpen((v) => !v)}>{compareOpen ? 'إخفاء مقارنة الجهازين' : 'مقارنة الجهازين'}</Button>
+        {compareOpen && (
+          <div className="mt-2 rounded-lg border border-border p-3 text-xs leading-6">
+            {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. حاول مرة أخرى بعد قليل.</p> : null}
+            {compare.data && (
+              <>
+                <p className="text-muted">أرقام هذا الجهاز فقط. افتح الشاشة نفسها على الكمبيوتر وقارن سطرًا بسطر.</p>
+                <table className="mt-2 w-full text-start"><tbody>
+                  {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
+                    <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
+                  ))}
+                </tbody></table>
+                {(compare.data.owing ?? []).length ? (
+                  <table className="mt-3 w-full text-start">
+                    <thead><tr className="text-muted"><th className="py-0.5">عميل عليه مبلغ</th><th className="py-0.5">الأجهزة</th><th className="py-0.5">المتبقي</th></tr></thead>
+                    <tbody>{(compare.data.owing ?? []).map((o) => (
+                      <tr key={o.uid ?? o.name}><td className="py-0.5">{o.name}</td><td className="py-0.5">{o.repairs}</td><td className="py-0.5 font-semibold">{formatEgp(o.owed)}</td></tr>
+                    ))}</tbody>
+                  </table>
+                ) : null}
+                <p className="mt-2 text-muted">إذا اختلفت قائمة العملاء المدينين بين الجهازين، تُصحح تلقائيًا من الكمبيوتر عند استقرار المزامنة.</p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة.</p> : null}
 
