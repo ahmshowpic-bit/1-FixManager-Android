@@ -34,6 +34,7 @@ import { snapshotOf, withBalanceGuardsLifted } from './merge';
 import { ensureInstance, rotateInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
+import { storedPeerPresence } from './presence';
 
 export type DeviceRole = 'pc' | 'android';
 export type PhoneState = 'none' | 'pairing' | 'bootstrapping' | 'verified';
@@ -59,8 +60,12 @@ export interface BootstrapStatus {
   detail: string | null;
   chunksDone: number;
   chunksTotal: number;
-  /** last confirmed peer activity (progress/heartbeat), for presence display */
+  /** peer heartbeat last seen (server-stamped); progress activity is NOT presence */
   peerLastSeenAt?: string | null;
+  /** true = peer heartbeat fresh, false = expired (peer closed/offline), null = never seen */
+  peerOnline?: boolean | null;
+  /** transfer waiting on an offline peer: paused, not receiving; resumes by itself on return */
+  transferPaused?: boolean;
   /** computer only: the pairing code currently on screen, while it is valid */
   pairingCode: string | null;
   pairingExpiresAt: string | null;
@@ -172,6 +177,9 @@ export async function isBootstrapStalled(db: ADb): Promise<boolean> {
   if (!local.generation || local.detail === 'phone-has-data' || local.detail === 'retry-requested'
     || local.detail === 'waiting-manifest' || local.detail === 'waiting-chunk') return false;
   if (!['bootstrapping', 'verifying', 'verify-failed'].includes(local.state)) return false;
+  // A closed computer is a pause, not a stall: discarding staged work because the
+  // owner shut the PC would restart the transfer from zero on every reopen.
+  if ((await storedPeerPresence(db).catch(() => null))?.peerOnline === false) return false;
   const progressAt = await setting(db, PROGRESS_AT_KEY);
   return !!progressAt && Date.now() - Date.parse(progressAt) > STALL_MS;
 }
@@ -290,11 +298,23 @@ export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<Bootst
     ? await snapshotDerivedOnly(db).catch(() => false)
     : false;
   const progressAt = await setting(db, PROGRESS_AT_KEY);
-  const stalled = (local.state === 'bootstrapping' || local.state === 'verifying')
+  const presence = await storedPeerPresence(db).catch(() => ({ peerOnline: null, peerLastSeenAt: null }));
+  // Paused = waiting on a peer whose heartbeat expired. Chunks already in the
+  // cloud still download and a staged batch still applies/verifies locally, so
+  // only the states that genuinely need the computer read as paused.
+  const transferPaused = presence.peerOnline === false && (
+    local.state === 'pairing'
+    || (role === 'pc' && local.state === 'bootstrapping')
+    || (local.state === 'bootstrapping' && (chunksTotal === 0
+      || ['waiting-manifest', 'waiting-chunk', 'retry-requested', 'awaiting-approval'].includes(local.detail ?? '')))
+    || local.state === 'verify-failed');
+  const stalled = !transferPaused && presence.peerOnline !== false
+    && (local.state === 'bootstrapping' || local.state === 'verifying')
     && !!progressAt && Date.now() - Date.parse(progressAt) > STALL_MS;
   return {
     state: local.state, generation: local.generation, detail: local.detail,
-    chunksDone, chunksTotal, stalled, peerLastSeenAt: progressAt ?? null,
+    chunksDone, chunksTotal, stalled, peerLastSeenAt: presence.peerLastSeenAt,
+    peerOnline: presence.peerOnline, transferPaused,
     pairingCode: valid ? pairingCode : null,
     pairingExpiresAt: valid ? pairingExpiresAt : null,
     recoveryCodeOnce: await setting(db, 'sync_recovery_once'),

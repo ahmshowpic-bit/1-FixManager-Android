@@ -104,6 +104,15 @@ function BootstrapPendingBanner() {
       ? `جارٍ تطبيق البيانات دفعة واحدة: ${Number(stage[2]).toLocaleString('ar-EG')} من ${Number(stage[3]).toLocaleString('ar-EG')} سجل…`
       : 'جارٍ التحقق من البيانات سجلًا بسجل…'
     : null;
+  // Computer closed: paused, no spinner pretending a transfer is running.
+  if (b.transferPaused) {
+    return (
+      <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
+        <p className="text-sm font-bold text-warning">النقل الأول في الانتظار — الكمبيوتر غير متصل{pct !== null ? ` — اكتمل ${pct}%` : ''}</p>
+        <p className="mt-1 text-xs leading-6 text-muted">البيانات المعروضة غير مكتملة، والهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي إجراء.</p>
+      </div>
+    );
+  }
   return (
     <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
       <p className="flex items-center gap-2 text-sm font-bold text-warning"><span className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-warning/40 border-t-warning" aria-hidden="true" />النقل الأول من الكمبيوتر لم يكتمل بعد{stageText ? ` — ${stageText}` : pct !== null ? ` — اكتمل ${pct}%` : ''}</p>

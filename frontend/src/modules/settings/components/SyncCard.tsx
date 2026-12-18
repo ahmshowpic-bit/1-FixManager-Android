@@ -337,12 +337,22 @@ export function SyncCard() {
    * In-flight states carry a step label and, once chunks are counted, a progress fraction — a bare
    * «جارٍ الربط…» with nothing moving read as a hang on the real device.
    */
-  const bootLine = ((): { text: string; warn?: boolean; step?: string; progress?: number } | null => {
+  const bootLine = ((): { text: string; warn?: boolean; step?: string; progress?: number; paused?: boolean } | null => {
     if (!boot) return null;
     // Disconnected is a stopped state, said plainly: no spinner, no progress bar
     // pretending the transfer is running while the account is unlinked.
     if (linked === false && boot.state !== 'unpaired') {
       return { warn: true, text: 'الحساب مفصول، والمزامنة متوقفة. أعد ربط حساب Google لتستكمل من حيث توقفت.' };
+    }
+    // Computer closed mid-transfer: paused and waiting, never a receiving
+    // spinner aimed at a shut PC. Resumes by itself when the computer reopens.
+    if (boot.transferPaused) {
+      return {
+        paused: true,
+        step: 'النقل في الانتظار — الكمبيوتر غير متصل',
+        progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
+        text: 'النقل الأول متوقف مؤقتًا لأن الكمبيوتر غير متصل. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه.',
+      };
     }
     switch (boot.state) {
       case 'verified': return { text: 'الهاتف مرتبط بالكمبيوتر، والبيانات مؤكدة على الجهازين.' };
@@ -404,7 +414,8 @@ export function SyncCard() {
       </p>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
-      {boot?.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-muted">{Date.now() - Date.parse(boot.peerLastSeenAt) < 120_000 ? 'الكمبيوتر متصل الآن.' : `آخر ظهور للكمبيوتر: ${new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.`}</p> : null}
+      {boot?.peerOnline === true ? <p className="mt-2 text-xs leading-6 text-muted">الكمبيوتر متصل الآن.</p>
+        : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">الكمبيوتر غير متصل — آخر ظهور: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}
       {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة. ستتم المحاولة تلقائيًا؛ لا حاجة إلى ربط الحساب مرة أخرى.</p> : null}
@@ -440,7 +451,9 @@ export function SyncCard() {
         <div className={`mt-3 rounded-xl border border-border p-3 text-xs leading-6 ${bootLine.warn ? 'text-warning' : 'text-muted'}`}>
           {bootLine.step ? (
             <p className="flex items-center gap-2 font-bold text-foreground">
-              <Loader2 size={16} className="shrink-0 animate-spin text-primary" aria-hidden="true" />
+              {bootLine.paused
+                ? <span className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-border" aria-hidden="true" />
+                : <Loader2 size={16} className="shrink-0 animate-spin text-primary" aria-hidden="true" />}
               {bootLine.step}
             </p>
           ) : null}
@@ -458,14 +471,14 @@ export function SyncCard() {
                 <li key={section.key} className="flex items-center gap-2">
                   {section.state === 'done' ? (
                     <span className="font-bold text-primary" aria-hidden="true">✓</span>
-                  ) : section.state === 'current' ? (
+                  ) : section.state === 'current' && !boot.transferPaused ? (
                     <Loader2 size={14} className="animate-spin text-primary" aria-hidden="true" />
                   ) : (
                     <span className="inline-block h-3.5 w-3.5 rounded-full border border-border" aria-hidden="true" />
                   )}
                   <span className={section.state === 'pending' ? 'text-muted' : 'font-bold text-foreground'}>
                     {section.label}
-                    {section.state === 'done' ? ' — وصل، بانتظار التطبيق والتحقق' : section.state === 'current' ? ' — جارٍ الاستلام' : ' — في الانتظار'}
+                    {section.state === 'done' ? ' — وصل، بانتظار التطبيق والتحقق' : section.state === 'current' && !boot.transferPaused ? ' — جارٍ الاستلام' : ' — في الانتظار'}
                   </span>
                 </li>
               ))}
