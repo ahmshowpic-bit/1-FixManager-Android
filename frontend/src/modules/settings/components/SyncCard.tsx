@@ -148,6 +148,7 @@ export function SyncCard() {
   const [pairing, setPairing] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const boot = status.data?.bootstrap ?? null;
   const review = useQuery({
     queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
@@ -311,6 +312,17 @@ export function SyncCard() {
     });
   };
 
+  const retryNow = async (): Promise<void> => {
+    await runPending(setRetrying, async () => {
+      try {
+        await syncApi.run();
+        toast.success('بدأت إعادة المحاولة. سيستكمل النقل تلقائيًا دون أي خطوة أخرى.');
+      } catch (e) {
+        toast.error(customerError(e, 'تعذّرت إعادة المحاولة. ستُعاد تلقائيًا في الخلفية.'));
+      }
+    }, () => { void qc.invalidateQueries({ queryKey: key }); void qc.invalidateQueries({ queryKey: ['sync', 'status'] }); });
+  };
+
   const reviewSeen = async (): Promise<void> => {    try {
       await syncApi.reviewSeen();
       void qc.invalidateQueries({ queryKey: ['sync', 'review'] });
@@ -384,6 +396,7 @@ export function SyncCard() {
       </p>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
+      {boot?.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-muted">{Date.now() - Date.parse(boot.peerLastSeenAt) < 120_000 ? 'الكمبيوتر متصل الآن.' : `آخر ظهور للكمبيوتر: ${new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.`}</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}
       {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة. ستتم المحاولة تلقائيًا؛ لا حاجة إلى ربط الحساب مرة أخرى.</p> : null}
@@ -444,7 +457,7 @@ export function SyncCard() {
                   )}
                   <span className={section.state === 'pending' ? 'text-muted' : 'font-bold text-foreground'}>
                     {section.label}
-                    {section.state === 'done' ? ' — اكتمل' : section.state === 'current' ? ' — جارٍ الاستلام' : ' — في الانتظار'}
+                    {section.state === 'done' ? ' — وصل، بانتظار التطبيق والتحقق' : section.state === 'current' ? ' — جارٍ الاستلام' : ' — في الانتظار'}
                   </span>
                 </li>
               ))}
@@ -454,10 +467,9 @@ export function SyncCard() {
           {boot?.stalled ? (
             <div className="mt-2">
               <p className="text-warning">توقف النقل منذ فترة دون تقدم جديد. تأكد من أن الكمبيوتر مفتوح ومتصل بالإنترنت، ثم اضغط إعادة المحاولة.</p>
-              <Button size="sm" variant="outline" className="mt-2" onClick={() => {
-                void syncApi.run().catch(() => undefined)
-                  .finally(() => { void qc.invalidateQueries({ queryKey: key }); });
-              }}>إعادة المحاولة</Button>
+              <Button size="sm" variant="outline" className="mt-2" disabled={retrying} onClick={() => void retryNow()}>
+                {retrying ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ إعادة المحاولة…</> : 'إعادة المحاولة'}
+              </Button>
             </div>
           ) : null}
         </div>

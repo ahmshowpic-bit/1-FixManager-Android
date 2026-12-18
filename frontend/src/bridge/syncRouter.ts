@@ -169,6 +169,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   });
 
   r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
+    // Retry means retry: re-validate/restore the session first, restart the watch,
+    // then exchange. A dead-looking session with a valid grant heals here silently.
+    await validateQueueSession(true).catch(() => undefined);
+    void startWatch().catch(() => undefined);
     let queued;
     try {
       queued = await exchangeOverQueue(db, mine);
@@ -220,7 +224,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       throw new AppError('INTERNAL_ERROR', arabicOr(e, failureText(e)), 422);
     }
     void startWatch();
-    await exchangeOverQueue(db, mine).catch(() => null);
+    // Never hold the owner's request open for approval/download: the exchange runs in
+    // the background and the card/banner show progress. Live v83: awaiting it here left
+    // the button on «جار الاستبدال…» for minutes.
+    void exchangeOverQueue(db, mine).catch(() => null);
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 
@@ -246,9 +253,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       }
       throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّر استبدال بيانات الهاتف.'), 422);
     }
-    // One confirmation is enough: proceed automatically into the authorised bootstrap.
-    await exchangeOverQueue(db, mine).catch(() => null);
+    // One confirmation is enough: proceed automatically into the authorised bootstrap,
+    // in the background. The wipe is done; answer now so the UI never hangs on transfer.
     void startWatch();
+    void exchangeOverQueue(db, mine).catch(() => null);
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 
@@ -268,7 +276,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // account disconnect stops it (the tick itself refuses without a live session).
     if (b.on === false) { const started = await startWatch(); res.json({ success: true, data: { watching: started } }); return; }
     const started = await startWatch();
-    if (started) await exchangeOverQueue(db, mine).catch(() => undefined);   // catch up now, not at the next tick
+    if (started) void exchangeOverQueue(db, mine).catch(() => undefined);   // catch up in background, never block the UI
     res.json({ success: true, data: { watching: started } });
   });
 

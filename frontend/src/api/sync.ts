@@ -50,6 +50,7 @@ export interface BootstrapStatus {
   sections?: Array<{ key: string; label: string; state: 'done' | 'current' | 'pending' }>;
   /** transfer in flight but no progress for over 90s: card says so and offers retry */
   stalled?: boolean;
+  peerLastSeenAt?: string | null;
 }
 /** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
 export interface SyncReviewEntry {
@@ -103,14 +104,14 @@ export const syncApi = {
   ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
   /** present the code shown on the computer; the phone stays read-only until the first transfer verifies */
   submitPairing: async (code: string) =>
-    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/pairing/submit', data: { code }, timeout: 0 })).data,
+    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/pairing/submit', data: { code }, timeout: 30_000 })).data,
   /** «استبدال بيانات الموبايل ببيانات الكومبيوتر»: confirmed erase of this phone's shop data, back to empty-phone pairing */
   replaceData: async () =>
-    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 0 })).data,
+    (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 30_000 })).data,
   /** the clear log: values that lost a conflict, with both sides */
   review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
-  run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 0 })).data,
+  run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,
   recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,
