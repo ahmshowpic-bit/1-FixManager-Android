@@ -68,7 +68,7 @@ check('closed computer = offline after expiry', seenClosed.peerOnline === false 
 // store the expired judgement as the status route would read it a minute later
 await phone.db.run(`INSERT INTO settings (key, value) VALUES ('sync_presence_peer_at', ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  new Date(Date.now() - 3 * 60_000).toISOString());
+  new Date(Date.now() - 4 * 60_000).toISOString());
 status = await bootstrapStatus(phone.db, 'android');
 check('status: offline + last seen + transfer paused, not receiving',
   status.peerOnline === false && !!status.peerLastSeenAt && status.transferPaused === true,
@@ -112,11 +112,24 @@ check('PC sees open phone connected', pcStatus.peerOnline === true, JSON.stringi
 await pc.db.run("UPDATE sync_bootstrap SET state='bootstrapping' WHERE id=1");
 await pc.db.run(`INSERT INTO settings (key, value) VALUES ('sync_presence_peer_at', ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  new Date(Date.now() - 3 * 60_000).toISOString());
+  new Date(Date.now() - 4 * 60_000).toISOString());
 pcStatus = await bootstrapStatus(pc.db, 'pc');
 check('PC sees closed phone offline + paused, not sending',
   pcStatus.peerOnline === false && !!pcStatus.peerLastSeenAt && pcStatus.transferPaused === true,
   JSON.stringify({ peerOnline: pcStatus.peerOnline, transferPaused: pcStatus.transferPaused }));
 
+// jitter hysteresis: heartbeats landing 45-90s apart (busy tick/slow network)
+// never flip presence offline; only true expiry does
+{
+  let seen = T0; let flapped = false;
+  for (const gap of [45_000, 75_000, 90_000, 60_000, 85_000]) {
+    for (let t = seen + 15_000; t < seen + gap; t += 15_000) {
+      if (peerPresence(new Date(seen).toISOString(), t).peerOnline !== true) flapped = true;
+    }
+    seen += gap;
+  }
+  check('presence no flap under normal heartbeat jitter', !flapped);
+  check('presence offline only after true expiry', peerPresence(new Date(seen).toISOString(), seen + PRESENCE_EXPIRY_MS + 1).peerOnline === false);
+}
 await fake.close();
 done();

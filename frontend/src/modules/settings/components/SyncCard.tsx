@@ -422,7 +422,7 @@ export function SyncCard() {
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
       {boot?.peerOnline === true ? <p className="mt-2 text-xs leading-6 text-muted">الكمبيوتر متصل الآن.</p>
-        : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">الكمبيوتر غير متصل — آخر ظهور: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
+        : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">آخر نشاط للكمبيوتر: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
       {boot?.backup ? <p className="mt-2 text-xs leading-6 text-muted">{boot.backup.peerDoneAt && (!boot.backup.ownDoneAt || boot.backup.peerDoneAt > boot.backup.ownDoneAt)
         ? `آخر نسخة احتياطية رفعها الكمبيوتر: ${new Date(boot.backup.peerDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`
         : boot.backup.ownDoneAt ? `آخر نسخة احتياطية رفعها الهاتف: ${new Date(boot.backup.ownDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`

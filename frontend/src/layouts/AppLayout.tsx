@@ -151,13 +151,13 @@ export function AppLayout() {
   useEffect(() => {
     // The exchange (and interrupted-transfer recovery) must run even if the settings
     // read is momentarily blocked — it is what unblocks the phone. Live v86.
-    if ((!shop.data && !shop.isError) || syncedOnce.current || !isPhoneBuild()) return;
+    if (syncedOnce.current || !isPhoneBuild()) return; // launch: sync starts at app open, any page, before settings settle
     syncedOnce.current = true;
     // the injected config first (on the phone it is the only way it exists), then the launch exchange and the watch
     void primeFirebaseConfig().then(() => runSyncOnOpen());
     // the daily copy asks for its four-digit number once, here, the first time it is due with none stored
     void maybeAutoBackup().then(() => { if (backupPinNeeded()) setPinPromptOpen(true); });
-  }, [shop.data, shop.isError]);
+  }, []);
   // Device photos go 30 days after DELIVERY (his rule): once when the app opens, and again every day while it stays open —
   // a shop that never closes the app must not keep a picture forever because day 30 fell on a day nobody restarted.
   // The sweep is idempotent and compares dates, so an app opened on day 40 cleans exactly like one opened on day 31.

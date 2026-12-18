@@ -56,9 +56,17 @@ export class DuplicateRepository {
     return r.changes;
   }
 
-  async moveHistory(ids: number[], toRepairId: number): Promise<number> {
+  /**
+   * Status history is append-only (LEDGER_IMMUTABLE triggers): its rows can never be re-pointed at the survivor.
+   * The entries only the duplicate has are appended to the survivor as new rows, keeping their original time and
+   * note; the duplicate's own rows stay untouched on the tombstoned copy, so no history is edited or erased.
+   */
+  async copyHistory(ids: number[], toRepairId: number): Promise<number> {
     if (!ids.length) return 0;
-    const r = await this.db.run(`UPDATE repair_status_history SET repair_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`, toRepairId, ...ids);
+    const r = await this.db.run(
+      `INSERT INTO repair_status_history (repair_id, from_status, to_status, note, changed_at)
+       SELECT ?, from_status, to_status, note, changed_at FROM repair_status_history WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id`,
+      toRepairId, ...ids);
     return r.changes;
   }
 }

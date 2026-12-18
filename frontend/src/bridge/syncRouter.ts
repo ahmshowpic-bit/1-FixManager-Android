@@ -15,6 +15,7 @@ import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDro
 import { ensureLinked, exchangeOverQueue, hasQueueSession, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { queueApp, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
+import { createSyncSupervisor, shouldTouchFirebase } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
@@ -66,7 +67,12 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   let listener: QueueListener | null = null;
   // Instant publish: a local save nudges the exchange within ~200ms (burst-coalesced),
   // and a listener-applied change nudges it too so the ack leaves at once.
-  const instant = createInstantSync({ run: async () => { await exchangeOverQueue(db, mine); } });
+  const instant = createInstantSync({ run: async () => {
+    // a commit from any page (e.g. quick repair) publishes at once; if the watch
+    // never started (no Settings visit), starting it is part of publishing
+    if (!watch?.running()) await startWatch().catch(() => false);
+    await exchangeOverQueue(db, mine);
+  } });
   registerInstantSync(instant);
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
@@ -91,7 +97,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // Peer changes are PUSHED to this open app by a Firestore listener (the server
     // does not listen; the app does) and applied at once. The REST tick remains as
     // the safety net (pairing/bootstrap/presence/publish + reconnect catch-up):
-    // 30s while the listener is live, 5s when it could not attach.
+    // 15s while the listener is live (presence heartbeat/read cadence on every
+    // page, not only Settings), 5s when it could not attach.
     const cfgNow = cfg;
     if (!listener?.running() && queueApp() && local.state === 'verified') {
       listener = await listenQueue({
@@ -100,8 +107,18 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       }).catch(() => null);
     }
     watch = startRestFeed({
-      intervalMs: listener?.running() ? 30_000 : 5_000,
+      intervalMs: listener?.running() ? 15_000 : 5_000,
       drain: async () => {
+        // Event-driven idle: listener live + verified + empty queue touches
+        // Firebase zero times; changes publish/apply by nudge/listener push.
+        const boot = await bootstrapStatus(db, 'android').catch(() => null);
+        if (!shouldTouchFirebase({
+          verified: boot?.state === 'verified', listenerLive: !!listener?.running(),
+          pending: await pendingCount(db).catch(() => 1),
+          conflicts: await openConflictCount(db).catch(() => 0),
+          duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
+          pairingOrTransfer: boot?.state !== 'verified',
+        })) return 0;
         const r = await exchangeOverQueue(db, mine);
         return r?.received ?? 0;
       },
@@ -110,6 +127,33 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     return true;
   };
   const stopWatch = (): void => { watch?.stop(); watch = null; void listener?.stop(); listener = null; };
+  // In-app supervisor: runs from launch on every page/background, heals a dead
+  // watch/session/stuck queue by itself; customer sees only action/problem.
+  let pendingSince = 0; let lastPending = 0;
+  const supervisor = createSyncSupervisor({
+    intervalMs: 15_000,
+    probe: async () => {
+      const pending = await pendingCount(db).catch(() => 0);
+      if (pending > 0 && pending === lastPending) { if (!pendingSince) pendingSince = Date.now(); }
+      else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
+      const boot = await bootstrapStatus(db, 'android').catch(() => null);
+      return {
+        watchRunning: !!watch?.running(), sessionAlive: hasQueueSession(),
+        explicitlyDisconnected: isExplicitlyDisconnected(), pending,
+        pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
+        peerOnline: boot?.peerOnline ?? null,
+        conflicts: await openConflictCount(db).catch(() => 0),
+        duplicates: (await openDuplicates(db).catch(() => [])).length,
+        reconcileNeeded: false,
+      };
+    },
+    heal: async (actions) => {
+      if (actions.includes('restore-session')) await validateQueueSession().catch(() => undefined);
+      if (actions.includes('start-watch')) await startWatch().catch(() => false);
+      if (actions.includes('run-exchange') || actions.includes('trigger-reconcile')) await exchangeOverQueue(db, mine);
+    },
+  });
+  void supervisor.tick().catch(() => undefined);
   let lastWatchError: string | null = null;
   /**
    * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it

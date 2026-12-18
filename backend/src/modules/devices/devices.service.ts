@@ -346,7 +346,8 @@ export class DevicesService {
       if (pair.decided_at) throw new AppError('CONFLICT', 'سبق البت في هذا التكرار.', 409);
       const a = await this.mustGet(pair.a_id);
       const b = await this.mustGet(pair.b_id);
-      const [survivor, other] = a.receivedAt < b.receivedAt || (a.receivedAt === b.receivedAt && a.id < b.id) ? [a, b] : [b, a];
+      // the old copy keeps its number: DV-0009 survives, the newer duplicate (DV-0172) is removed and reversed
+      const [survivor, other] = a.repairNumber < b.repairNumber || (a.repairNumber === b.repairNumber && a.id < b.id) ? [a, b] : [b, a];
 
       const copied = survivor.customerId && other.customerId && survivor.customerId !== other.customerId
         ? await this.d.duplicates.copyMissingContact(survivor.customerId, other.customerId) : [];
@@ -374,7 +375,7 @@ export class DevicesService {
 
       const movedParts = await this.d.duplicates.moveParts(partIds, survivor.id);
       const movedPayments = await this.d.duplicates.movePayments(payIds, survivor.id);
-      const movedHistory = await this.d.duplicates.moveHistory(histIds, survivor.id);
+      const movedHistory = await this.d.duplicates.copyHistory(histIds, survivor.id);
 
       const sums = await this.d.repairItems.sumTotals(survivor.id);
       await this.d.repairs.updateAmounts(survivor.id, { partsTotal: sums.partsTotal, laborCost: survivor.laborCost, discount: survivor.discount });
