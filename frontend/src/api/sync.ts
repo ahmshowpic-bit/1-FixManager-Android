@@ -117,6 +117,7 @@ export const syncApi = {
   /** the clear log: values that lost a conflict, with both sides */
   review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
+  reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   backupState: async (done: boolean, day: string) =>
     (await request<{ ok: boolean }>({ method: 'POST', url: '/sync/backup-state', data: { done, day, at: new Date().toISOString() } })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,

@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster } from 'sonner';
 import { App } from './App';
+import { StartupBoundary } from './components/StartupBoundary';
 import { UpdateGate } from './components/UpdateGate';
 import { installAppHaptics, setHapticsEnabled } from './lib/haptics';
 import { PhoneFeatures, phoneAvailable } from './lib/phoneFeatures';
@@ -22,7 +23,7 @@ document.documentElement.dir = 'rtl'; document.documentElement.lang = 'ar';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <StartupBoundary><App /></StartupBoundary>
       <UpdateGate />
       <Toaster dir="rtl" position="top-center" closeButton mobileOffset={{ top: 10 }} offset={{ top: 10 }} />
     </QueryClientProvider>

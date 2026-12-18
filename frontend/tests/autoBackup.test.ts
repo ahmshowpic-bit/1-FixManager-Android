@@ -11,10 +11,10 @@ describe('retention: one phone copy, replaced every day', () => {
     const files = [{ id: 'a', createdTime: at(0, 14) }, { id: 'b', createdTime: at(0, 9) }, { id: 'c', createdTime: at(1) }, { id: 'd', createdTime: at(6) }];
     expect(selectToDelete(files, NOW, 'a').sort()).toEqual(['b', 'c', 'd']);
   });
-  it('never touches PC files and always keeps the file just uploaded', () => {
+  it('one current copy total: older copies deleted, just-uploaded kept', () => {
     const files = [{ id: 'pc1', createdTime: at(30), platform: 'pc' }, { id: 'pc2', createdTime: at(31), platform: 'pc' }, { id: 'x', createdTime: at(0, 9) }, { id: 'y', createdTime: at(1) }, { id: 'new', createdTime: at(5) }];
     const del = selectToDelete(files, NOW, 'new');
-    expect(del).toEqual(['x', 'y']); expect(del).not.toContain('pc1'); expect(del).not.toContain('pc2');
+    expect(del.sort()).toEqual(['pc1', 'pc2', 'x', 'y']); // one current copy total, old deleted
   });
   it('deletes nothing when the uploaded file is not confirmed in the list', () => {
     const files = [{ id: 'x', createdTime: at(0, 9) }, { id: 'y', createdTime: at(1) }, { id: 'z', createdTime: at(2) }];

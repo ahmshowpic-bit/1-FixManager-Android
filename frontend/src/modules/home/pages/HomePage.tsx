@@ -20,6 +20,7 @@ import { MoneyValue } from '@/components/ui/money-value';
 import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
 import { DuplicateBanner } from '@/modules/sync/components/DuplicateBanner';
+import { ConflictChoicePopup } from '@/modules/sync/components/ConflictChoicePopup';
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
 
@@ -149,7 +150,7 @@ export function HomePage() {
       )}
 
       {/* the same repair entered on both devices: he decides, nothing is folded behind his back */}
-      <DuplicateBanner />
+      <ConflictChoicePopup /><DuplicateBanner />
 
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
         {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={<MoneyValue value={d.treasury.capital} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />} now={!viewing.isCurrent} />}

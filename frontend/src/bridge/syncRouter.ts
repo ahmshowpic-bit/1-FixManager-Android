@@ -13,10 +13,12 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
-import { validateQueueSession } from '../lib/firebaseAuth';
+import { queueApp, validateQueueSession } from '../lib/firebaseAuth';
+import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
+import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
-import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
+import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
@@ -61,6 +63,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    * goes, and a resumed watch catches up from the cursor in one read.
    */
   let watch: RestFeed | null = null;
+  let listener: QueueListener | null = null;
+  // Instant publish: a local save nudges the exchange within ~200ms (burst-coalesced),
+  // and a listener-applied change nudges it too so the ack leaves at once.
+  const instant = createInstantSync({ run: async () => { await exchangeOverQueue(db, mine); } });
+  registerInstantSync(instant);
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
@@ -81,7 +88,19 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
     // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
     // runs twice at once, so a slow one delays the next rather than piling up.
+    // Peer changes are PUSHED to this open app by a Firestore listener (the server
+    // does not listen; the app does) and applied at once. The REST tick remains as
+    // the safety net (pairing/bootstrap/presence/publish + reconnect catch-up):
+    // 30s while the listener is live, 5s when it could not attach.
+    const cfgNow = cfg;
+    if (!listener?.running() && queueApp() && local.state === 'verified') {
+      listener = await listenQueue({
+        config: cfgNow, db, device: 'android', peers: ['pc'], app: queueApp(),
+        onApplied: () => instant.nudge(),
+      }).catch(() => null);
+    }
     watch = startRestFeed({
+      intervalMs: listener?.running() ? 30_000 : 5_000,
       drain: async () => {
         const r = await exchangeOverQueue(db, mine);
         return r?.received ?? 0;
@@ -90,7 +109,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     watchWhy = null; lastWatchError = null;
     return true;
   };
-  const stopWatch = (): void => { watch?.stop(); watch = null; };
+  const stopWatch = (): void => { watch?.stop(); watch = null; void listener?.stop(); listener = null; };
   let lastWatchError: string | null = null;
   /**
    * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
@@ -117,7 +136,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
       // the listener, so a dead feed can never look alive: state, how many changes it delivered, and why it stopped
-      listener: watch?.health() ?? null,
+      listener: listener?.health() ?? watch?.health() ?? null,
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: hasQueueSession(),
@@ -287,6 +306,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** The clear log: values that lost, with both sides. A line to read, never a blocking question. */
   r.get('/review', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: await openReview(db) });
+  });
+  r.post('/review/:id/resolve', async (req: MiniRequest, res: MiniResponse) => {
+    const choice = bodyOf(req).choice === 'lost' ? 'lost' : 'kept';
+    res.json({ success: true, data: await resolveReviewChoice(db, Number((req.params as Record<string,string>).id), choice) });
+    instant.nudge(); // the choice itself syncs at once
   });
   r.post('/review/seen', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: { seen: await markReviewSeen(db) } });
