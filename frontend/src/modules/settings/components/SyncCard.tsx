@@ -416,17 +416,14 @@ export function SyncCard() {
   return (
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكمبيوتر</h2>
-      <p className="mt-1 text-xs leading-6 text-muted">
-        تصل تغييرات الهاتف إلى الكمبيوتر، وتعود تغييرات الكمبيوتر إلى الهاتف تلقائيًا أثناء فتح التطبيق على الجهازين. إذا تغيّر العنصر نفسه على الجهازين، يُعتمد ما يصل أولًا، ويُحفظ الآخر في السجل أدناه للمراجعة.
-      </p>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
       {boot?.peerOnline === true ? <p className="mt-2 text-xs leading-6 text-muted">الكمبيوتر متصل الآن.</p>
         : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">آخر نشاط للكمبيوتر: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
       {boot?.backup ? <p className="mt-2 text-xs leading-6 text-muted">{boot.backup.peerDoneAt && (!boot.backup.ownDoneAt || boot.backup.peerDoneAt > boot.backup.ownDoneAt)
-        ? `آخر نسخة احتياطية رفعها الكمبيوتر: ${new Date(boot.backup.peerDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`
-        : boot.backup.ownDoneAt ? `آخر نسخة احتياطية رفعها الهاتف: ${new Date(boot.backup.ownDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`
-        : 'النسخة الاحتياطية اليومية واحدة للجهازين: يرفعها الكمبيوتر، والهاتف يرفعها مكانه إذا غاب.'}</p> : null}
+        ? `آخر نسخة احتياطية: ${new Date(boot.backup.peerDoneAt).toLocaleString('ar-EG')}.`
+        : boot.backup.ownDoneAt ? `آخر نسخة احتياطية: ${new Date(boot.backup.ownDoneAt).toLocaleString('ar-EG')}.`
+        : 'لا نسخة احتياطية بعد.'}</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}
       {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة. ستتم المحاولة تلقائيًا؛ لا حاجة إلى ربط الحساب مرة أخرى.</p> : null}
@@ -448,8 +445,8 @@ export function SyncCard() {
             </Button>
             <span className="text-[11px] leading-6 text-muted">
               {why === 'no-session' || why === 'no-token'
-                ? 'انتهت جلسة حساب Google على هذا الهاتف، فتوقفت المزامنة. أعد ربط الحساب لتستكمل من حيث توقفت؛ بياناتك على الهاتف كما هي.'
-                : 'موافقة واحدة من Google للتحقق من الحساب وحفظ النسخة الاحتياطية في Drive. دون ربط، يعمل التطبيق على هذا الجهاز فقط.'}
+                ? 'انتهت جلسة حساب Google.'
+                : ''}
             </span>
           </>
         ) : (
@@ -548,8 +545,7 @@ export function SyncCard() {
       {(review.data ?? []).length ? (
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />عناصر تغيّرت على الجهازين</h3>
-          <p className="mt-1 text-xs leading-6 text-muted">اعتُمد ما وصل أولًا، وحُفظ الآخر هنا للمراجعة. لا يتوقف أي عمل على هذا السجل.</p>
-          <ul className="mt-2 space-y-2">
+                    <ul className="mt-2 space-y-2">
             {(review.data ?? []).slice(0, 10).map((r) => (
               <li key={r.id} className="rounded-xl border border-border p-3 text-xs leading-6">
                 <span className="font-bold">{TABLE_LABEL[r.tbl] ?? 'بيانات'}{r.column ? `: ${columnLabel(r.column)}` : ''}</span>
@@ -571,8 +567,7 @@ export function SyncCard() {
             {compare.isError ? <p className="text-warning">تعذّرت قراءة أرقام الجهاز. حاول مرة أخرى بعد قليل.</p> : null}
             {compare.data && (
               <>
-                <p className="text-muted">أرقام هذا الجهاز فقط. افتح الشاشة نفسها على الكمبيوتر وقارن سطرًا بسطر.</p>
-                <table className="mt-2 w-full text-start"><tbody>
+                                <table className="mt-2 w-full text-start"><tbody>
                   {[['الأرباح', compare.data.money.profit], ['الدرج', compare.data.money.drawer], ['قيمة المخزون', compare.data.money.stockValue], ['المتبقي عند العملاء', compare.data.money.customerRemaining], ['مستحقات الموردين', compare.data.money.supplierDue]].map(([label, value]) => (
                     <tr key={String(label)}><td className="py-0.5 text-muted">{label}</td><td className="py-0.5 font-semibold">{formatEgp(Number(value))}</td></tr>
                   ))}
@@ -585,8 +580,7 @@ export function SyncCard() {
                     ))}</tbody>
                   </table>
                 ) : null}
-                <p className="mt-2 text-muted">إذا اختلفت قائمة العملاء المدينين بين الجهازين، تُصحح تلقائيًا من الكمبيوتر عند استقرار المزامنة.</p>
-              </>
+                              </>
             )}
           </div>
         )}
@@ -714,7 +708,7 @@ export function SyncCard() {
         <div className="mt-4">
           <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />أحدث التغييرات بين الجهازين</h3>
           <ul className="mt-2 space-y-1">
-            {(recent.data ?? []).slice(0, 8).map((r) => (
+            {(recent.data ?? []).slice(0, 5).map((r) => (
               <li key={r.key} className="text-xs leading-6">
                 <span className="block">{recentLine(r)}</span>
                 <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>

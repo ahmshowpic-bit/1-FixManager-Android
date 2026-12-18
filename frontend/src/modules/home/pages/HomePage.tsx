@@ -1,4 +1,5 @@
 import { PageLoader } from '@/components/PageLoader';
+import { SyncActivityDot } from '@/components/SyncActivityDot';
 import { customerError } from '@/lib/customerMessage';
 import { RefreshCw } from 'lucide-react';
 import { usePullToRefresh } from '@/lib/usePullToRefresh';
@@ -115,7 +116,7 @@ export function HomePage() {
       <div className="space-y-2">
       {/* The heading row: الرئيسية on the right, the app name once at the far end of the same line. */}
       <div className="flex items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-extrabold">الرئيسية</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-extrabold">الرئيسية<SyncActivityDot peer="الكمبيوتر" /></h1>
         <span data-app-wordmark dir="ltr" className="select-none text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary">FIX MANAGER</span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
