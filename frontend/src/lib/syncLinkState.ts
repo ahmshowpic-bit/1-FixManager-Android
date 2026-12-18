@@ -25,10 +25,16 @@ export function effectiveLinked(a: {
 
 /** The pairing code entry belongs on screen exactly when he is linked and the phone still needs the computer. */
 export function needsPairingCode(
-  boot: { state: string; detail?: string | null } | null | undefined,
+  boot: { state: string; detail?: string | null; generation?: number } | null | undefined,
   linked: boolean | null,
 ): boolean {
   if (!boot || linked !== true) return false;
+  // A generation already authorised by the computer completes by itself: asking for the
+  // code again after it was entered once (and replace confirmed once) was the live loop.
+  if ((boot.generation ?? 0) > 0 && ['bootstrapping', 'verifying', 'verify-failed'].includes(boot.state)) return false;
+  // After the one replace confirmation the phone adopts the authorised bootstrap by
+  // itself; asking for a code there restarted the loop the owner saw live.
+  if (boot.state === 'unpaired' && boot.detail === 'replaced') return false;
   if (['unpaired', 'pairing', 'fenced'].includes(boot.state)) return true;
   // phone-has-data has ONE action — replace — and showing the code beside it looped code → refusal → code.
   return boot.state === 'verify-failed' && boot.detail !== 'phone-has-data';

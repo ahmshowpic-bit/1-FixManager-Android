@@ -72,7 +72,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const local = await localBootstrap(db).catch(() => null);
     // Before pairing there is nothing to receive, and a fenced/failed phone must not spin against the
     // rules every five seconds: the card's pairing entry / a manual run is the way forward there.
-    if (!local || !['pairing', 'bootstrapping', 'verifying', 'verified'].includes(local.state)) return false;
+    // Unpaired WITH a recorded device identity is the post-replace state: the tick must run
+    // so it can adopt the bootstrap the computer already authorised — excluding it stranded
+    // the phone waiting for a code the computer (mid-transfer) never shows again.
+    if (!local || !(['pairing', 'bootstrapping', 'verifying', 'verified'].includes(local.state)
+      || (local.state === 'unpaired' && !!local.device_uid))) return false;
     // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
     // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
     // runs twice at once, so a slow one delays the next rather than piling up.
@@ -242,7 +246,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       }
       throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّر استبدال بيانات الهاتف.'), 422);
     }
-    stopWatch();   // unpaired now: nothing to watch until he pairs again with a code
+    // One confirmation is enough: proceed automatically into the authorised bootstrap.
+    await exchangeOverQueue(db, mine).catch(() => null);
+    void startWatch();
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 
@@ -257,7 +263,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** The app came to the front (start watching, and catch up from the cursor) or went to the background (stop). */
   r.post('/watch', async (req: MiniRequest, res: MiniResponse) => {
     const b = bodyOf(req);
-    if (b.on === false) { stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
+    // Backgrounded is not stopped (owner direction): the transfer/sync continues behind a
+    // foreground-service notification while the customer keeps working. Only an explicit
+    // account disconnect stops it (the tick itself refuses without a live session).
+    if (b.on === false) { const started = await startWatch(); res.json({ success: true, data: { watching: started } }); return; }
     const started = await startWatch();
     if (started) await exchangeOverQueue(db, mine).catch(() => undefined);   // catch up now, not at the next tick
     res.json({ success: true, data: { watching: started } });

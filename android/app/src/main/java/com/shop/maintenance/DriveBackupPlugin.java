@@ -451,6 +451,19 @@ public class DriveBackupPlugin extends Plugin {
   catch(Exception e){r.put("started",false);}
   call.resolve(r);
  }
+ /** Foreground service so sync/first transfer continues in the background with progress. */
+ @PluginMethod public void syncKeepAlive(PluginCall call){
+  JSObject r=new JSObject();
+  try{android.content.Intent i=new android.content.Intent(getContext(),SyncKeepAliveService.class);
+   i.putExtra("progress",call.getInt("progress",-1));i.putExtra("text",call.getString("text",""));
+   androidx.core.content.ContextCompat.startForegroundService(getContext(),i);r.put("started",true);}
+  catch(Exception e){r.put("started",false);}
+  call.resolve(r);
+ }
+ @PluginMethod public void syncReleaseKeepAlive(PluginCall call){
+  try{getContext().stopService(new android.content.Intent(getContext(),SyncKeepAliveService.class));}catch(Exception ignored){}
+  call.resolve();
+ }
  @PluginMethod public void releaseKeepAlive(PluginCall call){
   try{getContext().stopService(new android.content.Intent(getContext(),DriveKeepAliveService.class));}catch(Exception ignored){}
   call.resolve();

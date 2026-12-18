@@ -2,6 +2,7 @@ import { syncApi, type SyncRunResult } from '@/api/sync';
 import { customerError } from '@/lib/customerMessage';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { restoreQueueSession } from './firebaseAuth';
+import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
 
 /**
  * The one moment the phone talks to the computer: when the app opens. He chose that, so there is no button and no run
@@ -40,13 +41,31 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
 
 let watching = false;
 /**
- * The queue is watched only while the app is in front. Going to the background stops it (battery and data on a shop phone);
- * coming back starts it again and catches up from the cursor in one read, so nothing is missed and nothing is re-applied.
+ * Sync continues in the background (owner direction): backgrounding never stops the watch;
+ * while a pairing/first transfer is in flight a foreground-service notification shows its
+ * progress and keeps the process alive, and it is released the moment the transfer verifies
+ * (or there is nothing in flight). Read-only until verified is unchanged.
  */
 export function watchWithTheApp(): void {
   if (watching || typeof document === 'undefined') return;
   watching = true;
   const sync = (on: boolean): void => { void syncApi.watch(on).catch(() => undefined); };
-  document.addEventListener('visibilitychange', () => sync(!document.hidden));
-  sync(!document.hidden);
+  document.addEventListener('visibilitychange', () => { sync(true); void updateBackgroundService(); });
+  sync(true);
+  void updateBackgroundService();
+  setInterval(() => { void updateBackgroundService(); }, 5000);
+}
+
+async function updateBackgroundService(): Promise<void> {
+  try {
+    const status = await syncApi.status();
+    const boot = status.bootstrap;
+    const inFlight = !!boot && ['pairing', 'bootstrapping', 'verifying'].includes(boot.state);
+    if (!inFlight || !status.signedIn) { await syncBackgroundStop(); return; }
+    const pct = boot.chunksTotal > 0 ? Math.round((boot.chunksDone / boot.chunksTotal) * 100) : -1;
+    const text = pct >= 0
+      ? `اكتمل ${pct}٪ من النقل الأول، ويستكمل في الخلفية. يمكنك متابعة عملك.`
+      : 'يستكمل النقل في الخلفية، ويمكنك متابعة عملك.';
+    await syncBackgroundStart(pct, text);
+  } catch { /* the next poll retries; never break the app for the notification */ }
 }

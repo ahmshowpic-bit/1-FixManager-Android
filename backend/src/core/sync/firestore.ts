@@ -33,7 +33,7 @@ import {
   advanceBaselinesFromAck, adoptAuthorisedBootstrap, approvePairingIfAny, checkBootstrapAck,
   clearTransferProgress, downloadBootstrap, localBootstrap, noteAuthorisationCleared,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest,
-  refreshPhoneProgress, writeAck,
+  healStaleReplaceRefusal, refreshPhoneProgress, withSyncOperationLock, writeAck,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
 
@@ -340,6 +340,10 @@ export async function announce(db: ADb, client: FirestoreClient, device: string,
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
  */
 export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
+  return withSyncOperationLock(() => firestoreExchangeLocked(db, ctx));
+}
+
+async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
   const failed: PublishFailure[] = [];
   const local = await localBootstrap(db);
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
@@ -349,6 +353,14 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
 
   if (ctx.role === 'android') {
     if (local.state === 'fenced') return summary({});
+    // Stale phone-has-data refusal over an already-replaced (seed-only) phone: heal to
+    // unpaired so the authorised-bootstrap adoption below runs in this same tick.
+    if (await healStaleReplaceRefusal(db).catch(() => false)) {
+      const adopted = (await localBootstrap(db)).device_uid
+        ? await adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid)
+        : false;
+      if (!adopted) return summary({ state: 'unpaired', detail: 'replaced' });
+    }
     if (local.state === 'unpaired') {
       // Normally an unpaired phone touches nothing. The one exception: it paired, the computer
       // authorised this identity and staged the snapshot, and a confirmed replace then reset the

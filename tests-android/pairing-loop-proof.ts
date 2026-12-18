@@ -59,7 +59,9 @@ const partial = await downloadBootstrap(phone.db, phone.client, phone.uid, { max
 check('partial bootstrap applied chunk 1 only',
   partial.state === 'bootstrapping' && partial.chunksDone === 1 && partial.chunksTotal >= 2,
   JSON.stringify(partial));
-check('partial snapshot data is on the phone', !(await isSeedOnly(phone.db)));
+// Batch apply (owner direction): a partial download is staged only — live data is
+// untouched until the complete snapshot applies in one transaction.
+check('partial download staged, live data untouched', await isSeedOnly(phone.db));
 const midStatus = await bootstrapStatus(phone.db, 'android');
 check('replace is not offered mid-transfer (one path only)', midStatus.canReplace === false,
   JSON.stringify(midStatus));

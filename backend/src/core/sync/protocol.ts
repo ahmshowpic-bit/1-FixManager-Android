@@ -128,7 +128,35 @@ async function setLocal(db: ADb, patch: Partial<LocalRow>): Promise<void> {
     ...cols.map((c) => (patch as Record<string, unknown>)[c] as never), nowIso());
 }
 
+/**
+ * One sync operation at a time on this device: an exchange tick and the owner-confirmed
+ * replace must never interleave. Live v82 loop: a tick that had read the pre-replace data
+ * wrote verify-failed/phone-has-data back AFTER the wipe, so the same replace message
+ * returned over an empty phone. Serialising both ends that race at its root.
+ */
+let syncOperation: Promise<unknown> = Promise.resolve();
+export function withSyncOperationLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = syncOperation.then(fn, fn);
+  syncOperation = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * A verify-failed/phone-has-data refusal over a seed-only phone is stale state (written by a
+ * tick that raced the confirmed replace, or left by an older build): the data it refused is
+ * already gone. Heal it to unpaired/replaced so the card never asks replace twice and the
+ * next tick adopts the authorised bootstrap automatically. Genuine owner data is untouched.
+ */
+export async function healStaleReplaceRefusal(db: ADb): Promise<boolean> {
+  const local = await localBootstrap(db);
+  if (local.state !== 'verify-failed' || local.detail !== 'phone-has-data') return false;
+  if (!(await isSeedOnly(db).catch(() => false))) return false;
+  await setLocal(db, { state: 'unpaired', generation: 0, detail: 'replaced' });
+  return true;
+}
+
 export async function bootstrapStatus(db: ADb, role: DeviceRole): Promise<BootstrapStatus> {
+  if (role === 'android') await healStaleReplaceRefusal(db).catch(() => false);
   const local = await localBootstrap(db);
   const appliedChunks = local.generation
     ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
@@ -763,6 +791,10 @@ const REPLACE_CLEAR_TABLES = [
  * verified phone is the computer showing a new code, not a local wipe under a live sync.
  */
 export async function replacePhoneDataWithPcSnapshot(db: ADb): Promise<{ state: BootstrapState }> {
+  return withSyncOperationLock(() => replacePhoneDataLocked(db));
+}
+
+async function replacePhoneDataLocked(db: ADb): Promise<{ state: BootstrapState }> {
   const local = await localBootstrap(db);
   const chunksDone = local.generation
     ? (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk WHERE generation = ?', local.generation))?.n ?? 0
@@ -801,16 +833,16 @@ export async function replacePhoneDataWithPcSnapshot(db: ADb): Promise<{ state: 
  * to two automatic restarts so a genuinely broken snapshot still surfaces as verify-failed.
  */
 async function autoRestartSnapshot(db: ADb, generation: number, detail: string): Promise<boolean> {
-  if (!(await snapshotDerivedOnly(db))) return false;
+  if (!(await snapshotDerivedOnly(db)) && !(await isSeedOnly(db).catch(() => false))) return false;
   const key = `sync_bootstrap_auto_restarts_${generation}`;
   const count = Number(await setting(db, key) ?? 0) || 0;
   if (count >= 2) return false;
   await putSetting(db, key, String(count + 1));
   await txFor(db).run(async () => {
-    await wipeSyncedTables(db);
+    // Clear staging/markers only: live data (previous state) stays untouched until a
+    // complete verified batch applies atomically over it.
+    await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
     await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation = ?', generation);
-    await db.run('DELETE FROM sync_waiting');
-    await db.run('DELETE FROM sync_deferred');
   });
   await dropSetting(db, APPLIED_ROWS_KEY);
   await dropSetting(db, SECTIONS_KEY);
@@ -821,9 +853,15 @@ async function autoRestartSnapshot(db: ADb, generation: number, detail: string):
 export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
 
 /**
- * The phone's side: download and apply the snapshot chunk by chunk, then verify record by record. Safe to call
- * repeatedly and to interrupt at any point: applied chunks are recorded in the same transaction as their rows, so
- * a resume never duplicates. The lock lifts only on verified digests, references and derived sums.
+ * The phone's side (owner direction): the first transfer applies as ONE complete batch,
+ * never section by section. Every chunk is downloaded into local staging first (progress
+ * still reports sections arriving, bars matching on both devices), the complete manifest
+ * is verified, and only then is the whole snapshot applied in a single transaction with
+ * record-level digest/reference verification inside it. Interruption before or during
+ * apply leaves the previous live state untouched; download resumes automatically.
+ * Snapshot-derived partial/wrong/unordered live data is corrected by that same batch
+ * against the PC reference without asking; only genuinely divergent owner data that did
+ * not come from a PC snapshot needs the one replace confirmation.
  */
 export async function downloadBootstrap(
   db: ADb, phoneClient: FirestoreClient, phoneUid: string,
@@ -847,8 +885,17 @@ export async function downloadBootstrap(
     return { state: 'bootstrapping', detail: 'waiting-manifest', chunksDone: 0, chunksTotal: 0 };
   }
   await putSetting(db, 'sync_bootstrap_chunks_total', String(manifest.chunks.length));
-  const applied = new Set((await db.all<{ chunk_id: string }>(
+  let applied = new Set((await db.all<{ chunk_id: string }>(
     'SELECT chunk_id FROM sync_bootstrap_chunk WHERE generation = ?', generation)).map((r) => r.chunk_id));
+  // Legacy partial apply (pre-batch builds): chunk markers with nothing staged mean rows
+  // went straight into live tables, possibly partial/wrong/unordered. Do not stop or ask:
+  // clear the markers and re-stage the complete batch; the atomic apply corrects live data.
+  const stagedRows = (await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM sync_bootstrap_stage WHERE generation = ?', generation))?.n ?? 0;
+  if (applied.size > 0 && stagedRows === 0 && local.state !== 'verified') {
+    await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation = ?', generation);
+    applied = new Set();
+  }
 
   if (applied.size === 0) {
     if (!(await isSeedOnly(db)) && !opts.replaceConfirmed && !(await snapshotDerivedOnly(db))) {
@@ -861,11 +908,9 @@ export async function downloadBootstrap(
       await setLocal(db, { state: 'verify-failed', detail: 'phone-has-data' });
       return { state: 'verify-failed', detail: 'phone-has-data', chunksDone: 0, chunksTotal: manifest.chunks.length };
     }
-    await txFor(db).run(async () => {
-      await wipeSyncedTables(db);
-      // markers of an older generation's partial snapshot must not outlive the clean restart
-      await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation != ?', generation);
-    });
+    // No live wipe here: previous state stays untouched until the complete batch applies.
+    await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation != ?', generation);
+    await db.run('DELETE FROM sync_bootstrap_stage WHERE generation != ?', generation);
     await dropSetting(db, APPLIED_ROWS_KEY);
     await dropSetting(db, SECTIONS_KEY);
   }
@@ -906,14 +951,13 @@ export async function downloadBootstrap(
       return { state: 'verify-failed', detail: `chunk-digest:${chunk.id}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
     const entries = JSON.parse(body) as Array<{ tbl: MergeTable; row: Row }>;
-    const rows: Partial<Record<MergeTable, Row[]>> = {};
-    for (const entry of entries) {
-      (rows[entry.tbl] ??= []).push({
-        ...entry.row, __author: 'pc', __seq: manifest.cutoffSeq, __acceptedAt: manifest.createdAt,
-      });
-    }
+    // Stage only — live tables are not touched until every section has arrived.
     await txFor(db).run(async () => {
-      await applyMergeBundle(db, { from: 'pc', rows });
+      for (const entry of entries) {
+        await db.run(
+          'INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?) ON CONFLICT(generation, tbl, uid) DO UPDATE SET row = excluded.row',
+          generation, entry.tbl, String(entry.row.__uid ?? ''), JSON.stringify(entry.row));
+      }
       await db.run('INSERT OR IGNORE INTO sync_bootstrap_chunk (generation, chunk_id) VALUES (?, ?)', generation, chunk.id);
     });
     applied.add(chunk.id);
@@ -926,25 +970,57 @@ export async function downloadBootstrap(
   }
 
   await setLocal(db, { state: 'verifying', detail: null });
-  const mine = await digestDatabase(db);
+  // Verify the complete staged batch against the manifest before touching live data.
   for (const tbl of MERGE_ORDER) {
-    const want = manifest.tables[tbl];
-    const got = mine[tbl]!;
-    if (!want || want.count !== got.count || want.digest !== got.digest || want.derivedDigest !== got.derivedDigest) {
-      const detail = `digest:${tbl}`;
+    const stagedCount = (await db.get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ?', generation, tbl))?.n ?? 0;
+    if (stagedCount !== (manifest.tables[tbl]?.count ?? 0)) {
+      const detail = `staged-count:${tbl}`;
       const restarted = await autoRestartSnapshot(db, generation, detail);
       if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
       await setLocal(db, { state: 'verify-failed', detail });
       return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
     }
   }
-  const refs = await referenceFailures(db);
-  const waiting = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
-  const deferred = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0;
-  const rejected = (await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0;
-  if (refs.length || waiting || deferred || rejected) {
-    const detail = refs.length ? `references:${refs[0]}` : `held:waiting=${waiting},deferred=${deferred},rejected=${rejected}`;
+  // ONE transaction: wipe + apply the entire snapshot + verify digests/references inside
+  // it. Any failure rolls everything back — previous live state untouched, no partial
+  // sections ever exposed — and the batch re-stages automatically (bounded).
+  let mine: Awaited<ReturnType<typeof digestDatabase>>;
+  try {
+    mine = await txFor(db).run(async () => {
+      const rows: Partial<Record<MergeTable, Row[]>> = {};
+      for (const tbl of MERGE_ORDER) {
+        const staged = await db.all<{ row: string }>(
+          'SELECT row FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ? ORDER BY uid', generation, tbl);
+        rows[tbl] = staged.map(({ row }) => ({
+          ...(JSON.parse(row) as Row), __author: 'pc', __seq: manifest.cutoffSeq, __acceptedAt: manifest.createdAt,
+        }));
+      }
+      await wipeSyncedTables(db);
+      await db.run('DELETE FROM sync_waiting');
+      await db.run('DELETE FROM sync_deferred');
+      await applyMergeBundle(db, { from: 'pc', rows });
+      const digests = await digestDatabase(db);
+      for (const tbl of MERGE_ORDER) {
+        const want = manifest.tables[tbl];
+        const got = digests[tbl]!;
+        if (!want || want.count !== got.count || want.digest !== got.digest || want.derivedDigest !== got.derivedDigest) {
+          throw new Error(`digest:${tbl}`);
+        }
+      }
+      const refs = await referenceFailures(db);
+      const waiting = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_waiting'))?.n ?? 0;
+      const deferred = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_deferred'))?.n ?? 0;
+      const rejected = (await db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0;
+      if (refs.length || waiting || deferred || rejected) {
+        throw new Error(refs.length ? `references:${refs[0]}` : `held:waiting=${waiting},deferred=${deferred},rejected=${rejected}`);
+      }
+      await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
+      return digests;
+    });
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : 'apply-failed';
     const restarted = await autoRestartSnapshot(db, generation, detail);
     if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
     await setLocal(db, { state: 'verify-failed', detail });
