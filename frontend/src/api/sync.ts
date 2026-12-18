@@ -83,6 +83,7 @@ export interface SyncStatus {
   deduped?: { removed: number; at: string; groups: number } | null;
   listenerError?: string | null;
   signedIn?: boolean;
+  sessionActionNeeded?: boolean;
   /** pairing/bootstrap state and transfer progress; null on a build from before protocol 2 */
   bootstrap?: BootstrapStatus | null;
   /** open lines in the clear review log */

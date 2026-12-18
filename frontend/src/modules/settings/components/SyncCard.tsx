@@ -29,8 +29,6 @@ const COLUMN_LABEL: Record<string, string> = {
   cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
   code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
 };
-/** Which way a change went, in the words of the device he is holding. */
-const RECENT_DIRECTION: Record<SyncRecent['direction'], string> = { in: 'من الكمبيوتر', out: 'إلى الكمبيوتر' };
 /** One line of the "what moved lately" list: the row in his words. */
 const recentLine = (r: SyncRecent): string => {
   const base = TABLE_LABEL[r.tbl] ?? 'بيانات';
@@ -77,16 +75,6 @@ const subject = (c: SyncConflict): string => {
   return c.label ? `${base}: ${c.label}` : base;
 };
 
-/** A review-log value in his words: scalars as themselves, a whole row named by its table only. */
-const reviewValue = (column: string | null, raw: string | null): string => {
-  if (raw === null || raw === '') return 'فارغ';
-  try {
-    const v = JSON.parse(raw) as unknown;
-    if (v !== null && typeof v === 'object') return 'قيمة كاملة محفوظة في السجل';
-    return shownValue(column ?? '', v);
-  } catch { return shownValue(column ?? '', raw); }
-};
-const authorWord = (a: string | null): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'جهاز آخر');
 
 
 /**
@@ -119,7 +107,7 @@ export function SyncCard() {
   // not flip the card back; every fresher answer rules, including one that says the session died.
   const linkActionAt = useRef(0);
   useEffect(() => {
-    if (status.data && status.dataUpdatedAt > linkActionAt.current) setLinkedKnown(status.data.signedIn === true);
+    if (status.data && status.dataUpdatedAt > linkActionAt.current) setLinkedKnown(status.data.signedIn === true || status.data.sessionActionNeeded === false);
   }, [status.data, status.dataUpdatedAt]);
   // The question/notice/payment lists have no poll of their own, so a change that
   // arrived while this card was open used to stay invisible until the screen was
@@ -129,14 +117,13 @@ export function SyncCard() {
   useEffect(() => {
     const d = status.data;
     if (!d) return;
-    const counts = `${d.conflicts}|${d.notices}|${d.dropped ?? 0}|${d.review ?? 0}`;
+    const counts = `${d.conflicts}|${d.notices}|${d.dropped ?? 0}`;
     if (seenCounts.current === null) { seenCounts.current = counts; return; }
     if (seenCounts.current === counts) return;
     seenCounts.current = counts;
     void qc.invalidateQueries({ queryKey: key });
     void qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
     void qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
-    void qc.invalidateQueries({ queryKey: ['sync', 'review'] });
     void qc.invalidateQueries({ queryKey: ['sync', 'duplicates'] });
   }, [status.data, qc]);
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
@@ -152,10 +139,6 @@ export function SyncCard() {
   const [replacing, setReplacing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const boot = status.data?.bootstrap ?? null;
-  const review = useQuery({
-    queryKey: ['sync', 'review'] as const, queryFn: syncApi.review,
-    enabled: (status.data?.review ?? 0) > 0,
-  });
 
   const open = questions.filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
@@ -174,8 +157,8 @@ export function SyncCard() {
     if (lh?.state === 'live') return { text: 'المزامنة تعمل. تصل التغييرات تلقائيًا بين الهاتف والكمبيوتر.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
     if (lh?.state === 'error') return { text: 'توقفت المزامنة مؤقتًا. عملك محفوظ، وستصل التغييرات عند فتح التطبيق مرة أخرى.', tone: 'warn' };
-    if (why === 'no-session') return { text: 'المزامنة متوقفة لأن الحساب غير مرتبط. اربط حساب Google أدناه لتصل التغييرات تلقائيًا.', tone: 'warn' };
-    if (why === 'no-token') return { text: 'المزامنة متوقفة لانتهاء تصريح الحساب. افصل الحساب ثم اربطه مرة أخرى.', tone: 'warn' };
+    if (why === 'no-session' && status.data?.sessionActionNeeded) return { text: 'المزامنة متوقفة لأن الحساب غير مرتبط. اربط حساب Google أدناه لتصل التغييرات تلقائيًا.', tone: 'warn' };
+    if (why === 'no-token' && status.data?.sessionActionNeeded) return { text: 'المزامنة متوقفة لانتهاء تصريح الحساب. افصل الحساب ثم اربطه مرة أخرى.', tone: 'warn' };
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذه النسخة.', tone: 'warn' };
     if (why === 'sdk') return { text: 'تعذّر الاتصال بالمزامنة. عملك محفوظ، وستصل التغييرات عند فتح التطبيق مرة أخرى.', tone: 'warn' };
     return null;
@@ -325,14 +308,6 @@ export function SyncCard() {
     }, () => { void qc.invalidateQueries({ queryKey: key }); void qc.invalidateQueries({ queryKey: ['sync', 'status'] }); });
   };
 
-  const reviewSeen = async (): Promise<void> => {    try {
-      await syncApi.reviewSeen();
-      void qc.invalidateQueries({ queryKey: ['sync', 'review'] });
-      void qc.invalidateQueries({ queryKey: ['sync', 'status'] });
-    } catch (e) {
-      toast.error(customerError(e, 'تعذّر إغلاق السجل.'));
-    }
-  };
 
   /**
    * The first transfer, in his words: read-only until it verifies, then everything works by itself.
@@ -356,6 +331,10 @@ export function SyncCard() {
         text: 'النقل الأول متوقف مؤقتًا لأن الكمبيوتر غير متصل. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه.',
       };
     }
+    if (boot.detail === 'waiting-phone-changes') return {
+      step: 'جارٍ إرسال تغييرات الهاتف قبل مطابقة البيانات…',
+      text: 'لن تُستبدل بيانات الهاتف قبل وصول تغييراته إلى الكمبيوتر وتأكيد استلامها. أبقِ الجهازين مفتوحين.',
+    };
     if (boot.reconciling) return {
       step: 'جارٍ مطابقة البيانات…',
       progress: boot.state === 'bootstrapping' && boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
@@ -444,7 +423,7 @@ export function SyncCard() {
                 : 'ربط حساب Google'}
             </Button>
             <span className="text-[11px] leading-6 text-muted">
-              {why === 'no-session' || why === 'no-token'
+              {status.data?.sessionActionNeeded && (why === 'no-session' || why === 'no-token')
                 ? 'انتهت جلسة حساب Google.'
                 : ''}
             </span>
@@ -539,24 +518,6 @@ export function SyncCard() {
               </Button>
             </div>
           )}
-        </div>
-      ) : null}
-
-      {(review.data ?? []).length ? (
-        <div className="mt-4">
-          <h3 className="flex items-center gap-2 text-sm font-bold"><History size={16} aria-hidden="true" />عناصر تغيّرت على الجهازين</h3>
-                    <ul className="mt-2 space-y-2">
-            {(review.data ?? []).slice(0, 10).map((r) => (
-              <li key={r.id} className="rounded-xl border border-border p-3 text-xs leading-6">
-                <span className="font-bold">{TABLE_LABEL[r.tbl] ?? 'بيانات'}{r.column ? `: ${columnLabel(r.column)}` : ''}</span>
-                <br /><span className="text-muted">المعتمد ({authorWord(r.keptAuthor)}):</span> {reviewValue(r.column, r.kept)}
-                <br /><span className="text-muted">المحفوظ للمراجعة ({authorWord(r.lostAuthor)}):</span> {reviewValue(r.column, r.lost)}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2">
-            <Button size="sm" variant="outline" onClick={() => void reviewSeen()}>تمت المراجعة، إغلاق السجل</Button>
-          </div>
         </div>
       ) : null}
 
@@ -711,7 +672,6 @@ export function SyncCard() {
             {(recent.data ?? []).slice(0, 5).map((r) => (
               <li key={r.key} className="text-xs leading-6">
                 <span className="block">{recentLine(r)}</span>
-                <span className="block text-[11px] text-muted">{RECENT_DIRECTION[r.direction]} · {formatDateTime(r.at)}</span>
               </li>
             ))}
           </ul>

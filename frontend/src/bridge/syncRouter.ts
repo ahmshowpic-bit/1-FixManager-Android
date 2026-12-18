@@ -20,6 +20,7 @@ import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
+import { sessionActionNeeded } from '../../../backend/src/core/sync/sessionState';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
@@ -144,7 +145,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         peerOnline: boot?.peerOnline ?? null,
         conflicts: await openConflictCount(db).catch(() => 0),
         duplicates: (await openDuplicates(db).catch(() => [])).length,
-        reconcileNeeded: false,
+        reconcileNeeded: !!boot?.reconciling,
+        peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
       };
     },
     heal: async (actions) => {
@@ -174,6 +176,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     await validateQueueSession().catch(() => undefined);
     await ensureLinked(db).catch(() => null);   // a Google session that just arrived stores the shop id here
     if (!watch?.running()) void startWatch().catch(() => undefined);
+    const boot = await bootstrapStatus(db, 'android').catch(() => null);
+    const signed = hasQueueSession();
     res.json({ success: true, data: {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       // rows held because the row they point at has not arrived yet: they apply by themselves, nothing to answer
@@ -183,9 +187,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listener: listener?.health() ?? watch?.health() ?? null,
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
-      signedIn: hasQueueSession(),
+      signedIn: signed,
+      sessionActionNeeded: sessionActionNeeded({ signedIn: signed, bootstrapState: boot?.state, peerOnline: boot?.peerOnline, reconciling: boot?.reconciling }),
       // pairing/bootstrap state and progress, so the card can show the read-only transfer and when it lifts
-      bootstrap: await bootstrapStatus(db, 'android').catch(() => null),
+      bootstrap: boot,
       // values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log
       review: await reviewCount(db).catch(() => 0),
       // «اتشال N نسخة مكررة»: what the silent cleanup removed on this device, so the answer exists if he ever asks. It is a

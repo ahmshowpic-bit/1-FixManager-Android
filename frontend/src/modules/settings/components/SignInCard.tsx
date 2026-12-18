@@ -21,7 +21,7 @@ export function SignInCard() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const status = useQuery({ queryKey: ['sync', 'status'] as const, queryFn: syncApi.status });
-  const linked = status.data ? status.data.signedIn === true : null;
+  const linked = status.data ? status.data.signedIn === true || status.data.sessionActionNeeded === false : null;
 
   const refresh = (): void => { void qc.invalidateQueries({ queryKey: ['sync', 'status'] }); };
 

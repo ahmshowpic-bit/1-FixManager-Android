@@ -50,6 +50,7 @@
     "051_ledger_dedupe_window.sql",
     "052_sync_waiting.sql",
     "053_sync_protocol2.sql",
-    "054_quick_request.sql"
+    "054_quick_request.sql",
+    "055_change_ack.sql"
   ]
 }
