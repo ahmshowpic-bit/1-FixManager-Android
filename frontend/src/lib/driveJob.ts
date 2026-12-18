@@ -9,14 +9,14 @@ import { backupDayOf } from '../../../shared/backupCoordination';
 
 /**
  * A Drive backup runs as a background job: the dialog closes at once, a small bar shows the progress, and the result
- * (success or the reason it failed) stays visible until dismissed. The encrypted file is first made on the phone and only then uploaded;
+ * Routine background work is silent; only a failure (or a manual backup's result) surfaces. The encrypted file is first made on the phone and only then uploaded;
  * the old Drive copies are removed by the native side only AFTER the new upload is verified, so an interrupted upload never costs an older backup.
  * If the app is killed while uploading, the half-sent upload is simply repeated from the start on the next open (the file on the phone is kept until then).
  */
 export type DriveJobState =
   | { phase: 'idle' }
-  | { phase: 'creating' }
-  | { phase: 'uploading'; percent: number; sent?: number; total?: number }
+  | { phase: 'creating'; auto?: boolean }
+  | { phase: 'uploading'; percent: number; sent?: number; total?: number; auto?: boolean }
   | { phase: 'error'; message: string };
 
 const PENDING_KEY = 'fm-drive-pending';
@@ -46,17 +46,17 @@ async function applyRetention(keepName: string): Promise<void> {
 }
 
 async function upload(name: string, startedAt: number, onDone: () => void, opts: DriveJobOptions): Promise<void> {
-  set({ phase: 'uploading', percent: 0 });
+  set({ phase: 'uploading', percent: 0, auto: !!opts.auto });
   writePending(name);
   const gate = failNoticeAllowed(loadAuto(), Date.now(), !!opts.auto);
-  const sub = await DriveBackup.addListener('progress', (p) => { if (p.name === name) set({ phase: 'uploading', percent: Math.max(0, Math.min(100, Math.round(p.percent))), sent: p.sent, total: p.total }); }).catch(() => null);
+  const sub = await DriveBackup.addListener('progress', (p) => { if (p.name === name) set({ phase: 'uploading', percent: Math.max(0, Math.min(100, Math.round(p.percent))), sent: p.sent, total: p.total, auto: !!opts.auto }); }).catch(() => null);
   try {
     await DriveBackup.backup({ name, notifyFail: gate.allowed });
     writePending(null);
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
-    set({ phase: 'idle' });                               // the dark toast is the one success notice (no banner)
-    toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
+    set({ phase: 'idle' });                               // background success is silent; manual backup reports back
+    if (!opts.auto) toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);
     if (opts.auto) await settingsApi.remove(name).catch(() => undefined);   // the Drive copy is the backup
     onDone();
@@ -72,7 +72,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
 /** Makes the encrypted copy on the phone, then uploads it. Returns at once; never throws. A short foreground service keeps Android from freezing the app meanwhile. */
 export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJobOptions = {}): boolean {
   if (driveJobBusy()) { if (!opts.auto) toast('يوجد رفع نسخة احتياطية جارٍ بالفعل.'); return false; }
-  set({ phase: 'creating' });
+  set({ phase: 'creating', auto: !!opts.auto });
   void (async () => {
     const startedAt = Date.now();
     await DriveBackup.keepAlive?.().catch(() => undefined);
@@ -107,13 +107,11 @@ export async function resumeDriveBackup(onDone: () => void): Promise<void> {
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
-    set({ phase: 'idle' });
-    toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
+    set({ phase: 'idle' }); // resumed background backup finishes silently
     await applyRetention(name);
     onDone();
     return;
   }
   await DriveBackup.clearNotification?.().catch(() => undefined);
-  toast('جارٍ استكمال رفع النسخة الاحتياطية.');;
-  await upload(name, Date.now(), onDone, {});
+  await upload(name, Date.now(), onDone, { auto: true });
 }

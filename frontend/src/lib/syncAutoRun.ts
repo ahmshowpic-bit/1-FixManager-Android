@@ -3,6 +3,7 @@ import { customerError } from '@/lib/customerMessage';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { restoreQueueSession } from './firebaseAuth';
 import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
+import { shouldShowSyncNotification } from './syncActivity';
 
 /**
  * The one moment the phone talks to the computer: when the app opens. He chose that, so there is no button and no run
@@ -40,32 +41,60 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
 }
 
 let watching = false;
+// Starts true so a notification left by an older build is dismissed on first check.
+let notificationShown = true;
+let notificationKey = '';
+
+async function hideSyncNotification(): Promise<void> {
+  if (!notificationShown) return;
+  notificationShown = false;
+  notificationKey = '';
+  await syncBackgroundStop();
+}
+
 /**
- * Sync continues in the background (owner direction): backgrounding never stops the watch;
- * while a pairing/first transfer is in flight a foreground-service notification shows its
- * progress and keeps the process alive, and it is released the moment the transfer verifies
- * (or there is nothing in flight). Read-only until verified is unchanged.
+ * Sync continues in the background (owner direction), but its notification is
+ * shown only while the app is backgrounded AND an exchange is actually
+ * running. Foreground, waiting for an offline computer, and finished sync
+ * all dismiss it at once; the computer is offline most of the time, so no
+ * persistent waiting notification ever sits in the shade.
  */
 export function watchWithTheApp(): void {
   if (watching || typeof document === 'undefined') return;
   watching = true;
   const sync = (on: boolean): void => { void syncApi.watch(on).catch(() => undefined); };
-  document.addEventListener('visibilitychange', () => { sync(true); void updateBackgroundService(); });
+  document.addEventListener('visibilitychange', () => {
+    sync(true);
+    if (document.visibilityState !== 'hidden') void hideSyncNotification();
+    else void updateBackgroundService();
+  });
   sync(true);
   void updateBackgroundService();
-  setInterval(() => { void updateBackgroundService(); }, 5000);
+  setInterval(() => { void updateBackgroundService(); }, 2000);
 }
 
 async function updateBackgroundService(): Promise<void> {
+  if (document.visibilityState !== 'hidden') { await hideSyncNotification(); return; }
   try {
     const status = await syncApi.status();
+    if (!shouldShowSyncNotification(status, document.visibilityState)) {
+      await hideSyncNotification();
+      return;
+    }
     const boot = status.bootstrap;
-    const inFlight = !!boot && ['pairing', 'bootstrapping', 'verifying'].includes(boot.state);
-    if (!inFlight || !status.signedIn) { await syncBackgroundStop(); return; }
-    const pct = boot.chunksTotal > 0 ? Math.round((boot.chunksDone / boot.chunksTotal) * 100) : -1;
+    const pct = boot && boot.chunksTotal > 0
+      ? Math.min(100, Math.round((boot.chunksDone / boot.chunksTotal) * 100))
+      : -1;
+    const title = boot?.state === 'bootstrapping' || boot?.state === 'verifying'
+      ? 'جارٍ نقل بيانات المحل من الكمبيوتر'
+      : 'جارٍ المزامنة مع الكمبيوتر';
     const text = pct >= 0
-      ? `اكتمل ${pct}٪ من النقل الأول، ويستكمل في الخلفية. يمكنك متابعة عملك.`
-      : 'يستكمل النقل في الخلفية، ويمكنك متابعة عملك.';
-    await syncBackgroundStart(pct, text);
+      ? `اكتمل ${pct}٪، وتستكمل المزامنة في الخلفية.`
+      : 'تستكمل المزامنة في الخلفية.';
+    const key = `${title}|${pct}|${text}`;
+    if (notificationShown && key === notificationKey) return;
+    notificationShown = true;
+    notificationKey = key;
+    await syncBackgroundStart(pct, text, title);
   } catch { /* the next poll retries; never break the app for the notification */ }
 }

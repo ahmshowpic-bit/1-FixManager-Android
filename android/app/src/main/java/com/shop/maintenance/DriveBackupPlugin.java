@@ -455,7 +455,7 @@ public class DriveBackupPlugin extends Plugin {
  @PluginMethod public void syncKeepAlive(PluginCall call){
   JSObject r=new JSObject();
   try{android.content.Intent i=new android.content.Intent(getContext(),SyncKeepAliveService.class);
-   i.putExtra("progress",call.getInt("progress",-1));i.putExtra("text",call.getString("text",""));
+   i.putExtra("progress",call.getInt("progress",-1));i.putExtra("text",call.getString("text",""));i.putExtra("title",call.getString("title",""));
    androidx.core.content.ContextCompat.startForegroundService(getContext(),i);r.put("started",true);}
   catch(Exception e){r.put("started",false);}
   call.resolve(r);

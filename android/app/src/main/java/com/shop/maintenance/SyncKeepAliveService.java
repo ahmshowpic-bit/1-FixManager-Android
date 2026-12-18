@@ -24,10 +24,11 @@ public class SyncKeepAliveService extends Service {
    if(Build.VERSION.SDK_INT>=26){NotificationManager m=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);if(m.getNotificationChannel(CH)==null)m.createNotificationChannel(new NotificationChannel(CH,"المزامنة مع الكمبيوتر",NotificationManager.IMPORTANCE_LOW));}
    int pct = intent != null ? intent.getIntExtra("progress", -1) : -1;
    String text = intent != null ? intent.getStringExtra("text") : null;
+   String title = intent != null ? intent.getStringExtra("title") : null;
    NotificationCompat.Builder b = new NotificationCompat.Builder(this,CH)
      .setSmallIcon(R.drawable.ic_notification)
-     .setContentTitle("جارٍ نقل بيانات المحل من الكمبيوتر")
-     .setContentText(text != null && !text.isEmpty() ? text : "يستكمل النقل في الخلفية، ويمكنك متابعة عملك.")
+     .setContentTitle(title != null && !title.isEmpty() ? title : "جارٍ المزامنة مع الكمبيوتر")
+     .setContentText(text != null && !text.isEmpty() ? text : "تستكمل المزامنة في الخلفية.")
      .setOngoing(true).setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE);
    if(pct >= 0) b.setProgress(100, Math.min(100, pct), false);
    Notification n = b.build();

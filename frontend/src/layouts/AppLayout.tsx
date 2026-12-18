@@ -9,6 +9,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { reportsApi } from '@/api/reports';
 import { syncApi } from '@/api/sync';
 import { runSyncOnOpen } from '@/lib/syncAutoRun';
+import { shouldShowBootstrapBanner } from '@/lib/syncActivity';
 import { primeFirebaseConfig } from '@/lib/firebaseConfigBoot';
 import { ApiError } from '@/api/client';
 import { OnboardingFlow } from '@/modules/onboarding/components/OnboardingFlow';
@@ -88,15 +89,15 @@ function StartupBlocked({ error, onRetry, retrying }: { error: unknown; onRetry:
 }
 
 
-/** Incomplete first transfer must never look like normal data: a clear banner on every
- *  screen until the snapshot verifies; the guard already keeps the phone read-only. */
+/** An actively progressing incomplete transfer gets a clear banner; waiting for an
+ *  offline computer is silent (no banner) and resumes by itself when it returns. */
 function BootstrapPendingBanner() {
   const status = useQuery({
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
     enabled: isPhoneBuild(), refetchInterval: 2_000,
   });
   const b = status.data?.bootstrap;
-  if (!b || !['pairing', 'bootstrapping', 'verifying', 'verify-failed', 'fenced'].includes(b.state)) return null;
+  if (!b || !shouldShowBootstrapBanner(b)) return null;
   const pct = b.chunksTotal > 0 ? Math.min(100, Math.round((b.chunksDone / b.chunksTotal) * 100)) : null;
   const stage = /^(applying|verifying):(\d+)\/(\d+)$/.exec(b.detail ?? '');
   const stageText = b.state === 'verifying'
@@ -104,15 +105,6 @@ function BootstrapPendingBanner() {
       ? `جارٍ تطبيق البيانات دفعة واحدة: ${Number(stage[2]).toLocaleString('ar-EG')} من ${Number(stage[3]).toLocaleString('ar-EG')} سجل…`
       : 'جارٍ التحقق من البيانات سجلًا بسجل…'
     : null;
-  // Computer closed: paused, no spinner pretending a transfer is running.
-  if (b.transferPaused) {
-    return (
-      <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
-        <p className="text-sm font-bold text-warning">النقل الأول في الانتظار — الكمبيوتر غير متصل{pct !== null ? ` — اكتمل ${pct}%` : ''}</p>
-        <p className="mt-1 text-xs leading-6 text-muted">البيانات المعروضة غير مكتملة، والهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي إجراء.</p>
-      </div>
-    );
-  }
   return (
     <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
       <p className="flex items-center gap-2 text-sm font-bold text-warning"><span className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-warning/40 border-t-warning" aria-hidden="true" />النقل الأول من الكمبيوتر لم يكتمل بعد{stageText ? ` — ${stageText}` : pct !== null ? ` — اكتمل ${pct}%` : ''}</p>

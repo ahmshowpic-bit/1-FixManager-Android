@@ -12,6 +12,8 @@ export function DriveJobBar() {
   useEffect(() => { void resumeDriveBackup(() => { void qc.invalidateQueries({ queryKey: ['drive-backup'] }); }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   // Drive is backup only: a computer backup is never pulled or applied automatically (protocol 2 sync is Firestore).
   if (job.phase === 'idle') return null;
+  // Automatic background backup is silent; manual progress and errors surface.
+  if ((job.phase === 'creating' || job.phase === 'uploading') && job.auto) return null;
   const busy = job.phase === 'creating' || job.phase === 'uploading';
   const pct = job.phase === 'uploading' ? job.percent : null;
   return (
