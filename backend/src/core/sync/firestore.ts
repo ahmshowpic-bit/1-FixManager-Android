@@ -383,7 +383,13 @@ export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<
         await noteAuthorisationCleared(db);
         return summary({ state: 'pairing', detail: 'awaiting-approval' });
       }
-      if (control.phoneState === 'bootstrapping' && control.generation !== here.generation) {
+      if (control.generation < here.generation) {
+        // Local state is from a generation the computer no longer authorises: stale, never apply it.
+        await clearTransferProgress(db);
+        await noteAuthorisationCleared(db);
+        return summary({ state: 'pairing', detail: 'awaiting-approval' });
+      }
+      if ((control.phoneState === 'bootstrapping' || control.phoneState === 'verified') && control.generation !== here.generation) {
         await clearTransferProgress(db);
         await db.run('UPDATE sync_state SET instance = ? WHERE id = 1', control.phoneInstance).catch(() => undefined);
         await db.run(`UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = NULL,

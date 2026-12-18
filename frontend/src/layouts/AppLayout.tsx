@@ -3,10 +3,11 @@ import { StartupSplash } from '@/components/StartupSplash';
 import { DialogShell } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { reportsApi } from '@/api/reports';
+import { syncApi } from '@/api/sync';
 import { runSyncOnOpen } from '@/lib/syncAutoRun';
 import { primeFirebaseConfig } from '@/lib/firebaseConfigBoot';
 import { ApiError } from '@/api/client';
@@ -82,6 +83,25 @@ function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => voi
   );
 }
 
+
+/** Incomplete first transfer must never look like normal data: a clear banner on every
+ *  screen until the snapshot verifies; the guard already keeps the phone read-only. */
+function BootstrapPendingBanner() {
+  const status = useQuery({
+    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
+    enabled: isPhoneBuild(), refetchInterval: 5_000,
+  });
+  const b = status.data?.bootstrap;
+  if (!b || !['pairing', 'bootstrapping', 'verifying', 'verify-failed', 'fenced'].includes(b.state)) return null;
+  const pct = b.chunksTotal > 0 ? Math.min(100, Math.round((b.chunksDone / b.chunksTotal) * 100)) : null;
+  return (
+    <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
+      <p className="text-sm font-bold text-warning">النقل الأول من الكمبيوتر لم يكتمل بعد{pct !== null ? ` — اكتمل ${pct}%` : ''}</p>
+      <p className="mt-1 text-xs leading-6 text-muted">البيانات المعروضة غير مكتملة، والهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه. اترك الجهازين مفتوحين، وسيكتمل كل شيء تلقائيًا دون أي إجراء.</p>
+    </div>
+  );
+}
+
 export function AppLayout() {
   const shop = useSettings();
   // Only when the app opens straight into the shell (no PIN): the lock screen has its own screen and must not wait.
@@ -149,7 +169,7 @@ export function AppLayout() {
     <QuickActionsProvider>
     <div className="relative flex h-full">
       <Sidebar nav={nav} pathname={pathname} shopName={shopName} modeLabel={modeLabel} current={current} pinEnabled={pinEnabled} onLock={requestLock} />
-      <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><CacheFreshness /><Outlet /></main>
+      <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><BootstrapPendingBanner /><CacheFreshness /><Outlet /></main>
       {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       <AlertsBell onOpen={() => setAlertsOpen(true)} />

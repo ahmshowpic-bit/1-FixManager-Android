@@ -122,7 +122,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
   }
   if (!force && Date.now() - lastValidatedAt < 30_000) return hasQueueSession();
   try {
-    const token = await user.getIdToken();
+    const token = await user.getIdToken(force); // pairing forces a real refresh: an expired token heals itself
     lastValidatedAt = Date.now();
     if (token !== idToken && liveClient) {
       liveClient.useToken(token, user.uid);
