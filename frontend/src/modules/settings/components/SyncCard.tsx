@@ -108,7 +108,7 @@ export function SyncCard() {
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
     refetchInterval: (query) => {
       const state = query.state.data?.bootstrap?.state;
-      return state && ['pairing', 'bootstrapping', 'verifying'].includes(state) ? 2_000 : 10_000;
+      return query.state.data?.bootstrap?.reconciling || (state && ['pairing', 'bootstrapping', 'verifying'].includes(state)) ? 2_000 : 10_000;
     },
   });
   // What this screen last knew about the link. A status request that is still loading, or that failed, must never turn a
@@ -356,6 +356,11 @@ export function SyncCard() {
         text: 'النقل الأول متوقف مؤقتًا لأن الكمبيوتر غير متصل. افتح البرنامج على الكمبيوتر وسيستكمل النقل تلقائيًا من حيث توقف، دون أي خطوة أخرى. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه.',
       };
     }
+    if (boot.reconciling) return {
+      step: 'جارٍ مطابقة البيانات…',
+      progress: boot.state === 'bootstrapping' && boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
+      text: 'وُجد اختلاف بين بيانات الجهازين، وتتم مطابقته تلقائيًا على بيانات الكمبيوتر. أبقِ الجهازين مفتوحين حتى تنتهي المطابقة.',
+    };
     switch (boot.state) {
       case 'verified': return { text: 'الهاتف مرتبط بالكمبيوتر، والبيانات مؤكدة على الجهازين.' };
       case 'pairing': return boot.detail === 'pairing-rejected'

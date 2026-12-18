@@ -58,6 +58,8 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** transfer waiting on the offline computer: paused, resumes by itself when it reopens */
   transferPaused?: boolean;
+  reconciling?: boolean;
+  reconcileState?: string | null;
   backup?: BackupCoordinationState;
 }
 /** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */

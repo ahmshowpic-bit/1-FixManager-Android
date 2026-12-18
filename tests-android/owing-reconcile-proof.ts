@@ -8,6 +8,7 @@ import { makeWorld, claim, count, checker, pairAndBootstrap, type Device } from 
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { owingCustomers } from '../backend/src/core/sync/compare';
 import { decideReconcile } from '../backend/src/core/sync/reconcile';
+import { bootstrapStatus } from '../backend/src/core/sync/protocol';
 
 const { check, done } = checker();
 const exchange = async (pc: Device, phone: Device) => {
@@ -76,13 +77,26 @@ check('residue reproduces live mismatch', pcOwing.length === 1 && phoneOwing.len
   `pc=${pcOwing.length}/${total(pcOwing)} phone=${phoneOwing.length}/${total(phoneOwing)}`);
 check('decide: mismatch+settled reconciles', decideReconcile({ verified: true, peerOnline: true, mine: 'a', peer: 'b', ownPending: 0, peerPending: 0, lastAttemptAt: null, nowMs: Date.now() }));
 check('decide: pending change defers', !decideReconcile({ verified: true, peerOnline: true, mine: 'a', peer: 'b', ownPending: 0, peerPending: 1, lastAttemptAt: null, nowMs: Date.now() }));
-check('decide: cooldown defers', !decideReconcile({ verified: true, peerOnline: true, mine: 'a', peer: 'b', ownPending: 0, peerPending: 0, lastAttemptAt: new Date().toISOString(), nowMs: Date.now() }));
-// heartbeats carry the digest; clear cadence stamps so proof ticks publish/read at once
-for (let i = 0; i < 6; i++) {
-  await pc.db.run("DELETE FROM settings WHERE key IN ('sync_presence_own_at','sync_presence_peer_read_at')");
-  await phone.db.run("DELETE FROM settings WHERE key IN ('sync_presence_own_at','sync_presence_peer_read_at')");
+check('decide: cooldown defers same pair', !decideReconcile({ verified: true, peerOnline: true, mine: 'a', peer: 'b', ownPending: 0, peerPending: 0, lastAttemptAt: new Date().toISOString(), nowMs: Date.now(), lastPair: 'a|b', pair: 'a|b' }));
+check('decide: new digest pair bypasses cooldown', decideReconcile({ verified: true, peerOnline: true, mine: 'a', peer: 'c', ownPending: 0, peerPending: 0, lastAttemptAt: new Date().toISOString(), nowMs: Date.now(), lastPair: 'a|b', pair: 'a|c' }));
+// Live-like: no cadence stamps deleted. Phone heartbeat is 16s old (one
+// presence cycle), PC peer-read stamp is fresh (would normally block the
+// read), and the PC tick also sends a real edit — reconcile must still
+// start on that cycle and be visible, not wait for a silent settled tick.
+await phone.db.run("UPDATE settings SET value = ? WHERE key = 'sync_presence_own_at'", new Date(Date.now() - 16_000).toISOString());
+await pc.db.run("INSERT INTO settings (key, value) VALUES ('sync_presence_peer_read_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new Date().toISOString());
+await pc.db.run("UPDATE customers SET name = 'مشترك محدث' WHERE id = 1");
+let sawReconciling = false;
+let cyclesToMatch = -1;
+for (let i = 0; i < 8; i++) {
   await exchange(pc, phone);
+  const st = await bootstrapStatus(pc.db, 'pc');
+  if (st.reconciling || st.detail === 'owing-reconcile' || st.state === 'bootstrapping') sawReconciling = true;
+  const rows = await owing(phone);
+  if (rows.length === 1 && total(rows) === 20000) { cyclesToMatch = i + 1; break; }
 }
+check('reconcile visible while running (no silent wait)', sawReconciling);
+check('reconcile completes within two presence cycles', cyclesToMatch > 0 && cyclesToMatch <= 2, `cycles=${cyclesToMatch}`);
 pcOwing = await owing(pc); phoneOwing = await owing(phone);
 check('automatic reconcile: totals match, residue gone', pcOwing.length === 1 && phoneOwing.length === 1 && total(pcOwing) === 20000 && total(phoneOwing) === 20000,
   `pc=${pcOwing.length}/${total(pcOwing)} phone=${phoneOwing.length}/${total(phoneOwing)}`);
