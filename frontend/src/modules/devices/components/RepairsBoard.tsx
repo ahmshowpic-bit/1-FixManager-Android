@@ -17,8 +17,8 @@ const HISTORY_LIMIT = 10;      // the delivered column starts as a recent-histor
 const MORE_STEP = 20;          // …and «عرض المزيد» reveals older ones
 const MAX_LIMIT = 200;         // the server's page-size ceiling
 const EMPTY: Record<RepairStatus, string> = {
-  in_repair: 'مفيش أجهزة تحت الصيانة دلوقتي ✨',
-  ready: 'مفيش أجهزة مستنية عملاءها',
+  in_repair: 'لا توجد أجهزة تحت الصيانة الآن.',
+  ready: 'لا توجد أجهزة في انتظار عملائها.',
   delivered: 'لا توجد عمليات تسليم بعد',
 };
 

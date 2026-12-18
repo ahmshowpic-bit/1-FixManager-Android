@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { customerError } from '@/lib/customerMessage';
 import { toast } from 'sonner';
 import { CloudDownload, CloudUpload, DatabaseBackup, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -74,12 +75,11 @@ export function BackupActionsCard() {
         saveOut: (created) => settingsApi.download(created.name),
       });
       if (!result.made) {
-        if (result.reason === 'failed') toast.error(`تعذّر عمل النسخة. ${result.error?.message ?? ''}`);
+        if (result.reason === 'failed') toast.error(customerError(result.error, 'تعذّر إنشاء النسخة الاحتياطية. حاول مرة أخرى.'));
         return;
       }
-      toast.success('تم عمل نسخة احتياطية.');
       setSavedName(result.saved ? result.name : null);
-      if (result.saved) toast.success('النسخة اتحفظت في الملفات كمان.');
+      toast.success(result.saved ? 'تم إنشاء النسخة الاحتياطية وحفظها في الملفات.' : 'تم إنشاء النسخة الاحتياطية.');
     } finally { setBusy(null); }
     });
   };
@@ -90,12 +90,12 @@ export function BackupActionsCard() {
     try {
       const list = await settingsApi.backups();
       const newest = [...list].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))[0];
-      if (!newest) { toast.error('مفيش نسخة احتياطية على الجهاز ترجع لها.'); return; }
+      if (!newest) { toast.error('لا توجد نسخة احتياطية على هذا الجهاز لاستعادتها.'); return; }
       await settingsApi.restore(newest.name, pin.trim());
-      toast.success('تم الاسترجاع. بنفتح البرنامج تاني…');
+      toast.success('تمت الاستعادة. سيُعاد فتح التطبيق الآن.');
       setTimeout(() => window.location.reload(), 800);
     } catch (e) {
-      toast.error(`تعذّر الاسترجاع. ${(e as Error)?.message ?? ''}`);
+      toast.error(customerError(e, 'تعذّرت الاستعادة. حاول مرة أخرى.'));
     } finally { setBusy(null); }
     });
   };
@@ -109,7 +109,7 @@ export function BackupActionsCard() {
     const pin = (await storedPin()) ?? (await askForPin());
     if (!pin) return;
     if (!(await storedPin())) { await SecretStore.set(pin); clearBackupPinNeeded(); }
-    if (startDriveBackup(pin, () => undefined)) toast.success('بنرفع نسخة على Drive دلوقتي.');
+    startDriveBackup(pin, () => undefined);   // the progress bar is the notice; a toast here duplicated it
   };
 
   const listDrive = async (): Promise<void> => {
@@ -120,9 +120,9 @@ export function BackupActionsCard() {
           .sort((a, b) => (a.createdTime < b.createdTime ? 1 : -1))
           .slice(0, 5);
         setDriveFiles(files);
-        if (!files.length) toast.error('مفيش نسخ على Drive ترجع لها.');
+        if (!files.length) toast.error('لا توجد نسخ احتياطية في Drive لاستعادتها.');
       } catch (e) {
-        toast.error(`تعذّر الوصول لنسخ Drive. ${(e as Error)?.message ?? ''}`);
+        toast.error(customerError(e, 'تعذّر الوصول إلى نسخ Drive الاحتياطية.'));
       } finally { setBusy(null); }
     });
   };
@@ -144,13 +144,13 @@ export function BackupActionsCard() {
           name = (await settingsApi.importFile(new File([bytes as BlobPart], drivePick.localName))).name;
         } catch {
           const local = await settingsApi.backups();
-          if (!local.some((b) => b.name === name)) throw new Error('تعذّر تنزيل النسخة على الجهاز.');
+          if (!local.some((b) => b.name === name)) throw new Error('تعذّر تنزيل النسخة الاحتياطية إلى الجهاز.');
         }
         await settingsApi.restore(name, password);
-        toast.success('تم الاسترجاع من Drive. بنفتح البرنامج تاني…');
+        toast.success('تمت الاستعادة من Drive. سيُعاد فتح التطبيق الآن.');
         setTimeout(() => window.location.reload(), 800);
       } catch (e) {
-        toast.error(`تعذّر الاسترجاع من Drive. ${(e as Error)?.message ?? ''}`);
+        toast.error(customerError(e, 'تعذّرت الاستعادة من Drive. حاول مرة أخرى.'));
       } finally { setBusy(null); }
     });
   };
@@ -159,11 +159,11 @@ export function BackupActionsCard() {
     <Card className="p-4">
       <h2 className="text-lg font-bold">النسخة الاحتياطية</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
-        النسخة بتتاخد لوحدها كل يوم لما يكون فيه جديد، وبتاخد مكان اللي قبلها. لو عايز نسخة دلوقتي، أو ترجّع اللي موجودة، الاتنين هنا.
+        تُحفظ نسخة تلقائيًا كل يوم عند وجود تغييرات، وتحل محل النسخة السابقة. يمكنك إنشاء نسخة الآن أو استعادة النسخة الموجودة من هنا.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" disabled={busy !== null} onClick={() => void take()}>
-          <DatabaseBackup size={16} aria-hidden="true" />اعمل نسخة
+          <DatabaseBackup size={16} aria-hidden="true" />إنشاء نسخة
         </Button>
         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => { setAsking('restore'); setPin(''); }}>
           <RotateCcw size={16} aria-hidden="true" />استعادة
@@ -171,13 +171,13 @@ export function BackupActionsCard() {
       </div>
       {driveOn ? (
         <div className="mt-3 border-t border-border pt-3">
-          <p className="text-xs leading-6 text-muted">Drive مربوط: النسخة اليومية بتترفع لوحدها لما يكون فيه جديد. ولو عايز واحدة دلوقتي، أو ترجّع نسخة من Drive بإيدك، الاتنين هنا.</p>
+          <p className="text-xs leading-6 text-muted">Drive مرتبط: تُرفع النسخة اليومية تلقائيًا عند وجود تغييرات. يمكنك رفع نسخة الآن أو استعادة نسخة من Drive يدويًا من هنا.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void driveTake()}>
-              <CloudUpload size={16} aria-hidden="true" />نسخة على Drive دلوقتي
+              <CloudUpload size={16} aria-hidden="true" />رفع نسخة إلى Drive الآن
             </Button>
             <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void listDrive()}>
-              <CloudDownload size={16} aria-hidden="true" />استرجاع من Drive
+              <CloudDownload size={16} aria-hidden="true" />استعادة من Drive
             </Button>
           </div>
           {driveFiles?.length ? (
@@ -185,11 +185,11 @@ export function BackupActionsCard() {
               {driveFiles.map((f) => (
                 <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border p-3 text-xs leading-6">
                   <span className="min-w-0 flex-1">
-                    {f.platform === 'pc' ? 'نسخة الكومبيوتر' : 'نسخة الموبايل'} · {formatDateTime(f.createdTime)}
+                    {f.platform === 'pc' ? 'نسخة الكمبيوتر' : 'نسخة الهاتف'} · {formatDateTime(f.createdTime)}
                   </span>
                   <Button size="sm" variant="outline" disabled={busy !== null}
                     onClick={() => { setDrivePick(f); setAsking('drive-restore'); setPin(''); }}>
-                    استرجع دي
+                    استعادة هذه النسخة
                   </Button>
                 </li>
               ))}
@@ -199,17 +199,17 @@ export function BackupActionsCard() {
       ) : null}
       {savedName ? (
         <p className="mt-2 text-xs leading-6 text-muted">
-          آخر نسخة حفظتها في الملفات: <span dir="ltr">{savedName}</span> — تلاقيها من تطبيق «الملفات» على الموبايل.
+          آخر نسخة محفوظة في الملفات: <span dir="ltr">{savedName}</span> — تجدها في تطبيق «الملفات» على الهاتف.
         </p>
       ) : null}
       {asking ? (
         <div className="mt-3 rounded-xl border border-border p-3">
           <p className="text-xs leading-6 text-muted">
             {asking === 'backup'
-              ? 'اختار ٤ أرقام تحمي بيهم النسخ (هنسألك عليهم عند الاستعادة).'
+              ? 'اختر ٤ أرقام لحماية النسخ الاحتياطية. ستُطلب عند الاستعادة.'
               : asking === 'drive-restore'
-                ? 'اكتب الرقم أو كلمة المرور اللي النسخة دي اتعملت بيهم. هناخد نسخة أمان من اللي عندك دلوقتي الأول.'
-                : 'اكتب الـ ٤ أرقام اللي عملت بيهم النسخة.'}
+                ? 'أدخل الرقم أو كلمة المرور التي أُنشئت بها هذه النسخة. ستُحفظ أولًا نسخة أمان من بياناتك الحالية.'
+                : 'أدخل الأرقام الأربعة التي أُنشئت بها النسخة.'}
           </p>
           <input value={pin} onChange={(e) => setPin(asking === 'drive-restore' ? e.target.value : backupPinDigits(e.target.value))}
             inputMode={asking === 'drive-restore' ? 'text' : 'numeric'} maxLength={asking === 'drive-restore' ? 64 : 4}
@@ -217,7 +217,7 @@ export function BackupActionsCard() {
           <div className="mt-2 flex gap-2">
             <Button size="sm" disabled={asking === 'drive-restore' ? pin.trim().length < 4 : !isBackupPin(pin)}
               onClick={() => void (asking === 'backup' ? answer(pin) : asking === 'drive-restore' ? driveRestore() : restore())}>
-              {asking === 'backup' ? 'خد النسخة' : 'استرجع'}
+              {asking === 'backup' ? 'إنشاء النسخة' : 'استعادة'}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => (asking === 'backup' ? answer(null) : (setAsking(null), setPin('')))}>إلغاء</Button>
           </div>

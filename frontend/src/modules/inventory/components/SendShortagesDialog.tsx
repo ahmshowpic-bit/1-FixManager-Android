@@ -1,4 +1,5 @@
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { customerError } from '@/lib/customerMessage';
 import { requireShopIdentity } from '@shared/shopName';
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -60,20 +61,20 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
     try {
       const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '', address: settings.data?.shopAddress ?? '' };
       const groups = groupShortages(await fetchAllShortages(), cats.data ?? []);
-      if (groups.length === 0) { toast.success('مفيش نواقص في المخزون دلوقتي'); onOpenChange(false); return; }
+      if (groups.length === 0) { toast.success('لا توجد نواقص في المخزون الآن.'); onOpenChange(false); return; }
       const now = new Date();
       if (isAndroidApp()) {
-        if(mode==='share')toast('اختار التطبيق والمحادثة من قائمة المشاركة');
+        if(mode==='share')toast('اختر التطبيق والمحادثة من قائمة المشاركة.');
         const saved=await shareShortagesPdf(groups, shop, now,mode);if(mode==='save')toast(saved?'تم حفظ تقرير النواقص والتحقق منه':'تم إلغاء الحفظ');
         onOpenChange(false);
         return;
       }
       const r = await window.shopShell!.sendReportWhatsApp(buildShortagesHtml(groups, shop, now), shortagesFileName(now), number, shortagesWhatsAppText(groups, shop.name));
       try { if (typed) window.localStorage.setItem(PHONE_KEY, phone.trim()); } catch { /* remembering the number is a convenience only */ }
-      toast.success(r.copied ? 'الملف اتنسخ: افتح المحادثة واضغط Ctrl+V ثم إرسال' : 'اتحفظ الملف وفتحنا مكانه: اسحبه لمحادثة واتساب', { duration: 9000 });
+      toast.success(r.copied ? 'تم نسخ الملف. افتح المحادثة واضغط Ctrl+V ثم إرسال.' : 'تم حفظ الملف وفتح مكانه. اسحبه إلى محادثة واتساب.', { duration: 9000 });
       onOpenChange(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'تعذّر إرسال تقرير النواقص');
+      toast.error(customerError(e, 'تعذّر إرسال تقرير النواقص'));
     } finally { setBusy(false); }
   };
 
@@ -94,25 +95,25 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
       {isAndroidApp() ? (
         <div className="space-y-3">
           {text === null ? <p className="text-sm text-muted">جارٍ تجهيز التقرير…</p>
-            : text === '' ? <p className="text-sm text-muted">مفيش نواقص في المخزون دلوقتي</p>
+            : text === '' ? <p className="text-sm text-muted">لا توجد نواقص في المخزون الآن.</p>
             : <textarea readOnly aria-label="نص تقرير النواقص" data-shortages-text className="h-72 w-full rounded-lg border border-border bg-surface p-3 text-sm leading-6" value={text} />}
           <p className="text-xs text-muted">نص عادي جاهز للصق في واتساب: سطر لكل صنف بالكمية المطلوبة.</p>
         </div>
       ) : null}
       {isAndroidApp() ? null : (
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        {!isAndroidApp() && <Field label="رقم واتساب (اختياري)" htmlFor="sh-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="سيبه فاضي لو عايز تختار المحادثة بنفسك">
+        {!isAndroidApp() && <Field label="رقم واتساب (اختياري)" htmlFor="sh-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="اتركه فارغًا إذا أردت اختيار المحادثة بنفسك.">
           <Input id="sh-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>}
-        {PERSONAL_ANDROID&&!settings.data?.shopName.trim()&&<p role="alert" className="text-sm text-warning">اكتب اسم محلك في الإعدادات أولًا ليظهر على التقرير</p>}
+        {PERSONAL_ANDROID&&!settings.data?.shopName.trim()&&<p role="alert" className="text-sm text-warning">أدخل اسم محلك في الإعدادات أولًا ليظهر على التقرير.</p>}
         <ol className="list-decimal space-y-1 rounded-lg bg-info-soft px-6 py-3 text-sm text-info">
           {isAndroidApp() ? <>
             <li>بنجهّز التقرير كملف PDF حقيقي قابل للفتح.</li>
-            <li>اختار واتساب من قائمة المشاركة ثم المحادثة المطلوبة.</li>
+            <li>اختر واتساب من قائمة المشاركة ثم المحادثة المطلوبة.</li>
             <li>راجع الملف وأكمل الإرسال بنفسك؛ إغلاق المشاركة لا يؤكد إرساله.</li>
           </> : <><li>بنحفظ التقرير PDF في «المستندات ← تقارير FixManager».</li>
-          <li>بنفتح واتساب والرسالة جاهزة.</li>
-          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة عشان الملف يتضاف، وبعدين إرسال.</li></>}
+          <li>سيفتح واتساب والرسالة جاهزة.</li>
+          <li>اضغط <b dir="ltr">Ctrl+V</b> في المحادثة لإضافة الملف، ثم اضغط إرسال.</li></>}
         </ol>
       </form>)}
     </DialogShell>

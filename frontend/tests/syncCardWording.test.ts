@@ -12,7 +12,7 @@ describe('the wording on the sync card', () => {
   });
 
   it('shows a delete as a word, not a timestamp', () => {
-    expect(shownValue('deleted_at', '2026-12-15T19:17:00.210Z')).toBe('اتشال');
+    expect(shownValue('deleted_at', '2026-12-15T19:17:00.210Z')).toBe('محذوف');
     expect(shownValue('deleted_at', null)).toBe('موجود');
   });
 
@@ -22,11 +22,11 @@ describe('the wording on the sync card', () => {
     expect(shown).not.toContain('2026-12-15T');
   });
 
-  it('says «فاضي» for nothing, and Arabic for a boolean', () => {
-    expect(shownValue('notes', null)).toBe('فاضي');
-    expect(shownValue('notes', '')).toBe('فاضي');
-    expect(shownValue('is_quick', true)).toBe('آه');
-    expect(shownValue('is_quick', false)).toBe('لأ');
+  it('says «فارغ» for nothing, and Arabic for a boolean', () => {
+    expect(shownValue('notes', null)).toBe('فارغ');
+    expect(shownValue('notes', '')).toBe('فارغ');
+    expect(shownValue('is_quick', true)).toBe('نعم');
+    expect(shownValue('is_quick', false)).toBe('لا');
   });
 
   it('keeps money as money and a status as its name', () => {

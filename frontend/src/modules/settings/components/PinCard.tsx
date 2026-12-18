@@ -36,7 +36,7 @@ export function PinCard({ settings }: { settings: SettingsData }) {
   };
   const submitDisable = () => { if (!isPin(current)) return setErrors({ current: 'اكتب الرمز الحالي' }); setErrors({}); disable.mutate(undefined); };
 
-  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ، انسخه يدوياً'); };
+  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ. انسخه يدويًا.'); };
 
   return (
     <Card className="space-y-2.5 p-3">

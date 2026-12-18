@@ -1,6 +1,6 @@
 /**
  * The DV-0167 question on the phone, where the computer already delivered the repair: the card must NOT offer «احتفظ
- * بقيمة الموبايل», because that answer would undo a delivery that cannot be undone, and it must say why in one line.
+ * بقيمة الهاتف», because that answer would undo a delivery that cannot be undone, and it must say why in one line.
  * Real render at phone size, against the real dev API. Run from the repo root: node scripts-android/sync-delivered-ui.cjs
  */
 const { boot, chrome } = require('./lib/harness.cjs');
@@ -53,26 +53,26 @@ const CONFLICTS = [
     });
     await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' });
-    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكمبيوتر'), { timeout: 20000 });
     const text = () => page.evaluate(() => document.body.innerText);
     const buttons = () => page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent.trim()));
     const t = await text();
-    if (!t.includes('الكومبيوتر سلّم الفاتورة ومسجل الفلوس')) throw Error('the reason is not on the card');
+    if (!t.includes('سلّم الكمبيوتر الفاتورة وسجّل المبلغ')) throw Error('the reason is not on the card');
     // a customer question shows what differs, side by side
     if (!t.includes('01000000001') || !t.includes('01000000002')) throw Error('the customer phone values are not both shown');
     if (!t.includes('يفضل الاتصال بعد الظهر')) throw Error('the customer note is not shown');
-    if (!t.includes('على الموبايل:') || !t.includes('على الكومبيوتر:')) throw Error('the two sides are not labelled');
+    if (!t.includes('على الهاتف:') || !t.includes('على الكمبيوتر:')) throw Error('the two sides are not labelled');
     // a question with nothing to choose offers one way to close it, not two blind buttons
     if (!t.includes('مفيش فرق ظاهر بين الجهازين')) throw Error('the empty question does not say why');
     if ((await buttons()).filter((x) => x === 'خلاص').length !== 1) throw Error('«خلاص» is missing on the empty question');
     if (t.includes('مش بيترجع، فمفيش اختيار تاني هنا') === false) throw Error('the line does not say the delivery cannot be undone');
     const b = await buttons();
     // the ordinary customer question keeps both answers; the delivered repair offers only the safe one
-    if (b.filter((x) => x === 'احتفظ بقيمة الموبايل').length !== 1) throw Error(`«احتفظ بقيمة الموبايل» should appear once (the customer only), saw ${b.filter((x) => x === 'احتفظ بقيمة الموبايل').length}`);
-    if (b.filter((x) => x === 'خد قيمة الكومبيوتر').length !== 2) throw Error('«خد قيمة الكومبيوتر» is missing on one of them');
+    if (b.filter((x) => x === 'الاحتفاظ بقيمة الهاتف').length !== 1) throw Error(`«الاحتفاظ بقيمة الهاتف» should appear once (the customer only), saw ${b.filter((x) => x === 'الاحتفاظ بقيمة الهاتف').length}`);
+    if (b.filter((x) => x === 'استخدام قيمة الكمبيوتر').length !== 2) throw Error('«استخدام قيمة الكمبيوتر» is missing on one of them');
     if (!t.includes('تم التسليم') || !t.includes('تحت الصيانة')) throw Error('the two statuses are not shown in his words');
     if (t.includes('in_repair') || t.includes('delivered_at') || t.includes('2026-12-16T')) throw Error('a raw value reached the screen');
-    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكمبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-delivered-question-390.png' });
     // the customer question and the one with nothing to choose, in the same frame
     await page.evaluate(() => { const el = [...document.querySelectorAll('p')].find((x) => x.textContent.startsWith('عميل: محمد')); el?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });

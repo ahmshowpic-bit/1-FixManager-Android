@@ -1,6 +1,6 @@
 /**
- * «المزامنة مع الكومبيوتر» on the phone: the questions the merge filed when both devices changed the same row, shown
- * with both values, and «بعدين» leaving them where they are. Real render at phone size.
+ * «المزامنة مع الكمبيوتر» on the phone: the questions the merge filed when both devices changed the same row, shown
+ * with both values, and «لاحقًا» leaving them where they are. Real render at phone size.
  * Run from the repo root: node scripts-android/sync-ui.cjs
  */
 const fs = require('node:fs');
@@ -76,18 +76,18 @@ const CONFLICTS = [
     });
     await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' });
-    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكمبيوتر'), { timeout: 20000 });
     const text = () => page.evaluate(() => document.body.innerText);
     if (!(await text()).includes('حاجتين اتغيروا على الجهازين')) throw Error('the count is not in his words');
     if ((await text()).includes('زامن دلوقتي')) throw Error('the manual sync button is still there');
     // the wording moved on when the listener arrived: what matters is that the card still tells him changes arrive on their
     // own while the app is open (it used to say «كل مرة تفتح التطبيق»), not the exact old sentence
     if (!(await text()).includes('بتوصل لوحدها')) throw Error('the card does not say that changes arrive by themselves');
-    if (!(await text()).includes('على الموبايل:') || !(await text()).includes('على الكومبيوتر:')) throw Error('both values are not shown');
+    if (!(await text()).includes('على الهاتف:') || !(await text()).includes('على الكمبيوتر:')) throw Error('both values are not shown');
     if (!(await text()).includes('250 ج.م')) throw Error('money is not formatted');
     if ((await text()).includes('labor_cost') || (await text()).includes('device_code')) throw Error('a raw column name is shown');
     if (!(await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('the row is not named for him');
-    if (!(await text()).includes('الكومبيوتر شال')) throw Error('the delete notice is not shown');
+    if (!(await text()).includes('حذف من الكمبيوتر')) throw Error('the delete notice is not shown');
     if (!(await text()).includes('عميل: سيد')) throw Error('the deleted row is not named for him');
     if (!(await text()).includes('دفعات متكررة')) throw Error('the dropped payment is not shown');
     if (!(await text()).includes(`دفعة على جهاز: ${DROPPED[0].label}`)) throw Error('the dropped payment is not named for him');
@@ -103,22 +103,22 @@ const CONFLICTS = [
     if (!(await text()).includes('موجود')) throw Error('the live side of a delete is not shown as a word');
     // the "what moved lately" list: both directions, in the phone's words, with no raw table names
     if (!(await text()).includes('آخر اللي اتحرك بين الجهازين')) throw Error('the recent-changes list is missing');
-    if (!(await text()).includes('من الكومبيوتر')) throw Error('an arriving change is not named in his words');
+    if (!(await text()).includes('من الكمبيوتر')) throw Error('an arriving change is not named in his words');
     if (!(await text()).includes('للكومبيوتر')) throw Error('a change that left the phone is not named in his words');
     if (!(await text()).includes('جهاز في الإصلاح: DV-0001')) throw Error('the recent list does not name the row for him');
     if ((await text()).includes('repair_payments') || (await text()).includes('sync_recent')) throw Error('a raw table name reached the recent list');
-    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكمبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-conflicts-390.png' });
 
-    // «بعدين» leaves the question and moves on
-    const clickedLater = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'بعدين'); if (!b) return false; b.click(); return true; });
-    if (!clickedLater) throw Error('«بعدين» is missing');
+    // «لاحقًا» leaves the question and moves on
+    const clickedLater = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'لاحقًا'); if (!b) return false; b.click(); return true; });
+    if (!clickedLater) throw Error('«لاحقًا» is missing');
     await new Promise((r) => setTimeout(r, 200));
-    if (resolved.length) throw Error('«بعدين» answered the question instead of leaving it');
-    if ((await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('«بعدين» did not leave the card');
+    if (resolved.length) throw Error('«لاحقًا» answered the question instead of leaving it');
+    if ((await text()).includes('جهاز في الإصلاح: PC-0001')) throw Error('«لاحقًا» did not leave the card');
 
     // answering sends exactly one decision
-    const clickedKeep = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'احتفظ بقيمة الموبايل'); if (!b) return false; b.click(); return true; });
+    const clickedKeep = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'الاحتفاظ بقيمة الهاتف'); if (!b) return false; b.click(); return true; });
     if (!clickedKeep) throw Error('keep-mine is missing');
     await new Promise((r) => setTimeout(r, 300));
     if (resolved.length !== 1 || resolved[0].choice !== 'local' || resolved[0].id !== 2) throw Error('the decision sent is wrong: ' + JSON.stringify(resolved));
@@ -140,18 +140,18 @@ const CONFLICTS = [
     for (const width of [320, 360, 390]) {
       await page.setViewport({ width, height: 844, isMobile: true, hasTouch: true });
       await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
-      await page.reload({ waitUntil: 'networkidle0' });   // a hash change alone keeps the old state (and «بعدين»)
+      await page.reload({ waitUntil: 'networkidle0' });   // a hash change alone keeps the old state (and «لاحقًا»)
       const overflow = await page.evaluate(() => { const m = document.querySelector('main'); return m.scrollWidth > m.clientWidth + 2; });
       if (overflow) throw Error(`settings overflows at ${width}`);
       const order = await page.evaluate(() => {
         // the question card, not the dropped-payment note (both mention PC-0001)
-        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'بعدين'));
+        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'لاحقًا'));
         if (!card) return 'missing';
         return [...card.querySelectorAll('button')].map((b) => b.textContent.trim()).join(' | ');
       });
-      if (order !== 'احتفظ بقيمة الموبايل | خد قيمة الكومبيوتر | بعدين') throw Error(`buttons are out of order at ${width}: ${order}`);
+      if (order !== 'الاحتفاظ بقيمة الهاتف | استخدام قيمة الكمبيوتر | لاحقًا') throw Error(`buttons are out of order at ${width}: ${order}`);
       const tall = await page.evaluate(() => {
-        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'بعدين'));
+        const card = [...document.querySelectorAll('li')].find((li) => [...li.querySelectorAll('button')].some((b) => b.textContent.trim() === 'لاحقًا'));
         if (!card) return -1;
         return [...card.querySelectorAll('button')].some((b) => b.offsetHeight > 40);
       });
@@ -160,14 +160,14 @@ const CONFLICTS = [
     await page.setViewport({ width: 360, height: 844, isMobile: true, hasTouch: true });
     await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' });
-    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
-    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكمبيوتر'), { timeout: 20000 });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكمبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-conflicts-360.png' });
     await page.setViewport({ width: 320, height: 844, isMobile: true, hasTouch: true });
     await page.goto('http://127.0.0.1:5173/#/settings', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'networkidle0' });
-    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكومبيوتر'), { timeout: 20000 });
-    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكومبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
+    await page.waitForFunction(() => document.body.innerText.includes('المزامنة مع الكمبيوتر'), { timeout: 20000 });
+    await page.evaluate(() => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent.includes('المزامنة مع الكمبيوتر')); h?.scrollIntoView({ block: 'start' }); document.querySelectorAll('[data-sonner-toaster]').forEach((e) => e.remove()); });
     await page.screenshot({ path: 'shots/sync-conflicts-320.png' });
     // the "what moved lately" section on its own, at the phone's narrowest width
     const recentBox = await page.evaluate(() => {
@@ -180,6 +180,6 @@ const CONFLICTS = [
     if (!recentBox) throw Error('the recent-changes section could not be found to photograph');
     await page.screenshot({ path: 'shots/sync-recent-320.png', clip: recentBox });
     if (errors.length) throw Error('page errors: ' + errors.join(' | '));
-    console.log('PASS the questions are listed in his words with both values, «بعدين» leaves them, a decision sends once, no overflow at 320/360/390');
+    console.log('PASS the questions are listed in his words with both values, «لاحقًا» leaves them, a decision sends once, no overflow at 320/360/390');
   } finally { if (browser) await browser.close(); app?.stop(); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

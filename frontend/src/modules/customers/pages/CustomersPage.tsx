@@ -1,4 +1,5 @@
 import { PageLoader } from '@/components/PageLoader';
+import { ErrorState } from '@/components/ErrorState';
 import { MoneyValue } from '@/components/ui/money-value';
 import { PIN_LIMIT, type CustomerRow } from '@shared/types/parties';
 import { ChevronLeft, ChevronRight, Pin, Plus } from 'lucide-react';
@@ -69,7 +70,7 @@ export function CustomersPage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchInput aria-label="بحث في العملاء" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
-        {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
+        {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -85,12 +86,12 @@ export function CustomersPage() {
       </div>
 
       <Card className="overflow-hidden">
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل العملاء: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل العملاء." error={list.error} onRetry={() => void list.refetch()} />
           : list.isPending ? <PageLoader />
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد عملاء مطابقون' : 'لا يوجد عملاء بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية.' : 'يُضاف العملاء تلقائيًا مع أول عملية صيانة، أو اضغط «عميل جديد».'}</p>
             </div>
           ) : (
             <div className="space-y-4 bg-background/60 p-5">

@@ -35,7 +35,7 @@ export function onWriteSuccess(fn: WriteListener): () => void {
 /** Unwraps the { success, data, meta } envelope; throws ApiError otherwise. */
 export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<T>> {
   const res = await transportCall<T>(config, actorToken);
-  if (res.networkError) throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
+  if (res.networkError) throw new ApiError('NETWORK_ERROR', 'تعذّر إتمام العملية. أغلق التطبيق ثم افتحه مرة أخرى.', 0);
   const body = res.body as { success?: boolean; data?: T; meta?: ApiMeta; error?: { code: string; message: string; details?: unknown } } | undefined;
   if (body?.success === true) {
     const method = (config.method ?? 'GET').toUpperCase();
@@ -47,7 +47,7 @@ export async function request<T>(config: AxiosRequestConfig): Promise<ApiResult<
     if (err.status === 401 && (err.details as { reason?: string } | undefined)?.reason === 'session') { actorToken = ''; for (const fn of sessionLostListeners) fn(); }
     throw err;
   }
-  throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
+  throw new ApiError('NETWORK_ERROR', 'تعذّر إتمام العملية. أغلق التطبيق ثم افتحه مرة أخرى.', 0);
 }
 
 /** Error body of a failed blob/raw request (the server still answers with the JSON envelope). */
@@ -57,7 +57,7 @@ async function toApiError(e: unknown): Promise<never> {
     if (body instanceof Blob) { try { body = JSON.parse(await body.text()); } catch { body = undefined; } }
     const err = (body as Partial<ApiErr> | undefined)?.error;
     if (err) throw new ApiError(err.code, err.message, e.response!.status, err.details);
-    throw new ApiError('NETWORK_ERROR', 'تعذّر الاتصال بخدمة البرنامج المحلية. أعد تشغيل البرنامج.', 0);
+    throw new ApiError('NETWORK_ERROR', 'تعذّر إتمام العملية. أغلق التطبيق ثم افتحه مرة أخرى.', 0);
   }
   throw e;
 }

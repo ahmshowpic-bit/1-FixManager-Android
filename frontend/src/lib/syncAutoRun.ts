@@ -1,4 +1,5 @@
 import { syncApi, type SyncRunResult } from '@/api/sync';
+import { customerError } from '@/lib/customerMessage';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { restoreQueueSession } from './firebaseAuth';
 
@@ -32,7 +33,7 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   })().then(() => syncApi
     .run()
     .then((r) => { last = r; lastError = null; lastAt = new Date().toISOString(); return r; })
-    .catch((e: unknown) => { lastError = e instanceof Error ? e.message : 'تعذّرت المزامنة مع الكومبيوتر'; return null; })
+    .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
     .finally(() => { inFlight = null; }));
   return inFlight;
 }

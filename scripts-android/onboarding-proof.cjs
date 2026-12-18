@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const { boot, chrome } = require('./lib/harness.cjs');
 
-const TITLES = ['أهلاً بيك في فيكس مانجر', 'من الاستلام للتسليم', 'بلّغ عميلك على واتساب', 'قطعتك وفلوسك تحت عينك', 'بياناتك في أمان', 'فعّل التطبيق'];
+const TITLES = ['مرحبًا بك في FixManager', 'من الاستلام إلى التسليم', 'إبلاغ عميلك عبر واتساب', 'قطعك وأموالك تحت متابعتك', 'بياناتك في أمان', 'فعّل التطبيق'];
 const KEYS = ['welcome', 'workflow', 'whatsapp', 'stock', 'safety', 'activation'];
 const CARDS = { workflow: 4, whatsapp: 4, stock: 6, safety: 3 };
 const SIZES = [[390, 844, 1], [360, 800, 1], [320, 640, 1], [390, 844, 1.5], [360, 800, 1.5], [320, 640, 1.5]];

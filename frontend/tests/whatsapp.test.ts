@@ -19,13 +19,13 @@ describe('readyMessage / waLink', () => {
     expect(m).toContain('أحمد سيد'); expect(m).toContain('OPPO A15'); expect(m).toContain('المطلوب: 200 ج.م'); expect(m).toContain('01000000000'); expect(m).toContain('المتخصص');
   });
   it('says settled when fully paid, and says nothing about money when nothing was charged', () => {
-    expect(readyMessage({ ...base, remaining: 0 })).toContain('الحساب مسدّد بالكامل');
+    expect(readyMessage({ ...base, remaining: 0 })).toContain('الحساب مسدد بالكامل.');
     const free = readyMessage({ ...base, total: 0, remaining: 0 });
-    expect(free).not.toContain('المطلوب'); expect(free).not.toContain('مسدّد');
+    expect(free).not.toContain('المبلغ المطلوب'); expect(free).not.toContain('مسدد');
   });
   it('copes with a missing model and missing shop details', () => {
     const m = readyMessage({ ...base, device: null, shopName: '', shopPhone: '' });
-    expect(m).toContain('جهازك جاهز للاستلام'); expect(m).not.toContain('للاستفسار'); expect(m.endsWith('شكراً لثقتك')).toBe(true);
+    expect(m).toContain('جهازك جاهز للاستلام'); expect(m).not.toContain('للاستفسار'); expect(m.endsWith('شكرًا لثقتك.')).toBe(true);
   });
   it('builds a WhatsApp Web link aimed at the stored number, or none', () => {
     const l = waLink('01145194588', 'مرحبا');

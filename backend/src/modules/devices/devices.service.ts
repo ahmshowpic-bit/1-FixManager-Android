@@ -75,7 +75,7 @@ export class DevicesService {
     const normalized = displayDeviceCode(candidates[0] ?? '', this.d.codePrefix);
     const r = await this.d.repairs.getByDeviceCode(candidates);
     if (!r) {
-      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(candidates) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
+      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(candidates) ? `العملية ${normalized} محذوفة.` : `لا يوجد جهاز بالرقم ${normalized}.`, 404);
     }
     return await this.loadDetails(r.id);
   }
@@ -130,7 +130,7 @@ export class DevicesService {
         : { name: (input.customer?.name ?? '').trim() || QUICK_CUSTOMER_NAME, phone: input.customer?.phone ?? null };
       const customer = await this.d.customers.resolve(ref);
       if (remaining > 0 && (customer.name === QUICK_CUSTOMER_NAME || !customer.phone)) {
-        throw new AppError('VALIDATION_ERROR', 'فيه متبقي على العميل: لازم اسمه ورقم تليفونه عشان تقدر تحصّل منه', 422, { remaining });
+        throw new AppError('VALIDATION_ERROR', 'يوجد مبلغ متبقٍ على العميل؛ يلزم اسمه ورقم هاتفه للتحصيل منه.', 422, { remaining });
       }
 
       const parts = input.itemId ? await this.prepareParts([{ itemId: input.itemId, quantity: input.quantity }]) : [];
@@ -336,8 +336,8 @@ export class DevicesService {
     return await this.d.tx.run(async () => {
       const warnings: Warning[] = [];
       const pair = await this.d.duplicates.get(pairId);
-      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
-      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'سبق البت في هذا التكرار.', 409);
       const a = await this.mustGet(pair.a_id);
       const b = await this.mustGet(pair.b_id);
       const [survivor, other] = a.receivedAt < b.receivedAt || (a.receivedAt === b.receivedAt && a.id < b.id) ? [a, b] : [b, a];
@@ -394,8 +394,8 @@ export class DevicesService {
   async leaveDuplicate(pairId: number): Promise<Result<{ left: true }>> {
     return await this.d.tx.run(async () => {
       const pair = await this.d.duplicates.get(pairId);
-      if (!pair) throw new AppError('NOT_FOUND', 'التكرار ده مش موجود', 404);
-      if (pair.decided_at) throw new AppError('CONFLICT', 'التكرار ده اتقرر خلاص', 409);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'سبق البت في هذا التكرار.', 409);
       await this.d.duplicates.decide(pairId, 'left');
       return { data: { left: true as const }, warnings: [] };
     });

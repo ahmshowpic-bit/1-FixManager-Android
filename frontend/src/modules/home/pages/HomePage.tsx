@@ -1,4 +1,5 @@
 import { PageLoader } from '@/components/PageLoader';
+import { customerError } from '@/lib/customerMessage';
 import { RefreshCw } from 'lucide-react';
 import { usePullToRefresh } from '@/lib/usePullToRefresh';
 import { refreshAllQueries } from '@/lib/queryClient';
@@ -71,9 +72,9 @@ export function HomePage() {
   // both edges and pushed everything else off it. The sentence stays his, the detail is clipped and wraps.
   if (q.isError) return (
     <div role="alert" className="p-6 text-center text-danger">
-      <p className="font-bold">تعذّر تحميل اللوحة.</p>
+      <p className="font-bold">تعذّر تحميل الصفحة الرئيسية.</p>
       <p className="mt-2 break-words text-xs leading-6 text-muted" dir="auto">
-        {String(q.error?.message ?? '').slice(0, 160) || 'حاول تاني، ولو رجع ابعت الصورة دي.'}
+        {customerError(q.error, 'حاول مرة أخرى. إذا تكرر الخطأ، أغلق التطبيق ثم افتحه.') }
       </p>
     </div>
   );
@@ -98,7 +99,7 @@ export function HomePage() {
         {pull.distance > 0 && (
           <span role="status" className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-muted shadow">
             <RefreshCw size={14} className={pull.busy ? 'animate-spin text-primary' : pull.armed ? 'text-primary' : ''} />
-            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'سيب للتحديث' : 'اسحب للتحديث'}
+            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'اترك للتحديث' : 'اسحب للتحديث'}
           </span>
         )}
       </div>
@@ -131,13 +132,13 @@ export function HomePage() {
       {isManager && !empty && (!PERSONAL_ANDROID || mobileBackups.isSuccess) && backupIsStale(lastBackupAt) && (
         <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
           <span>{lastBackupAt === null ? 'لم تأخذ أي نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(lastBackupAt)} يوم.`}</span>
-          <span className="underline">خد نسخة الآن</span>
+          <span className="underline">إنشاء نسخة الآن</span>
         </Link>
       )}
 
       {empty && (
         <Card className="border-primary/40 bg-primary-soft/40 p-5 text-sm">
-          <p className="font-bold text-primary">أهلاً بك! لسه ما فيش بيانات.</p>
+          <p className="font-bold text-primary">مرحبًا بك. لا توجد بيانات بعد.</p>
           <p className="mt-1 text-muted">ابدأ بإيداع في الدرج من <Link to="/capital" className="font-semibold text-primary underline">الدرج</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
         </Card>
       )}

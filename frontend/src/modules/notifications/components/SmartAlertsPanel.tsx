@@ -72,8 +72,8 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
     ...(update ? [{
       key: 'update', tone: 'success' as const, icon: Sparkles, onClick: openUpdateDialog,
       count: up.phase === 'downloading' ? `${up.pct}%` : null,
-      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جاري تحميل التحديث' : 'تحديث جديد',
-      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يكمل في الخلفية` : `الإصدار ${update.version} · اضغط لمعرفة الجديد`,
+      title: up.phase === 'ready' ? 'التحديث جاهز للتثبيت' : up.phase === 'downloading' ? 'جارٍ تحميل التحديث' : 'تحديث جديد',
+      detail: up.phase === 'ready' ? `الإصدار ${update.version} · اضغط للتثبيت الآن` : up.phase === 'downloading' ? `الإصدار ${update.version} · ${up.pct}% · يستمر التحميل في الخلفية` : `الإصدار ${update.version} · اضغط لمعرفة الجديد`,
     }] : []),
   ];
 
@@ -110,7 +110,7 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
           <Bell size={14} aria-hidden="true" />التنبيهات
           {urgent > 0 && <span className="notice-badge" aria-label={`${urgent} تنبيهات تحتاج متابعة`}>{urgent}</span>}
         </h2>
-        <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'} aria-label={sound ? 'إيقاف أصوات البرنامج' : 'تشغيل أصوات البرنامج'}
+        <button type="button" onClick={toggleSound} aria-pressed={sound} title={sound ? 'إيقاف أصوات التطبيق' : 'تشغيل أصوات التطبيق'} aria-label={sound ? 'إيقاف أصوات التطبيق' : 'تشغيل أصوات التطبيق'}
           className="flex size-7 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-sidebar-hover hover:text-white">
           {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>
@@ -133,7 +133,7 @@ export function SmartAlertsPanel({ compact = false, onNavigate }: { compact?: bo
         </div>
       )}
       {loaded && items.length === 0 && (
-        <p className="flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-success/15 p-2.5 text-xs font-semibold text-emerald-100"><BadgeCheck size={16} className="shrink-0" />كل شيء تحت السيطرة</p>
+        <p className="flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-success/15 p-2.5 text-xs font-semibold text-emerald-100"><BadgeCheck size={16} className="shrink-0" />لا توجد تنبيهات تحتاج إلى متابعة.</p>
       )}
     </section>
   );

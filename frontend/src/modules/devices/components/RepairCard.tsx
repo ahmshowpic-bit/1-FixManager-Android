@@ -1,4 +1,5 @@
 import { CallButton } from '@/components/CallButton';
+import { customerError } from '@/lib/customerMessage';
 import type { RepairListRow } from '@shared/types/repairs';
 import { Bell, MessageCircle, RotateCcw, UserPlus, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -40,7 +41,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
     const text = readyMessage({ name: r.customer.name, device: r.deviceModel, total: r.total, remaining: r.remaining, shopName, shopPhone });
     sendWhatsApp(r.customer.phone, text)
       .then((route) => toast.success(route === 'app' ? 'فُتحت المحادثة في تطبيق واتساب — راجع الرسالة واضغط إرسال' : 'فُتحت المحادثة في واتساب ويب — راجع الرسالة واضغط إرسال'))
-      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+      .catch((e: Error) => toast.error(customerError(e, 'تعذّر فتح واتساب. حاول مرة أخرى.')));
   };
   /** a «طياري» delivered with a balance: remind the customer on WhatsApp */
   const canRemind = r.isQuick && r.remaining > 0 && !!r.customer && waNumber(r.customer.phone) !== null;
@@ -48,7 +49,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
     if (!r.customer) return;
     sendWhatsApp(r.customer.phone, debtMessage({ name: r.customer.name, device: r.deviceModel, remaining: r.remaining, shopName, shopPhone }))
       .then(() => toast.success('فُتحت المحادثة في واتساب — راجع الرسالة واضغط إرسال'))
-      .catch((e: Error) => toast.error(`تعذّر فتح واتساب: ${e.message}`));
+      .catch((e: Error) => toast.error(customerError(e, 'تعذّر فتح واتساب. حاول مرة أخرى.')));
   };
   /** a quick job without a device name is known by what was done to it */
   const title = r.deviceModel || (r.isQuick && r.problem ? r.problem : r.deviceType);

@@ -27,7 +27,9 @@ export function App() {
       .catch(() => setFailure(bootFailure() ?? { stage: 'OPEN', message: 'تعذّر فتح البيانات.' }));
   }, []);
   if (failure) {
-    return <RecoveryScreen reason={`البرنامج مش قادر يفتح بياناتك. (${failure.stage}: ${failure.message})`} />;
+    // The stage and raw message are for the log only; the customer gets one clear sentence.
+    console.warn('[FixManager] boot failure', failure.stage, failure.message);
+    return <RecoveryScreen reason="تعذّر فتح بياناتك. يمكنك استعادتها من آخر نسخة احتياطية محفوظة على الجهاز." />;
   }
   return (
     <HashRouter>

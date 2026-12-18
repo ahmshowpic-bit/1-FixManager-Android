@@ -1,4 +1,5 @@
 import type { RepairDetails } from '@shared/types/repairs';
+import { customerError } from '@/lib/customerMessage';
 import { Hash, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -45,7 +46,7 @@ export function FindDeviceDialog({ open, onOpenChange, onOpenDetails }: {
   const lookup = async () => {
     if (!parsed) {
       setFound(null);
-      setError(text.trim() ? 'اكتب رقم الجهاز بالأرقام فقط، مثلاً 25' : 'اكتب رقم الجهاز المكتوب على الجهاز');
+      setError(text.trim() ? 'أدخل رقم الجهاز بالأرقام فقط، مثل 25.' : 'أدخل رقم الجهاز المكتوب عليه.');
       return;
     }
     const mine = ++seq.current;
@@ -54,7 +55,7 @@ export function FindDeviceDialog({ open, onOpenChange, onOpenDetails }: {
       const d = await repairsApi.byCode(parsed.code);
       if (mine === seq.current) setFound(d);
     } catch (e) {
-      if (mine === seq.current) { setFound(null); setError(e instanceof Error ? e.message : 'حدث خطأ غير متوقع'); }
+      if (mine === seq.current) { setFound(null); setError(customerError(e, 'حدث خطأ غير متوقع')); }
     } finally {
       if (mine === seq.current) { setBusy(false); focusInput(); }
     }
@@ -63,7 +64,7 @@ export function FindDeviceDialog({ open, onOpenChange, onOpenDetails }: {
   return (
     <DialogShell
       open={open} onOpenChange={onOpenChange} size="md" title="فتح جهاز برقمه"
-      description="اكتب الرقم المكتوب على الجهاز واضغط Enter"
+      description="أدخل الرقم المكتوب على الجهاز ثم اضغط Enter."
     >
       <div className="space-y-4">
         <form className="flex items-start gap-2" onSubmit={(e) => { e.preventDefault(); void lookup(); }}>
@@ -149,7 +150,7 @@ function FoundCard({ details, onChange, onDone, onOpenDetails }: {
       </div>
 
       {repair.status === 'in_repair' && (
-        <p className="text-sm text-muted">الجهاز لسه تحت الصيانة. سجّل القطع والأجرة من التفاصيل عشان يبقى جاهز للتسليم.</p>
+        <p className="text-sm text-muted">ما زال الجهاز تحت الصيانة. سجّل القطع والأجرة من التفاصيل ليصبح جاهزًا للتسليم.</p>
       )}
 
       <div className="flex flex-wrap gap-2">

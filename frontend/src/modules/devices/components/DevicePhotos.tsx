@@ -31,7 +31,7 @@ export function DevicePhotos({ repairId, photoCount = 0 }: { repairId: number; p
     if (photoCount > 0) {
       return (
         <section data-device-photos-elsewhere className="rounded-lg border border-dashed border-border p-3 text-xs leading-6 text-muted">
-          فيه {photoCount.toLocaleString('ar-EG')} {photoCount === 1 ? 'صورة' : 'صور'} للجهاز ده على الموبايل. الصور نفسها بتفضل على الموبايل ومش بتترفع.
+          توجد {photoCount.toLocaleString('ar-EG')} {photoCount === 1 ? 'صورة' : 'صور'} لهذا الجهاز على الهاتف. تبقى الصور على الهاتف ولا تُرفع.
         </section>
       );
     }

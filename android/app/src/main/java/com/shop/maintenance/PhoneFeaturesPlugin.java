@@ -79,20 +79,20 @@ public class PhoneFeaturesPlugin extends Plugin {
             if(Build.VERSION.SDK_INT>=30)b.setUserAuthenticationParameters(0,KeyProperties.AUTH_BIOMETRIC_STRONG);else b.setUserAuthenticationValidityDurationSeconds(-1);
             prefs().edit().remove("cipher").remove("iv").apply();kg.init(b.build());kg.generateKey();Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,(javax.crypto.SecretKey)store().getKey(KEY,null));
             prompt(call,cipher,true,pin);
-        }catch(Exception e){call.reject("البصمة غير متاحة، استخدم رمز البرنامج");}});
+        }catch(Exception e){call.reject("البصمة غير متاحة. استخدم رمز التطبيق.");}});
     }
     @PluginMethod public void unlock(PluginCall call){getActivity().runOnUiThread(()->{try{
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,(javax.crypto.SecretKey)store().getKey(KEY,null),new GCMParameterSpec(128,Base64.decode(prefs().getString("iv",""),Base64.NO_WRAP)));prompt(call,cipher,false,null);
-    }catch(Exception e){prefs().edit().remove("cipher").remove("iv").apply();call.reject("تغيّرت إعدادات البصمة، ادخل بالرمز وفعّلها من جديد");}});}
+    }catch(Exception e){prefs().edit().remove("cipher").remove("iv").apply();call.reject("تغيّرت إعدادات البصمة. ادخل بالرمز وفعّلها من جديد.");}});}
     private void prompt(PluginCall call,Cipher cipher,boolean enroll,String pin){
         BiometricPrompt p=new BiometricPrompt(getActivity(),ContextCompat.getMainExecutor(getContext()),new BiometricPrompt.AuthenticationCallback(){
-            @Override public void onAuthenticationError(int code,CharSequence msg){call.reject("لم تكتمل البصمة، يمكنك استخدام رمز البرنامج");}
+            @Override public void onAuthenticationError(int code,CharSequence msg){call.reject("لم تكتمل البصمة. يمكنك استخدام رمز التطبيق.");}
             @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result){try{
                 Cipher c=result.getCryptoObject().getCipher();JSObject r=new JSObject();
                 if(enroll){byte[] bytes=pin.getBytes(java.nio.charset.StandardCharsets.UTF_8);byte[] encrypted=c.doFinal(bytes);java.util.Arrays.fill(bytes,(byte)0);prefs().edit().putString("cipher",Base64.encodeToString(encrypted,Base64.NO_WRAP)).putString("iv",Base64.encodeToString(c.getIV(),Base64.NO_WRAP)).apply();r.put("enabled",true);}
                 else {byte[] decoded=c.doFinal(Base64.decode(prefs().getString("cipher",""),Base64.NO_WRAP));r.put("pin",new String(decoded,java.nio.charset.StandardCharsets.UTF_8));java.util.Arrays.fill(decoded,(byte)0);}
                 call.resolve(r);
-            }catch(Exception e){call.reject("تعذّر فتح القفل بالبصمة، استخدم الرمز");}}
+            }catch(Exception e){call.reject("تعذّر فتح القفل بالبصمة. استخدم الرمز.");}}
         });
         p.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle(enroll?"تفعيل بصمة FixManager":"فتح FixManager").setSubtitle("البصمة المسجّلة على هذا الهاتف الشخصي").setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText("استخدام الرمز").build(),new BiometricPrompt.CryptoObject(cipher));
     }
@@ -116,7 +116,7 @@ public class PhoneFeaturesPlugin extends Plugin {
         prefs().edit().putBoolean("notification_prompt_done",true).apply();
         if(Build.VERSION.SDK_INT>=33&&getPermissionState("notifications")!=PermissionState.GRANTED){requestPermissionForAlias("notifications",call,"notificationPermission");return;}finishNotifications(call);
     }
-    @PermissionCallback private void notificationPermission(PluginCall call){if(getPermissionState("notifications")==PermissionState.GRANTED)finishNotifications(call);else call.reject("الإشعارات غير مسموحة من إعدادات الهاتف");}
+    @PermissionCallback private void notificationPermission(PluginCall call){if(getPermissionState("notifications")==PermissionState.GRANTED)finishNotifications(call);else call.reject("الإشعارات غير مسموحة من إعدادات الهاتف.");}
     private void finishNotifications(PluginCall call){prefs().edit().putBoolean("notifications",true).apply();ReminderReceiver.show(getContext(),"تم تفعيل إشعارات FixManager","تذكير لكل جهاز ما زال تحت الصيانة بعد ٣ ساعات من الاستلام، مع مهلة أو كتم");ReminderReceiver.schedule(getContext());call.resolve();}
     @PluginMethod public void disableNotifications(PluginCall call){prefs().edit().putBoolean("notification_prompt_done",true).putBoolean("notifications",false).apply();ReminderReceiver.cancel(getContext());call.resolve();}
     @PluginMethod public void invalidateReminders(PluginCall call){ReminderReceiver.invalidate(getContext());call.resolve();}

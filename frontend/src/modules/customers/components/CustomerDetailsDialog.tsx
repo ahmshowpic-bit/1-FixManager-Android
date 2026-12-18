@@ -1,4 +1,5 @@
 import { toast } from 'sonner';
+import { customerError } from '@/lib/customerMessage';
 import { canDial, openDialer } from '@/lib/phoneCall';
 import type { CustomerRow } from '@shared/types/parties';
 import { Pencil, Phone, UserPlus } from 'lucide-react';
@@ -24,7 +25,7 @@ export function CustomerDetailsDialog({ customer, onClose, onEdit, onNewDevice }
     <DialogShell open={customer !== null} onOpenChange={(o) => !o && onClose()} size="lg" title={customer?.name ?? ''} description={customer?.phone ?? 'بدون رقم هاتف'}
       footer={customer && (
         <>
-          {canDial(customer.phone) && <Button variant="outline" onClick={() => { openDialer(customer.phone).catch((err: Error) => toast.error(`تعذّر فتح الاتصال: ${err.message}`)); }}><Phone size={16} />اتصال</Button>}
+          {canDial(customer.phone) && <Button variant="outline" onClick={() => { openDialer(customer.phone).catch((err: Error) => toast.error(customerError(err, 'تعذّر فتح الاتصال. تحقق من الرقم ثم حاول مرة أخرى.'))); }}><Phone size={16} />اتصال</Button>}
           {canRepeatFor(customer) && <Button onClick={() => onNewDevice(customer)}><UserPlus size={16} />جهاز جديد</Button>}
           <Button variant="outline" onClick={() => onEdit(customer)}><Pencil size={16} />تعديل البيانات</Button>
         </>

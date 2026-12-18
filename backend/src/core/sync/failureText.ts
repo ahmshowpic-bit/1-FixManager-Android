@@ -16,6 +16,7 @@ const OFFLINE = /fetch failed|failed to fetch|networkerror|network request faile
 const NOT_AUTHORISED = /permission-denied|permission_denied|\b403\b/i;
 const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|unauthenticated|unauthorized|\b401\b/i;
 const ARABIC = /[\u0600-\u06FF]/;
+const TECHNICAL = /fetch|listener|generation|chunk|firestore|firebase|token|stack|undefined|[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+/i;
 
 /** Which kind of failure this is. A dropped connection and a lost session need different sentences. */
 export const failureKind = (e: unknown): FailureKind => {
@@ -39,14 +40,14 @@ export const failureDetail = (e: unknown): string =>
 export const failureText = (e: unknown): string => {
   switch (failureKind(e)) {
     case 'offline':
-      return 'النت قطع. اللي عملته محفوظ وهيوصل لوحده أول ما النت يرجع.';
+      return 'انقطع الاتصال بالإنترنت. عملك محفوظ، وستكتمل المزامنة تلقائيًا عند عودة الاتصال.';
     case 'session':
-      return 'الحساب محتاج تسجيل دخول تاني. اربط حساب Google من كارت النسخ الاحتياطي.';
+      return 'انتهت جلسة الحساب. أعد ربط حساب Google من بطاقة المزامنة.';
     case 'not-authorised':
-      return 'الكومبيوتر لسه ما وافقش على الموبايل ده. سيب الكومبيوتر مفتوح، ولو ظهر كود ربط على شاشته اكتبه في كارت المزامنة.';
+      return 'لم يوافق الكمبيوتر على هذا الهاتف بعد. اترك الكمبيوتر مفتوحًا، وأدخل كود الربط الظاهر على شاشته في بطاقة المزامنة.';
     default: {
       const raw = String((e as Error)?.message ?? e ?? '').trim();
-      return raw && ARABIC.test(raw) ? raw : 'حصلت مشكلة والمزامنة ما كملتش. اللي عملته محفوظ وهنحاول تاني لوحدنا.';
+      return raw && ARABIC.test(raw) && !TECHNICAL.test(raw) ? raw : 'لم تكتمل المزامنة. عملك محفوظ، وستتم المحاولة تلقائيًا مرة أخرى.';
     }
   }
 };

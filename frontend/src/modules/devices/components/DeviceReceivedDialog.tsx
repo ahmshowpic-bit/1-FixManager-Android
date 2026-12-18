@@ -23,7 +23,7 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
   return (
     <DialogShell
       open={open} onOpenChange={(o) => { if (!o) onClose(); }} size="md" title="تم استلام الجهاز"
-      footer={<Button ref={ok} onClick={onClose}>تمام، كتبت الرقم على الجهاز</Button>}
+      footer={<Button ref={ok} onClick={onClose}>تم، كتبت الرقم على الجهاز</Button>}
     >
       <div className="space-y-4 text-center">
         <div>
@@ -32,7 +32,7 @@ export function DeviceReceivedDialog({ deviceCode, onClose }: { deviceCode: stri
           <div className="text-sm text-muted" dir="ltr">{deviceCode}</div>
         </div>
         <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm font-bold text-warning">
-          اكتب الرقم ده على الجهاز (على بلاصق في الضهر) عشان تلاقيه بسرعة وقت التسليم.
+          اكتب هذا الرقم على الجهاز، على ملصق في الخلف، لتجده بسرعة عند التسليم.
         </p>
       </div>
     </DialogShell>

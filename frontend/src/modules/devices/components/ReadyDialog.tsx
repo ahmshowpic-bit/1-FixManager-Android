@@ -75,7 +75,7 @@ export function ReadyDialog({ details, open, onOpenChange }: { details: RepairDe
         <section className="space-y-3" aria-label="القطع المستخدمة">
           <h3 className="text-sm font-bold text-primary">القطع المستخدمة</h3>
           {repair.partsTotal > 0 && <p className="text-xs text-muted">على العملية قطع مسجَّلة بالفعل بقيمة {formatEgp(repair.partsTotal)} (تظهر في التفاصيل)، وما تضيفه هنا يُضاف عليها.</p>}
-          <PartPicker onPick={(item) => { if (hasPart(parts, item)) { toast('القطعة دي مضافة بالفعل'); return; } setParts((p) => addPart(p, item)); }} />
+          <PartPicker onPick={(item) => { if (hasPart(parts, item)) { toast('هذه القطعة مضافة بالفعل.'); return; } setParts((p) => addPart(p, item)); }} />
           <PartsEditor parts={parts} errors={showErrors ? errors : {}} onChange={setParts} />
         </section>
 

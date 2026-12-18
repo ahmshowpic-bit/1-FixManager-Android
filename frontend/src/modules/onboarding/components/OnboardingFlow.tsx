@@ -29,19 +29,19 @@ interface Panel { key: string; title: string; subtitle: string; cta?: string; ch
 const PANELS: Panel[] = [
   {
     key: 'welcome',
-    title: 'أهلاً بيك في فيكس مانجر',
-    subtitle: 'كل شغل المحل في مكان واحد، من استلام الجهاز لحد تسليمه للعميل.',
-    cta: 'يلا نبدأ',
+    title: 'مرحبًا بك في FixManager',
+    subtitle: 'كل أعمال المحل في مكان واحد، من استلام الجهاز حتى تسليمه إلى العميل.',
+    cta: 'ابدأ الآن',
     chips: [
-      { icon: WifiOff, label: 'يشتغل بدون إنترنت', tone: 'primary' },
+      { icon: WifiOff, label: 'يعمل دون إنترنت', tone: 'primary' },
       { icon: ShieldCheck, label: 'بياناتك مشفّرة على جهازك', tone: 'primary' },
       { icon: Globe, label: 'عربي بالكامل', tone: 'primary' },
     ],
   },
   {
     key: 'workflow',
-    title: 'من الاستلام للتسليم',
-    subtitle: 'كل جهاز له أمر شغل بحالته، وصوره محفوظة من أول لحظة.',
+    title: 'من الاستلام إلى التسليم',
+    subtitle: 'لكل جهاز أمر عمل بحالته، وصوره محفوظة منذ لحظة الاستلام.',
     cta: 'التالي',
     cards: [
       { icon: Camera, label: 'استلام بالصور', tone: 'primary', step: '١' },
@@ -52,8 +52,8 @@ const PANELS: Panel[] = [
   },
   {
     key: 'whatsapp',
-    title: 'بلّغ عميلك على واتساب',
-    subtitle: 'رسالة واتساب جاهزة أول ما الجهاز يخلص، تذكير بالمتبقي، وتقارير PDF تتشارك في ثانية.',
+    title: 'إبلاغ عميلك عبر واتساب',
+    subtitle: 'رسالة واتساب جاهزة عند اكتمال الجهاز، وتذكير بالمبلغ المتبقي، وتقارير PDF قابلة للمشاركة فورًا.',
     cta: 'التالي',
     cards: [
       { icon: MessageCircle, label: 'إبلاغ واتساب', tone: 'success' },
@@ -64,13 +64,13 @@ const PANELS: Panel[] = [
   },
   {
     key: 'stock',
-    title: 'قطعتك وفلوسك تحت عينك',
-    subtitle: 'المخزون بيتخصم لوحده، والنواقص بتوصل للمورد، والدرج والأرباح محسوبين.',
+    title: 'قطعك وأموالك تحت متابعتك',
+    subtitle: 'يُخصم المخزون تلقائيًا، وتصل النواقص إلى المورد، ويُحسب الدرج والأرباح بدقة.',
     cta: 'التالي',
     cards: [
       { icon: Package, label: 'المخزون', tone: 'primary' },
       { icon: AlertTriangle, label: 'تنبيه النواقص', tone: 'warning' },
-      { icon: Truck, label: 'الموردين', tone: 'info' },
+      { icon: Truck, label: 'الموردون', tone: 'info' },
       { icon: Wallet, label: 'الدرج', tone: 'success' },
       { icon: TrendingUp, label: 'الأرباح', tone: 'primary' },
       { icon: Users, label: 'مديونيات العملاء', tone: 'danger' },
@@ -79,12 +79,12 @@ const PANELS: Panel[] = [
   {
     key: 'safety',
     title: 'بياناتك في أمان',
-    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، ومزامنة مع الموبايل، وقفل برمز.',
+    subtitle: 'نسخة احتياطية على جهازك أو في Google Drive، ومزامنة مع الكمبيوتر، وقفل برمز.',
     cta: 'التالي',
     cards: [
       { icon: CloudUpload, label: 'نسخة احتياطية', tone: 'primary' },
       // what it does for him, not how: the same repairs, the same answers, on whichever device is in his hand
-      { icon: RefreshCw, label: 'مزامنة مع الموبايل', tone: 'success' },
+      { icon: RefreshCw, label: 'مزامنة مع الكمبيوتر', tone: 'success' },
       { icon: Lock, label: 'قفل بالرمز', tone: 'info' },
       { icon: WifiOff, label: 'بدون إنترنت', tone: 'warning' },
     ],
@@ -92,7 +92,7 @@ const PANELS: Panel[] = [
   {
     key: 'activation',
     title: 'فعّل التطبيق',
-    subtitle: 'خطوتان لبدء استخدام برنامجك بأمان',
+    subtitle: 'خطوتان لبدء استخدام التطبيق بأمان.',
   },
 ];
 

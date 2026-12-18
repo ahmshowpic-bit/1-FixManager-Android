@@ -31,7 +31,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
 
   const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setStep(0); };
   const create = useCreateQuick((d) => {
-    toast.success(`تم تسجيل طياري ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
+    toast.success(`تم تسجيل العملية السريعة ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
     onOpenChange(false);
   });
   // a dialog closed without saving leaves nothing behind for the next customer
@@ -73,7 +73,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
       setStep(errors.price || errors.discount || errors.paidNow ? 1 : errors.customerName || errors.customerPhone ? 2 : 0);
       return;
     }
-    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
+    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
     create.mutate(toQuickPayload(f, match?.id ?? null));
   };
 
@@ -119,9 +119,9 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
       ),
     },
     {
-      id: 'price', label: 'السعر والدفع', heading: 'السعر والمدفوع', hint: 'اكتب السعر، ثم اختر: دفع كامل، أو لسه ما دفعش، أو اكتب المبلغ', enterHint: 'next',
+      id: 'price', label: 'السعر والدفع', heading: 'السعر والمدفوع', hint: 'أدخل السعر، ثم اختر الدفع الكامل أو عدم الدفع بعد أو أدخل المبلغ.', enterHint: 'next',
       canNext: !!f.price && f.price > 0 && chosen && !errors.discount && !errors.paidNow,
-      blockedNote: !f.price ? 'اكتب السعر للمتابعة' : !chosen ? 'اختر طريقة الدفع للمتابعة' : (errors.discount ?? errors.paidNow ?? undefined),
+      blockedNote: !f.price ? 'أدخل السعر للمتابعة.' : !chosen ? 'اختر طريقة الدفع للمتابعة.' : (errors.discount ?? errors.paidNow ?? undefined),
       pinned: <div className="space-y-1.5">{remainingBar}</div>,
       body: (
         <div className="space-y-4">
@@ -135,9 +135,9 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
             <div className="text-sm font-semibold">المدفوع الآن <span className="text-danger">*</span></div>
             <div className="flex gap-2">
               <button type="button" data-paid-full aria-pressed={f.paidMode === 'full'} className={chip(f.paidMode === 'full')} onClick={() => set({ paidMode: 'full', paidNow: null })}>دفع كامل</button>
-              <button type="button" data-paid-none aria-pressed={f.paidMode === 'none'} className={chip(f.paidMode === 'none')} onClick={() => set({ paidMode: 'none', paidNow: null })}>لسه ما دفعش</button>
+              <button type="button" data-paid-none aria-pressed={f.paidMode === 'none'} className={chip(f.paidMode === 'none')} onClick={() => set({ paidMode: 'none', paidNow: null })}>لم يدفع بعد</button>
             </div>
-            <Field label="أو اكتب المبلغ المدفوع" htmlFor="qk-paid" error={shown('paidNow')}>
+            <Field label="أو أدخل المبلغ المدفوع" htmlFor="qk-paid" error={shown('paidNow')}>
               <MoneyInput id="qk-paid" value={f.paidMode === 'amount' ? f.paidNow : null} aria-label="المدفوع الآن"
                 onChange={(v) => set(v === null ? { paidMode: null, paidNow: null } : { paidMode: 'amount', paidNow: v })} />
             </Field>
@@ -158,17 +158,17 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
     },
     {
       id: 'customer', label: 'العميل', heading: 'العميل', enterHint: 'next',
-      hint: owing ? `عليه متبقي ${formatEgp(t.remaining)}: الاسم والرقم مطلوبين (الرقم ${MIN_PHONE_DIGITS} أرقام على الأقل)` : 'اختياري: لو سبته فاضي بيتسجل «عميل طياري»',
+      hint: owing ? `المتبقي عليه ${formatEgp(t.remaining)}: الاسم والرقم مطلوبان (الرقم ${MIN_PHONE_DIGITS} أرقام على الأقل).` : 'اختياري: إذا تركته فارغًا سيُسجل «عميل طياري».',
       validate: () => { setShowErrors(true); return !errors.customerName && !errors.customerPhone; },
       skip: owing ? undefined : { label: 'تخطي بدون عميل ›', run: () => { setAutoName(null); set({ customerName: '', customerPhone: '' }); } },
       body: (
         <div className="space-y-4">
-          <Field label="رقم التليفون" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
+          <Field label="رقم الهاتف" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
             <Input id="qk-phone" dir="ltr" inputMode="tel" enterKeyHint="next" className="text-right" aria-invalid={!!shown('customerPhone')} value={f.customerPhone} onChange={(e) => set({ customerPhone: e.target.value })} />
             {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل — هيتربط بيه</p>}
           </Field>
           <Field label="اسم العميل" htmlFor="qk-name" required={owing} error={shown('customerName')}>
-            <Input id="qk-name" enterKeyHint="next" placeholder={owing ? '' : 'لو فاضي: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
+            <Input id="qk-name" enterKeyHint="next" placeholder={owing ? '' : 'إذا تُرك فارغًا: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
           </Field>
         </div>
       ),

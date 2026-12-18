@@ -1,4 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
+import { customerError } from './customerMessage';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 
 /** name = the Drive file name (platform prefix, e.g. android-backup-DATE.msbak); localName = the .msbak name the app uses locally. */
@@ -40,17 +41,12 @@ export const DriveBackup: DriveBackupPlugin = {
 };
 
 /**
- * The reason, never thrown away.
- *
- * A native error carries a formal Arabic sentence; anything else (a Firebase error, a network error from the SDK) used to be
- * replaced by one generic sentence, which told him nothing and hid which step failed. Now the technical detail always travels
- * in brackets, in the same line, so he can read it back to us.
+ * The reason in customer language. A native error already carries a formal Arabic
+ * sentence and passes through; anything technical is logged and replaced with one
+ * clear sentence — machine detail never reaches the screen.
  */
 export function driveErrorMessage(e: unknown): string {
-  const raw = String((e as { message?: string } | null)?.message ?? (e as { error?: string } | null)?.error ?? e ?? '').replace(/\s+/g, ' ').trim();
-  const detail = raw ? ` (${raw.length > 200 ? raw.slice(0, 200) + '…' : raw})` : '';
-  if (raw && /[\u0600-\u06FF]/.test(raw)) return raw;   // already his language, and already specific
-  return `تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.${detail}`;
+  return customerError(e, 'تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.');
 }
 /** Linked, but Google wants the owner to confirm the permission again (the link itself is never erased by this). */
 export const driveNeedsReconnect = (e: unknown): boolean => { const c = (e as { code?: string } | null)?.code; return c === 'NOT_CONNECTED' || c === 'NEEDS_CONSENT'; };

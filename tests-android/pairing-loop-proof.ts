@@ -7,7 +7,7 @@
 // the new generation's download saw the partial snapshot data, counted it as "the phone's own
 // data", and refused phone-has-data. Replace again, repeat. In between, chunk reads under the
 // cleared authorisation returned 403, which the card misreported as an expired Google session
-// («الحساب محتاج تسجيل دخول تاني») although the device token refreshes itself and the shop
+// («الحساب محتاج أعد ربط حساب Google») although the device token refreshes itself and the shop
 // session only names the shop.
 //
 // Required behaviour: exactly one path proceeds. Partial data that came from the PC's own
@@ -117,10 +117,10 @@ check('all sections done after verification',
 
 // 6) failure wording: a rules 403 is not an expired Google session; a real 401 still is.
 check('403 wording does not demand Google re-link',
-  !failureText(new Error('firestore 403 PERMISSION_DENIED')).includes('تسجيل دخول تاني'),
+  !failureText(new Error('firestore 403 PERMISSION_DENIED')).includes('أعد ربط حساب Google'),
   failureText(new Error('firestore 403 PERMISSION_DENIED')));
 check('401 wording still asks for Google re-link',
-  failureText(new Error('firestore 401 UNAUTHENTICATED')).includes('تسجيل دخول تاني'),
+  failureText(new Error('firestore 401 UNAUTHENTICATED')).includes('أعد ربط حساب Google'),
   failureText(new Error('firestore 401 UNAUTHENTICATED')));
 
 // 7) genuine owner data, no snapshot markers: still refused, data intact (fencing semantics kept)

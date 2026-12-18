@@ -4,10 +4,12 @@
  *
  * A failure still wins and says why — silence was what cost him an afternoon when nothing arrived and the card said nothing.
  */
+import { customerError } from './customerMessage';
+
 export interface LastRunNumbers { sent: number; received: number; failed?: number }
 export const syncRunLine = (s: { last: LastRunNumbers | null; at: string | null; error: string | null }, when: (iso: string) => string): { tone: 'muted' | 'warning'; text: string } | null => {
-  if (s.error) return { tone: 'warning', text: `آخر مزامنة ما كملتش: ${s.error}` };
+  if (s.error) return { tone: 'warning', text: `لم تكتمل آخر مزامنة: ${customerError(s.error, 'حدث خطأ غير متوقع. ستتم المحاولة تلقائيًا مرة أخرى.')}` };
   if (!s.last) return null;
   const time = s.at ? when(s.at) : '';
-  return { tone: 'muted', text: `آخر مزامنة: اتبعت ${s.last.sent} للكمبيوتر، ووصل ${s.last.received} من الكمبيوتر${time ? ` — ${time}` : ''}` };
+  return { tone: 'muted', text: `آخر مزامنة: أُرسل ${s.last.sent} إلى الكمبيوتر، ووصل ${s.last.received} من الكمبيوتر${time ? ` — ${time}` : ''}.` };
 };

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { customerError } from '@/lib/customerMessage';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { codeLooksRight, planRecovery, type RecoveryPlan } from './recoveryPlan';
@@ -40,37 +41,37 @@ export function RecoveryScreen({ reason }: { reason: string }) {
       if (!res) return;
       if (!res.ok) {
         const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
-        setError(body.error?.message ?? 'تعذّر استرجاع النسخة الاحتياطية.');
+        setError(customerError(body.error?.message, 'تعذّر استرجاع النسخة الاحتياطية.'));
         return;
       }
       setDone(true);
       setTimeout(() => window.location.reload(), 800);
     } catch (e) {
-      setError((e as Error)?.message ?? 'تعذّر استرجاع النسخة الاحتياطية.');
+      setError(customerError(e, 'تعذّر استرجاع النسخة الاحتياطية.'));
     } finally { setBusy(false); }
   };
 
   return (
     <main className="grid min-h-full place-items-center bg-background p-4" dir="rtl">
       <Card className="w-full max-w-md p-5">
-        <h1 className="text-lg font-bold">محتاجين نرجّع بياناتك</h1>
+        <h1 className="text-lg font-bold">استعادة بياناتك</h1>
         <p className="mt-2 text-sm leading-7 text-muted">{reason}</p>
         <p className="mt-2 text-xs leading-6 text-muted">
-          النسخة الاحتياطية بتتاخد لوحدها كل يوم، وآخر نسخة محفوظة على الجهاز. مفيش حاجة تانية مطلوبة منك.
+          تُحفظ نسخة احتياطية تلقائيًا كل يوم، وآخر نسخة محفوظة على هذا الجهاز.
         </p>
         {plan?.kind === 'backup' ? (
           <label className="mt-4 block text-xs font-bold">
-            اكتب الرقم السري اللي عملت بيه النسخة (٤ أرقام)
+            أدخل الرقم السري الذي أُنشئت به النسخة (٤ أرقام)
             <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={4}
               className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2 text-center text-lg tracking-[0.5em]" />
           </label>
         ) : null}
-        {plan?.kind === 'none' ? <p className="mt-4 text-sm text-warning">مفيش نسخة احتياطية على الجهاز ترجع لها.</p> : null}
+        {plan?.kind === 'none' ? <p className="mt-4 text-sm text-warning">لا توجد نسخة احتياطية على هذا الجهاز لاستعادتها.</p> : null}
         {error ? <p className="mt-3 text-sm text-warning">{error}</p> : null}
-        {done ? <p className="mt-3 text-sm">تم. بنفتح البرنامج تاني…</p> : null}
+        {done ? <p className="mt-3 text-sm">تمت الاستعادة. سيُعاد فتح التطبيق الآن.</p> : null}
         {plan && plan.kind !== 'none' && !done ? (
           <Button className="mt-4 w-full" disabled={busy || (plan.kind === 'backup' && !codeLooksRight(code))} onClick={() => void restore()}>
-            {busy ? 'جارٍ الاسترجاع…' : 'رجّع آخر نسخة احتياطية'}
+            {busy ? 'جارٍ الاستعادة…' : 'استعادة آخر نسخة احتياطية'}
           </Button>
         ) : null}
       </Card>

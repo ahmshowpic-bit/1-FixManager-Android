@@ -61,6 +61,8 @@ export interface SyncReviewEntry {
 
 export interface SyncStatus {
   pending: number; conflicts: number; notices: number;
+  /** duplicate-payment notes awaiting his answer (already sent by the status route) */
+  dropped?: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
   /** the feed that makes sync instant; null when it is not running at all */

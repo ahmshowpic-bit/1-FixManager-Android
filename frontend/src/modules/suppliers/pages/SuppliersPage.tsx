@@ -1,4 +1,5 @@
 import { ActionMenu } from '@/components/ActionMenu';
+import { ErrorState } from '@/components/ErrorState';
 import { PageLoader } from '@/components/PageLoader';
 import type { SupplierRow } from '@shared/types/parties';
 import { FileText, HandCoins, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
@@ -77,15 +78,15 @@ export function SuppliersPage() {
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
           <SearchInput aria-label="بحث في الموردين" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
-          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
+          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
         </div>
 
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل الموردين: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل الموردين." error={list.error} onRetry={() => void list.refetch()} />
           : list.isPending ? <PageLoader />
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد موردون مطابقون' : 'لا يوجد موردون بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'اضغط «مورد جديد» لإضافة أول مورد'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية.' : 'اضغط «مورد جديد» لإضافة أول مورد.'}</p>
             </div>
           ) : (
             <>

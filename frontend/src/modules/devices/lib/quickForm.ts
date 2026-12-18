@@ -82,16 +82,16 @@ export const needsCustomer = (f: QuickFormState): boolean => paidChosen(f) && qu
 export function validateQuick(f: QuickFormState): Record<string, string> {
   const e: Record<string, string> = {};
   const t = quickTotals(f);
-  if (!f.price || f.price <= 0) e.price = 'اكتب السعر';
+  if (!f.price || f.price <= 0) e.price = 'أدخل السعر.';
   if (f.part && (!Number.isInteger(f.quantity) || f.quantity < 1)) e.quantity = 'الكمية 1 على الأقل';
   else if (f.part && f.quantity > f.part.quantity) e.quantity = `المتاح ${f.part.quantity} فقط`;
   if (t.extraDiscount > t.price) e.discount = 'الخصم أكبر من السعر';
   else if (t.paid > t.total) e.paidNow = 'المدفوع أكبر من السعر بعد الخصم';
-  if (!paidChosen(f)) e.paidNow = 'اختر: دفع كامل، أو لسه ما دفعش، أو اكتب المبلغ المدفوع';
+  if (!paidChosen(f)) e.paidNow = 'اختر الدفع الكامل أو عدم الدفع بعد أو أدخل المبلغ المدفوع.';
   if (paidChosen(f) && t.remaining > 0) {
     const name = f.customerName.trim();
     if (!name || name === QUICK_CUSTOMER_NAME) e.customerName = 'اسم العميل مطلوب لأن عليه متبقي';
-    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم التليفون مطلوب لأن عليه متبقي';
+    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم الهاتف مطلوب لأن عليه مبلغًا متبقيًا.';
   }
   return e;
 }

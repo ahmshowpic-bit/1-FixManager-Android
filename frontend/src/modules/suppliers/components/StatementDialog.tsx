@@ -1,4 +1,5 @@
 import { useSettings } from '@/modules/settings/hooks/useSettings';
+import { customerError } from '@/lib/customerMessage';
 import { outputSupplierPdf } from '@/modules/reports/lib/androidReportPdf';
 import { isAndroidApp } from '@/lib/isAndroid';
 import { itemLabel } from '@/lib/itemName';
@@ -24,7 +25,7 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
   const [menu, setMenu] = useState<number | null>(null);
   const del = useSupplierWrite((v: { supplierId: number; purchaseId: number }) => suppliersApi.removePurchase(v.supplierId, v.purchaseId), () => { toast.success('تم حذف الفاتورة'); setConfirm(null); setMenu(null); });
   const s = q.data?.supplier ?? supplier;
-  const exportPdf=async(mode:'save'|'share')=>{if(!q.data||exporting)return;setExporting(true);try{const saved=await outputSupplierPdf(q.data,{name:settings.data?.shopName??'',phone:settings.data?.shopPhone??'',address:settings.data?.shopAddress??''},mode);if(mode==='save')toast(saved?'تم حفظ كشف المورد والتحقق منه':'تم إلغاء الحفظ');else toast('اختر المحادثة وأكمل الإرسال بنفسك');}catch(e){toast.error(e instanceof Error?e.message:'تعذّر إنشاء PDF');}finally{setExporting(false);}};
+  const exportPdf=async(mode:'save'|'share')=>{if(!q.data||exporting)return;setExporting(true);try{const saved=await outputSupplierPdf(q.data,{name:settings.data?.shopName??'',phone:settings.data?.shopPhone??'',address:settings.data?.shopAddress??''},mode);if(mode==='save')toast(saved?'تم حفظ كشف المورد والتحقق منه':'تم إلغاء الحفظ');else toast('اختر المحادثة وأكمل الإرسال بنفسك');}catch(e){toast.error(customerError(e,'تعذّر إنشاء PDF'));}finally{setExporting(false);}};
 
   return (
     <DialogShell open={supplier !== null} onOpenChange={(o) => { if (!o) { setConfirm(null); onClose(); } }} size="xl" title={supplier ? `كشف حساب: ${supplier.name}` : ''} description={supplier?.phone ?? undefined}>

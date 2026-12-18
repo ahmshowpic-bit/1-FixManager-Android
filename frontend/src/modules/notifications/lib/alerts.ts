@@ -79,8 +79,8 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     out.push({
       id: 'stock', tone: 'warning', count: n, to: `/inventory?status=${outOfStock ? 'out' : 'low'}`,
       title: outOfStock ? `${pick(n, 'صنف واحد نافد', 'صنفان نافدان', '# أصناف نافدة', '# صنفًا نافدًا')}` : `${pick(n, 'صنف واحد قارب على النفاد', 'صنفان قاربا على النفاد', '# أصناف قاربت على النفاد', '# صنفًا قارب على النفاد')}`,
-      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب ينفد' : 'أصناف قاربت تنفد'),
-      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'المخزون محتاج تعبئة',
+      label: outOfStock ? (n === 1 ? 'صنف نافد' : 'أصناف نافدة') : (n === 1 ? 'صنف قارب على النفاد' : 'أصناف قاربت على النفاد'),
+      detail: outOfStock && stock.low > 0 ? `و${stock.low} قاربت على النفاد` : 'يحتاج المخزون إلى إعادة تعبئة.',
     });
   }
 
@@ -89,7 +89,7 @@ export function buildAlerts({ inRepair, ready, readyAllLoaded, debtors, stock, s
     out.push({
       id: 'suppliers', tone: 'warning', count: n, to: '/suppliers?owing=1',
       title: pick(n, 'مورد واحد له مبلغ', 'موردان لهما مبالغ', '# موردين لهم مبالغ', '# موردًا لهم مبالغ'),
-      label: n === 1 ? 'مورد له مبلغ' : 'موردين لهم مبالغ',
+      label: n === 1 ? 'مورد له مبلغ' : 'موردون لهم مبالغ',
       detail: `الإجمالي ${formatEgp(suppliers.total)}`,
     });
   }

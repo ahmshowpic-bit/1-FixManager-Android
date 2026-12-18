@@ -1,4 +1,5 @@
 import { PhoneFeatures, phoneAvailable } from '@/lib/phoneFeatures';
+import { customerError } from '@/lib/customerMessage';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import type { LoginResult } from '@shared/types/staff';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -120,7 +121,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
       const r = await settingsApi.login(w === 'manager' ? 'manager' : w.id, value);
       onUnlock({ role: r.role, name: r.name, technicianId: r.technicianId }, r.alert);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'تعذّر التحقق من الرمز');
+      setError(customerError(e, 'تعذّر التحقق من الرمز'));
       pinRef.current = ''; setPin(''); setShake(true); window.setTimeout(() => setShake(false), 450);
     } finally { busyRef.current = false; setBusy(false); }
   }, [onUnlock]);
@@ -152,14 +153,14 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
       await settingsApi.pinRecover(recoveryKey);
       await qc.invalidateQueries({ queryKey: setKeys.settings });       // pinEnabled turns false, the layout opens by itself
       onUnlock(MANAGER_ACTOR, null);
-    } catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الاسترجاع'); }
+    } catch (e) { setError(customerError(e, 'تعذّر الاسترجاع')); }
     finally { setBusy(false); }
   };
 
   const enterAsGuest = async (): Promise<void> => {
     setBusy(true); setError('');
     try { const r = await settingsApi.guest(); onUnlock({ role: r.role, name: r.name, technicianId: null }, null); }
-    catch (e) { setError(e instanceof Error ? e.message : 'تعذّر الدخول'); }
+    catch (e) { setError(customerError(e, 'تعذّر الدخول')); }
     finally { setBusy(false); }
   };
 
@@ -220,7 +221,7 @@ export function LockScreen({ shopName, onUnlock, allowGuest }: { shopName: strin
                 <button type="button" aria-label="مسح" disabled={busy} onClick={back} className="flex min-h-12 items-center justify-center rounded-[22px] border border-white/10 bg-white/5 transition-colors hover:bg-white/20 disabled:opacity-50"><Delete size={24} /></button>
               </div>
             </div>
-            {PERSONAL_ANDROID && biometric && <Button disabled={busy} onClick={()=>{void PhoneFeatures.unlock().then(async r=>{try{await submit(r.pin);}finally{r.pin='';}}).catch(e=>setError(e instanceof Error?e.message:'استخدم رمز البرنامج'));}}>فتح بالبصمة</Button>}
+            {PERSONAL_ANDROID && biometric && <Button disabled={busy} onClick={()=>{void PhoneFeatures.unlock().then(async r=>{try{await submit(r.pin);}finally{r.pin='';}}).catch(e=>setError(customerError(e,'استخدم رمز البرنامج')));}}>فتح بالبصمة</Button>}
             {who === 'manager'
               ? <button type="button" className="rounded-full border border-indigo-300/40 bg-indigo-400/10 px-5 py-2 text-sm text-indigo-100 hover:bg-indigo-400/20" onClick={() => { reset(); setForgot(true); setError(''); }}>نسيت الرمز؟</button>
               : <p className="text-xs text-white/50">نسيت رمزك؟ اطلب من المدير تغييره.</p>}

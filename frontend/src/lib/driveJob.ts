@@ -53,7 +53,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
     writePending(null);
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
     set({ phase: 'idle' });                               // the dark toast is the one success notice (no banner)
-    toast.success('تم رفع النسخة إلى Google Drive');
+    toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);
     if (opts.auto) await settingsApi.remove(name).catch(() => undefined);   // the Drive copy is the backup
     onDone();
@@ -68,7 +68,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
 
 /** Makes the encrypted copy on the phone, then uploads it. Returns at once; never throws. A short foreground service keeps Android from freezing the app meanwhile. */
 export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJobOptions = {}): boolean {
-  if (driveJobBusy()) { if (!opts.auto) toast('نسخة قيد الرفع بالفعل'); return false; }
+  if (driveJobBusy()) { if (!opts.auto) toast('يوجد رفع نسخة احتياطية جارٍ بالفعل.'); return false; }
   set({ phase: 'creating' });
   void (async () => {
     const startedAt = Date.now();
@@ -104,12 +104,12 @@ export async function resumeDriveBackup(onDone: () => void): Promise<void> {
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
     set({ phase: 'idle' });
-    toast.success('تم رفع النسخة إلى Google Drive');
+    toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);
     onDone();
     return;
   }
   await DriveBackup.clearNotification?.().catch(() => undefined);
-  toast('نكمل رفع النسخة اللي اتقطعت');
+  toast('جارٍ استكمال رفع النسخة الاحتياطية.');;
   await upload(name, Date.now(), onDone, {});
 }

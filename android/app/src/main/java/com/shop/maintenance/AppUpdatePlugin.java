@@ -82,7 +82,7 @@ public class AppUpdatePlugin extends Plugin {
   new Thread(() -> {
    File part = new File(dir(), APK_NAME + "." + sha.substring(0, 12) + ".part"), out = new File(dir(), APK_NAME);
    try {
-    if (size > 0 && dir().getUsableSpace() < size + size / 5) throw new UpdateError("SPACE", "المساحة على الهاتف لا تكفي للتحديث. امسح بعض الملفات وأعد المحاولة.");
+    if (size > 0 && dir().getUsableSpace() < size + size / 5) throw new UpdateError("SPACE", "المساحة على الهاتف لا تكفي للتحديث. احذف بعض الملفات وحاول مرة أخرى.");
     UpdateDownloader.run(url, part, out, sha, size, 6, 3000L, 15000, 30000,
      (pct, sent, total) -> { JSObject p = new JSObject(); p.put("percent", pct); p.put("sent", sent); p.put("total", total); notifyListeners("progress", p); },
      () -> cancelled);
@@ -90,7 +90,7 @@ public class AppUpdatePlugin extends Plugin {
     call.resolve(new JSObject().put("ok", true));
    } catch (UpdateDownloader.Fail e) { if (!"NETWORK".equals(e.code) && !"CANCELLED".equals(e.code)) part.delete(); out.delete(); call.reject(e.getMessage(), e.code);
    } catch (UpdateError e) { out.delete(); call.reject(e.getMessage(), e.code);
-   } catch (Exception e) { out.delete(); call.reject("تعذّر تجهيز التحديث. [" + e.getClass().getSimpleName() + "]", "FAILED");
+   } catch (Exception e) { out.delete(); call.reject("تعذّر تجهيز التحديث. حاول مرة أخرى.", "FAILED");
    } finally { busy = false; }
   }).start();
  }
@@ -135,6 +135,6 @@ public class AppUpdatePlugin extends Plugin {
    Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
    c.startActivity(i);
    call.resolve(new JSObject().put("started", true));
-  } catch (Exception e) { call.reject("تعذّر فتح شاشة التثبيت. [" + e.getClass().getSimpleName() + "]", "FAILED"); }
+  } catch (Exception e) { call.reject("تعذّر فتح شاشة التثبيت. حاول مرة أخرى.", "FAILED"); }
  }
 }

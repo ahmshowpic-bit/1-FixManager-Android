@@ -38,13 +38,17 @@ export const inventoryApi = {
 
 /** Every out-of-stock and low-stock item (the list endpoint caps a page at 200, so this walks the pages). Used by the shortages report. */
 export async function fetchAllShortages(): Promise<InventoryItem[]> {
-  const all: InventoryItem[] = [];
-  for (const status of ['out', 'low'] as const) {
-    for (let page = 1; page <= 50; page++) {
-      const r = await inventoryApi.list({ status, page, pageSize: 200 });
-      all.push(...r.rows);
-      if (r.rows.length === 0 || page * 200 >= r.total) break;
-    }
-  }
-  return all;
+  // The two statuses are independent, and once the first page reports the total the
+  // remaining pages are too: fetch them together instead of one round-trip at a time.
+  const byStatus = async (status: 'out' | 'low'): Promise<InventoryItem[]> => {
+    const first = await inventoryApi.list({ status, page: 1, pageSize: 200 });
+    const pages = Math.min(50, Math.ceil(first.total / 200));
+    if (pages <= 1) return first.rows;
+    const rest = await Promise.all(
+      Array.from({ length: pages - 1 }, (_, i) => inventoryApi.list({ status, page: i + 2, pageSize: 200 })),
+    );
+    return [...first.rows, ...rest.flatMap((r) => r.rows)];
+  };
+  const [out, low] = await Promise.all([byStatus('out'), byStatus('low')]);
+  return [...out, ...low];
 }

@@ -26,13 +26,13 @@ export interface ReadyMessageInput { name: string; device: string | null; total:
 export function readyMessage(i: ReadyMessageInput): string {
   const device = i.device?.trim();
   const lines = [
-    `السلام عليكم ${i.name} 👋`,
-    `جهازك${device ? ` ${device}` : ''} جاهز للاستلام ✅`,
+    `السلام عليكم ${i.name}،`,
+    `جهازك${device ? ` ${device}` : ''} جاهز للاستلام.`,
   ];
-  if (i.remaining > 0) lines.push(`المطلوب: ${formatEgp(i.remaining)}`);
-  else if (i.total > 0) lines.push('الحساب مسدّد بالكامل');
+  if (i.remaining > 0) lines.push(`المبلغ المطلوب: ${formatEgp(i.remaining)}.`);
+  else if (i.total > 0) lines.push('الحساب مسدد بالكامل.');
   if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
-  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
+  lines.push(`شكرًا لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}.`);
   return lines.join('\n');
 }
 
@@ -42,11 +42,11 @@ export interface DebtMessageInput { name: string; device: string | null; remaini
 export function debtMessage(i: DebtMessageInput): string {
   const device = i.device?.trim();
   const lines = [
-    `السلام عليكم ${i.name} 👋`,
-    `بنفكّرك بالمتبقي${device ? ` على ${device}` : ''}: ${formatEgp(i.remaining)}`,
+    `السلام عليكم ${i.name}،`,
+    `نذكّرك بالمبلغ المتبقي${device ? ` على ${device}` : ''}: ${formatEgp(i.remaining)}.`,
   ];
   if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
-  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
+  lines.push(`شكرًا لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}.`);
   return lines.join('\n');
 }
 

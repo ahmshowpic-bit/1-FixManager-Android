@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { customerError } from '@/lib/customerMessage';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { treasuryApi } from '@/api/treasury';
@@ -60,7 +61,7 @@ function Inner({ action, balance, onClose, initialAmount }: { action: MoneyActio
     submitting.current = true;
     run.mutate(amount, {
       onError: (e) => {
-        setError(e instanceof Error ? e.message : 'تعذّر تأكيد العملية. راجع السجل والرصيد قبل إعادة المحاولة.');
+        setError(customerError(e, 'تعذّر تأكيد العملية. راجع السجل والرصيد قبل إعادة المحاولة.'));
         void qc.invalidateQueries({ queryKey: trKeys.all });
       },
       onSettled: () => { submitting.current = false; },

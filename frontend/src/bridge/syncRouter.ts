@@ -13,6 +13,7 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, submitPairing, type SyncPlatform } from '../lib/syncExchange';
+import { validateQueueSession } from '../lib/firebaseAuth';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
 import { failureText } from '../../../backend/src/core/sync/failureText';
@@ -100,6 +101,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.get('/', async (_req: MiniRequest, res: MiniResponse) => {
     // The feed starts itself the moment the pieces are there. The card polls this route, so a session restored after an
     // upgrade (or a link that completed a second ago) brings the feed up within one poll, with nothing pressed.
+    // The live Firebase session is the one truth for «مرتبط»: validate it (throttled) before answering, so a
+    // dead grant clears the session here and the card shows «ربط حساب Google» instead of a stale «مرتبط».
+    await validateQueueSession().catch(() => undefined);
     await ensureLinked(db).catch(() => null);   // a Google session that just arrived stores the shop id here
     if (!watch?.running()) void startWatch().catch(() => undefined);
     res.json({ success: true, data: {
@@ -156,7 +160,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** Older builds deleted here on confirm. Protocol 2 keeps the endpoint answering the same report — and deletes nothing. */
   r.post('/duplicates/ledger', async (req: MiniRequest, res: MiniResponse) => {
     const body = (req.body ?? {}) as { confirm?: unknown };
-    if (body.confirm !== true) throw new AppError('VALIDATION_ERROR', 'لازم تأكيد قبل الحذف', 422);
+    if (body.confirm !== true) throw new AppError('VALIDATION_ERROR', 'يلزم التأكيد قبل الحذف.', 422);
     res.json({ success: true, data: await dedupeLedger(db, true) });
   });
 
@@ -169,7 +173,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     }
     if (!queued) {
       // No config or no shop linked: Drive is backup only, so there is no fallback to pretend with.
-      throw new AppError('CONFLICT', 'مفيش ربط بحساب Google على الموبايل. اضغط «ربط حساب Google» في كارت المزامنة ده، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.', 409);
+      throw new AppError('CONFLICT', 'لا يوجد حساب Google مرتبط بهذا الهاتف. اضغط «ربط حساب Google» في بطاقة المزامنة، ثم أدخل الكود الظاهر على الكمبيوتر.', 409);
     }
     // Unpaired/fenced is a state the card explains (with the pairing entry beside it), not an error
     // to shout on every launch: the run simply reports where the phone stands and sends nothing.
@@ -202,7 +206,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    */
   r.post('/pairing/submit', async (req: MiniRequest, res: MiniResponse) => {
     const code = String(bodyOf(req).code ?? '').trim();
-    if (!/^\d{6}$/.test(code)) throw new AppError('VALIDATION_ERROR', 'الكود ٦ أرقام زي ما هو ظاهر على الكومبيوتر.', 422);
+    if (!/^\d{6}$/.test(code)) throw new AppError('VALIDATION_ERROR', 'يتكون الكود من ٦ أرقام كما يظهر على الكمبيوتر.', 422);
+    // Force the liveness check: a dead session must fail here as «اربط أولًا» AND flip the card to the link
+    // button on its next poll — never one without the other.
+    await validateQueueSession(true).catch(() => undefined);
     try {
       await submitPairing(db, code);
     } catch (e) {
@@ -221,19 +228,19 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    */
   r.post('/replace-data', async (req: MiniRequest, res: MiniResponse) => {
     if (bodyOf(req).confirm !== true) {
-      throw new AppError('VALIDATION_ERROR', 'لازم تأكيد صريح قبل استبدال بيانات الموبايل.', 422);
+      throw new AppError('VALIDATION_ERROR', 'يلزم تأكيد صريح قبل استبدال بيانات الهاتف.', 422);
     }
     try {
       await replacePhoneDataWithPcSnapshot(db);
     } catch (e) {
       const code = String((e as Error).message);
       if (code === 'REPLACE_VERIFIED') {
-        throw new AppError('CONFLICT', 'الموبايل مربوط وبياناته متأكدة مع الكومبيوتر، فمش هنمسحها من هنا. لو عايز تربط من جديد، اطلب كود ربط جديد من الكومبيوتر.', 409);
+        throw new AppError('CONFLICT', 'الهاتف مرتبط بالكمبيوتر وبياناته مؤكدة، لذلك لا يمكن حذفها من هنا. للربط من جديد، اطلب كود ربط جديدًا من الكمبيوتر.', 409);
       }
       if (code === 'REPLACE_IN_PROGRESS') {
-        throw new AppError('CONFLICT', 'أول نقلة شغالة وبدأت توصل فعلًا. سيبها تخلص وتتأكد، وبعدها كل حاجة هتشتغل لوحدها.', 409);
+        throw new AppError('CONFLICT', 'النقل الأول جارٍ بالفعل. اتركه حتى يكتمل ويتم التحقق منه، ثم سيعمل كل شيء تلقائيًا.', 409);
       }
-      throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّر استبدال بيانات الموبايل.'), 422);
+      throw new AppError('INTERNAL_ERROR', arabicOr(e, 'تعذّر استبدال بيانات الهاتف.'), 422);
     }
     stopWatch();   // unpaired now: nothing to watch until he pairs again with a code
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
@@ -299,11 +306,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.post('/dropped/dismiss', async (req: MiniRequest, res: MiniResponse) => {
     const b = bodyOf(req);
     const id = Number(b.id);
-    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'التنبيه مش موجود', 422);
+    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'التنبيه غير موجود.', 422);
     try {
       res.json({ success: true, data: await dismissSuspect(db, id) });
     } catch {
-      throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتقفل قبل كده', 422);
+      throw new AppError('VALIDATION_ERROR', 'سبق إغلاق هذا التنبيه.', 422);
     }
   });
 
@@ -311,8 +318,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.post('/dropped/restore', async (req: MiniRequest, res: MiniResponse) => {
     const b = bodyOf(req);
     const id = Number(b.id);
-    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'الدفعة مش موجودة', 422);
-    if (!payments) throw new AppError('INTERNAL_ERROR', 'مش متاح على النسخة دي', 422);
+    if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION_ERROR', 'الدفعة غير موجودة.', 422);
+    if (!payments) throw new AppError('INTERNAL_ERROR', 'هذا الإجراء غير متاح في هذه النسخة.', 422);
     try {
       res.json({ success: true, data: await restoreDropped(db, id, async (a) => {
         if (a.tbl !== 'repair_payments') return null;      // a supplier payment goes through its own screen
@@ -323,8 +330,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       }) });
     } catch (e) {
       const code = String((e as Error).message);
-      if (code === 'ALREADY_RESTORED') throw new AppError('VALIDATION_ERROR', 'الدفعة دي اتسجلت قبل كده', 422);
-      if (code === 'DROPPED_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'الدفعة دي مش موجودة', 422);
+      if (code === 'ALREADY_RESTORED') throw new AppError('VALIDATION_ERROR', 'سبق تسجيل هذه الدفعة.', 422);
+      if (code === 'DROPPED_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'هذه الدفعة غير موجودة.', 422);
       throw e;
     }
   });
@@ -355,8 +362,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       res.json({ success: true, data: await resolveNotice(db, id, choice) });
     } catch (e) {
       const code = String((e as Error).message);
-      if (code === 'ALREADY_RESOLVED') throw new AppError('VALIDATION_ERROR', 'التنبيه ده اتجاوب قبل كده', 422);
-      if (code === 'NOTICE_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'التنبيه ده مش موجود', 422);
+      if (code === 'ALREADY_RESOLVED') throw new AppError('VALIDATION_ERROR', 'سبق الرد على هذا التنبيه.', 422);
+      if (code === 'NOTICE_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'هذا التنبيه غير موجود.', 422);
       throw e;
     }
   });
@@ -373,9 +380,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       const code = String((e as Error).message);
       // «خلص» on a question that is already answered IS answered: it must leave his screen, not answer back with an error.
       if (code === 'ALREADY_RESOLVED') { res.json({ success: true, data: { resolved: true, already: true } }); return; }
-      if (code === 'CONFLICT_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'السؤال ده مش موجود', 422);
-      if (code === 'DELIVERED_ELSEWHERE') throw new AppError('CONFLICT', 'الكومبيوتر سلّم الفاتورة ومسجل الفلوس. اختار «خد قيمة الكومبيوتر».', 409);
-      if (code === 'DELIVERY_STANDS') throw new AppError('CONFLICT', 'التسليم مش بيترجع. الفاتورة مسلّمة على الكومبيوتر وفلوسها متسجلة.', 409);
+      if (code === 'CONFLICT_NOT_FOUND') throw new AppError('VALIDATION_ERROR', 'هذا السؤال غير موجود.', 422);
+      if (code === 'DELIVERED_ELSEWHERE') throw new AppError('CONFLICT', 'سلّم الكمبيوتر الفاتورة وسجّل المبلغ. اختر «استخدام قيمة الكمبيوتر».', 409);
+      if (code === 'DELIVERY_STANDS') throw new AppError('CONFLICT', 'لا يمكن التراجع عن التسليم. الفاتورة مسلّمة على الكمبيوتر ومبلغها مسجل.', 409);
       throw e;
     }
   });

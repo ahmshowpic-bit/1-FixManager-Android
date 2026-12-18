@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { customerError } from '@/lib/customerMessage';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
@@ -20,12 +21,12 @@ export function BackupPinPrompt({ onDone }: { onDone: () => void }) {
     try {
       await SecretStore.set(pin);
       clearBackupPinNeeded();
-      toast.success('تم. النسخة الاحتياطية هتتاخد لوحدها كل يوم.');
+      toast.success('تم الحفظ. ستُحفظ النسخة الاحتياطية تلقائيًا كل يوم.');
       onDone();
       void maybeLocalCopy();          // the copy the prompt promised is taken now, with or without Drive
       void maybeAutoBackup();
     } catch (e) {
-      toast.error(`تعذّر حفظ الرقم. ${(e as Error)?.message ?? ''}`);
+      toast.error(customerError(e, 'تعذّر حفظ الرقم. حاول مرة أخرى.'));
     } finally { setBusy(false); }
   };
   return (
@@ -33,14 +34,14 @@ export function BackupPinPrompt({ onDone }: { onDone: () => void }) {
       <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-5">
         <h2 className="text-lg font-bold">رقم سري للنسخة الاحتياطية</h2>
         <p className="mt-2 text-xs leading-6 text-muted">
-          النسخة الاحتياطية بتتاخد لوحدها كل يوم. اختار ٤ أرقام تحميها بيهم — هما اللي هنسألك عليهم لو احتجنا نرجّع بياناتك.
+          تُحفظ النسخة الاحتياطية تلقائيًا كل يوم. اختر ٤ أرقام لحمايتها؛ ستُطلب عند استعادة بياناتك.
         </p>
         <input value={pin} onChange={(e) => setPin(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4} placeholder="٤ أرقام"
           className="mt-3 w-full rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
         <input value={again} onChange={(e) => setAgain(backupPinDigits(e.target.value))} inputMode="numeric" maxLength={4} placeholder="تأكيد الرقم"
           className="mt-2 w-full rounded-xl border border-border bg-background px-3 py-2 text-center text-lg tracking-[0.5em]" />
         <Button className="mt-3 w-full" disabled={busy || !isBackupPin(pin) || pin !== again} onClick={() => void save()}>
-          {busy ? 'جارٍ الحفظ…' : 'احفظ الرقم'}
+          {busy ? 'جارٍ الحفظ…' : 'حفظ الرقم'}
         </Button>
       </div>
     </div>

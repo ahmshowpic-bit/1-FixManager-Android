@@ -175,8 +175,8 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
 
 export async function handleApi(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<BridgeReply> {
   const { app } = await ready();
-  if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الموبايل' } } };
-  if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الموبايل شخصية، دخول الفنيين غير متاح' } } };
+  if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الهاتف.' } } };
+  if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الهاتف شخصية؛ دخول الفنيين غير متاح.' } } };
   return serialized(async () => {
     const changesRepairs=method!=='GET'&&(/^\/repairs(?:\/|$)/.test(path)||/\/backups\/.*\/restore/.test(path));
     if(changesRepairs)await platform?.invalidateReminders?.().catch(()=>{});

@@ -15,7 +15,7 @@ public class DriveKeepAliveService extends Service {
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   try{
    if(Build.VERSION.SDK_INT>=26){NotificationManager m=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);if(m.getNotificationChannel(DriveBackupPlugin.NCH)==null)m.createNotificationChannel(new NotificationChannel(DriveBackupPlugin.NCH,"نسخ Google Drive الاحتياطي",NotificationManager.IMPORTANCE_LOW));}
-   Notification n=new NotificationCompat.Builder(this,DriveBackupPlugin.NCH).setSmallIcon(R.drawable.ic_notification).setContentTitle("جاري تجهيز النسخة الاحتياطية").setOngoing(true).setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build();
+   Notification n=new NotificationCompat.Builder(this,DriveBackupPlugin.NCH).setSmallIcon(R.drawable.ic_notification).setContentTitle("جارٍ تجهيز النسخة الاحتياطية").setOngoing(true).setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build();
    if(Build.VERSION.SDK_INT>=29)startForeground(DriveBackupPlugin.SID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);else startForeground(DriveBackupPlugin.SID,n);
   }catch(Exception e){stopSelf();}
   return START_NOT_STICKY;

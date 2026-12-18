@@ -1,4 +1,5 @@
 import type { RepairDetails } from '@shared/types/repairs';
+import { customerError } from '@/lib/customerMessage';
 import { Wrench } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -24,11 +25,11 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
   const [f, setF] = useState({ problem: repair.problem ?? '', deviceModel: repair.deviceModel ?? '', name: anonymous ? '' : customer?.name ?? '', phone: customer?.phone ?? '' });
   const [showErrors, setShowErrors] = useState(false);
   const qc = useQueryClient();
-  const convert = useConvertQuick(repair.id, () => { toast.success(`تم ترحيل ${repair.deviceCode} لصيانة عادية`); onOpenChange(false); onConverted(); });
+  const convert = useConvertQuick(repair.id, () => { toast.success(`تم تحويل ${repair.deviceCode} إلى صيانة عادية.`); onOpenChange(false); onConverted(); });
 
   const errors: Record<string, string> = {};
   if (anonymous && !f.name.trim()) errors.name = 'اسم العميل مطلوب';
-  if (needsPhone && phoneDigits(f.phone).length < MIN_PHONE_DIGITS) errors.phone = 'رقم التليفون مطلوب';
+  if (needsPhone && phoneDigits(f.phone).length < MIN_PHONE_DIGITS) errors.phone = 'رقم الهاتف مطلوب.';
   const err = (k: string): string | undefined => (showErrors ? errors[k] : undefined);
 
   const submit = async () => {
@@ -44,14 +45,14 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
         deviceModel: f.deviceModel.trim() || null,
         ...(anonymous ? { customer: { name: f.name.trim(), ...(phone ? { phone } : {}) } } : {}),
       });
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر حفظ رقم العميل'); }
+    } catch (e) { toast.error(customerError(e, 'تعذّر حفظ رقم العميل')); }
   };
 
   return (
     <DialogShell
       open={open} onOpenChange={onOpenChange} size="md"
       title={<span className="flex items-center gap-2"><Wrench size={18} aria-hidden="true" />ترحيل لصيانة عادية</span>}
-      description={`${repair.deviceCode} هترجع «تحت الصيانة» بنفس الرقم`}
+      description={`ستعود ${repair.deviceCode} إلى «تحت الصيانة» بالرقم نفسه.`}
       footer={<>
         <Button onClick={() => void submit()} disabled={convert.isPending}>{convert.isPending ? 'جارٍ الترحيل…' : 'ترحيل'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -59,7 +60,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
     >
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
-          القطعة متتخصمش من المخزون تاني{repair.paidTotal > 0 ? `، والمدفوع ${formatEgp(repair.paidTotal)} بيفضل دفعة مقدمة` : ''}. المتبقي: {formatEgp(repair.remaining)}.
+          لن تُخصم القطعة من المخزون مرة أخرى{repair.paidTotal > 0 ? `، ويبقى المدفوع ${formatEgp(repair.paidTotal)} دفعة مقدمة` : ''}. المتبقي: {formatEgp(repair.remaining)}.
         </p>
         <Field label="العطل" htmlFor="cv-problem"><Input id="cv-problem" autoFocus value={f.problem} onChange={(e) => setF({ ...f, problem: e.target.value })} /></Field>
         <Field label="موديل الجهاز" htmlFor="cv-model"><Input id="cv-model" value={f.deviceModel} onChange={(e) => setF({ ...f, deviceModel: e.target.value })} /></Field>
@@ -68,7 +69,7 @@ export function ConvertQuickDialog({ details, open, onOpenChange, onConverted }:
             <Field label="اسم العميل" htmlFor="cv-name" required error={err('name')}>
               <Input id="cv-name" readOnly={!anonymous} aria-invalid={!!err('name')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             </Field>
-            <Field label="رقم التليفون" htmlFor="cv-phone" required error={err('phone')}>
+            <Field label="رقم الهاتف" htmlFor="cv-phone" required error={err('phone')}>
               <Input id="cv-phone" dir="ltr" inputMode="tel" className="text-right" aria-invalid={!!err('phone')} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
             </Field>
           </div>

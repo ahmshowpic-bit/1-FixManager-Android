@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { customerError } from '@/lib/customerMessage';
 import { toast } from 'sonner';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { settingsApi } from '@/api/settings';
@@ -47,7 +48,7 @@ const discardCache = async (path: string = CACHE): Promise<void> => { await File
 /** Turning it on stores the computer backup password, so the first automatic pull does not have to ask anything. */
 export async function enablePull(pcPassword: string): Promise<void> {
   try { await SecretStore.set(pcPassword, PC_SLOT); }
-  catch { throw new Error('تعذّر حفظ كلمة المرور على هذا التليفون. جرّب تاني.'); }
+  catch { throw new Error('تعذّر حفظ كلمة المرور على هذا الهاتف. حاول مرة أخرى.'); }
   savePull({ ...loadPull(), on: true, lastTryAt: 0 });
 }
 /** Turning it off forgets the computer password. The daily backup's own number is never touched here. */
@@ -128,17 +129,17 @@ export async function pullNow(onDone: () => void, opts: { announce?: boolean } =
     });
     if (event.kind === 'applied') {
       // the backup was applied on the live connection: every screen re-reads it in place, no app restart
-      toast.success(`تم تطبيق نسخة الكمبيوتر. نسخة أمان من بياناتك القديمة محفوظة في القايمة باسم ${event.safetyCopy}.`);
+      toast.success('تم تطبيق نسخة الكمبيوتر. حُفظت نسخة أمان من بياناتك السابقة في القائمة.');
       onDone();
       await refreshAllQueries().catch(() => undefined);
     } else if (event.kind === 'same') {
-      toast.success('النسخة اللي على الكمبيوتر فيها نفس البيانات اللي عندك، فما اتحملتش نسخة أمان ولا اتغيّر أي حاجة.');
+      toast.success('نسخة الكمبيوتر مطابقة لبياناتك الحالية. لم يتغير شيء.');
       onDone();
     } else if (event.kind === 'added') {
-      toast.success('نسخة الكمبيوتر الأحدث نزلت للقايمة. ما اتطبقتش لأن فيه شغل بدأ على التطبيق؛ هتتطبق أول ما تفتحه.');
+      toast.success('وصلت نسخة الكمبيوتر الأحدث إلى القائمة. ستُطبق عند فتح التطبيق في المرة التالية.');
       onDone();
-    } else if (event.kind === 'kept' && opts.announce) toast.error(event.message);
-    else if (event.kind === 'failed' && opts.announce) toast.error(event.message);
+    } else if (event.kind === 'kept' && opts.announce) toast.error(customerError(event.message, 'تعذّر تطبيق نسخة الكمبيوتر. بياناتك الحالية لم تتغير.'));
+    else if (event.kind === 'failed' && opts.announce) toast.error(customerError(event.message, 'تعذّر تطبيق نسخة الكمبيوتر. بياناتك الحالية لم تتغير.'));
     return event;
   } finally { running = false; setPulling(false); }
 }

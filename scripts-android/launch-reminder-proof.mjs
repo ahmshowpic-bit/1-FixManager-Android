@@ -55,7 +55,7 @@ const receiver = read('android/app/src/main/java/com/shop/maintenance/ReminderRe
 check('NATIVE', 'the notification title is the one built from the device (the row\'s title), never the ticket number',
   /setContentTitle\(title\)/.test(receiver) && !/setContentTitle\([^)]*(deviceCode|repairNumber|code_number)/.test(receiver));
 check('NATIVE', 'the lock-screen (public) version shows no shop data at all',
-  /setPublicVersion\(publicNotice\)/.test(receiver) && /setContentText\("تذكير صيانة خاص، افتح البرنامج"\)/.test(receiver));
+  /setPublicVersion\(publicNotice\)/.test(receiver) && /setContentText\("تذكير صيانة خاص. افتح التطبيق."\)/.test(receiver));
 check('NATIVE', 'tapping carries the repair id to the app', /putExtra\("openRepairId",openRepairId\)/.test(receiver) && /putExtra\("openRepairs",true\)/.test(receiver));
 check('NATIVE', 'a cold start from a notification routes too (onCreate), and so does a tap while it is open (onNewIntent)',
   /routeReminder\(getIntent\(\)\)/.test(activity) && /onNewIntent[\s\S]{0,200}routeReminder\(intent\)/.test(activity));

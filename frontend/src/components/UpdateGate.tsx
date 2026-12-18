@@ -38,7 +38,7 @@ export function UpdateGate() {
         )}
         {u.phase === 'permission' && (
           <>
-            <p className="mt-4 text-sm leading-7">أول مرة فقط: أندرويد يطلب منك السماح لـ Fix Manager بتثبيت التحديثات. فعّل "السماح من هذا المصدر" ثم ارجع بزر الرجوع، والتحديث يكمل لوحده.</p>
+            <p className="mt-4 text-sm leading-7">أول مرة فقط: أندرويد يطلب منك السماح لـ Fix Manager بتثبيت التحديثات. فعّل «السماح من هذا المصدر»، ثم عد بزر الرجوع وسيستمر التحديث تلقائيًا.</p>
             <button type="button" data-update-permission onClick={() => void openInstallSettings()} className="mt-4 flex h-12 w-full items-center justify-center rounded-xl bg-primary font-extrabold text-white">فتح إعدادات السماح</button>
           </>
         )}

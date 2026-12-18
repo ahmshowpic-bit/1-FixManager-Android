@@ -1,7 +1,7 @@
 import { Copy, MessageCircle, ShieldCheck, KeyRound } from 'lucide-react';
+import { customerError } from '@/lib/customerMessage';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ApiError } from '@/api/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -26,14 +26,14 @@ export function LicenseCard({ standalone = false, embedded = false }: { standalo
   const copyId = async () => {
     if (!s) return;
     if (await copyText(s.deviceId)) toast.success('تم نسخ كود الجهاز');
-    else toast.error('تعذّر النسخ، انسخ الكود يدويًا');
+    else toast.error('تعذّر النسخ. انسخ الكود يدويًا.');
   };
   const submit = () => {
     setError('');
     if (!code.trim()) return setError('الصق كود التفعيل أولًا');
     activate.mutate(code, {
       onSuccess: () => { setCode(''); toast.success('تم تحديث الترخيص'); },
-      onError: (e) => setError(e instanceof ApiError ? e.message : 'تعذّر التفعيل، حاول مرة أخرى'),
+      onError: (e) => setError(customerError(e, 'تعذّر التفعيل. حاول مرة أخرى.')),
     });
   };
 

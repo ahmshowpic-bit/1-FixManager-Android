@@ -62,7 +62,7 @@ export function bootstrapGuardAsync(db: ADb): MiniHandler {
       if (!(await isBootstrapPending(db))) return next();
       next(new AppError(
         'BOOTSTRAP_PENDING',
-        'الموبايل في وضع القراءة بس لحد ما تخلص أول نقلة من الكومبيوتر وتتأكد. استنى النقل يخلص، وبعدها كل حاجة هتشتغل لوحدها.',
+        'الهاتف للقراءة فقط حتى يكتمل النقل الأول من الكمبيوتر ويتم التحقق منه. انتظر اكتمال النقل، ثم سيعمل كل شيء تلقائيًا.',
         403,
       ));
     })().catch(next);

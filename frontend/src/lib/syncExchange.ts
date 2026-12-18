@@ -103,10 +103,10 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
  */
 export async function submitPairing(db: ADb, code: string): Promise<void> {
   const cfg = loadFirestoreConfig();
-  if (!cfg) throw new Error('النسخة دي مش متظبطة للمزامنة: مفيش إعدادات Firebase جوه التطبيق.');
-  if (!hasQueueSession()) throw new Error('اربط حساب Google الأول، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.');
+  if (!cfg) throw new Error('المزامنة غير مهيأة في هذه النسخة من التطبيق.');
+  if (!hasQueueSession()) throw new Error('اربط حساب Google أولًا، ثم أدخل الكود الظاهر على الكمبيوتر.');
   const shopId = await ensureLinked(db);
-  if (!shopId) throw new Error('اربط حساب Google الأول، وبعدها اكتب الكود اللي ظاهر على الكومبيوتر.');
+  if (!shopId) throw new Error('اربط حساب Google أولًا، ثم أدخل الكود الظاهر على الكمبيوتر.');
   await withDeviceClient(db, cfg, shopId, (client, identity) =>
     submitPairingRequest(db, client, identity.uid, code));
 }

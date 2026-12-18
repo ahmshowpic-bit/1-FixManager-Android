@@ -26,7 +26,7 @@ const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('
 const MIN_LOOKUP_DIGITS = 8;
 
 /** Ready-made faults: one tap adds it to the box, tapping again removes it. The box stays free text (several faults are joined with « + »). */
-const COMMON_PROBLEMS = ['شاشة', 'بطارية', 'مش بيشحن', 'سوكت', 'مايك', 'سماعة المكالمات', 'صوت (سبيكر)', 'سوفت وير', 'فورمات', 'تعليق / بطء', 'ماء / رطوبة', 'كاميرا', 'ويفي / شبكة', 'بصمة', 'لا يعمل'];
+const COMMON_PROBLEMS = ['شاشة', 'بطارية', 'لا يشحن', 'منفذ الشحن', 'ميكروفون', 'سماعة المكالمات', 'الصوت', 'البرمجيات', 'إعادة ضبط', 'تعليق / بطء', 'ماء / رطوبة', 'كاميرا', 'شبكة / Wi-Fi', 'بصمة', 'لا يعمل'];
 const SEP = ' + ';
 const splitProblems = (s: string): string[] => s.split(/\s*[+،,]\s*/).map((x) => x.trim()).filter(Boolean);
 
@@ -98,9 +98,9 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
 
   const pastePhone = async () => {
     const text = await pasteText();
-    if (text === null) { toast.error('تعذّر قراءة الحافظة، الصق النص يدويًا'); return; }
+    if (text === null) { toast.error('تعذّرت قراءة الحافظة. الصق النص يدويًا.'); return; }
     const pasted = phoneDigits(text);
-    if (!pasted) { toast.info('الحافظة مفيهاش رقم'); return; }
+    if (!pasted) { toast.info('لا تحتوي الحافظة على رقم.'); return; }
     setForm((f) => ({ ...f, phone: pasted }));
     document.getElementById('nr-phone')?.focus();
   };
@@ -130,7 +130,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
   const submit = () => {
     setShowErrors(true);
     if (!form.name.trim()) { toast.error('اسم العميل مطلوب'); return; }
-    if (digits.length >= MIN_LOOKUP_DIGITS && digits === debouncedDigits && lookup.isFetching) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
+    if (digits.length >= MIN_LOOKUP_DIGITS && digits === debouncedDigits && lookup.isFetching) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
     const phone = form.phone.trim() ? digits || form.phone.trim() : '';
     const payload: CreateRepairInput = {
       customer: linkedIntact && linked ? { id: linked.id } : match ? { id: match.id } : { name: form.name.trim(), ...(phone ? { phone } : {}) },
@@ -149,7 +149,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
   const registered = match ?? (linkedIntact ? linked : null);
   const steps: WizardStep[] = [
     {
-      id: 'phone', label: 'رقم الهاتف', heading: 'رقم هاتف العميل', hint: 'اكتب الرقم أولاً: لو العميل مسجَّل يظهر اسمه تلقائياً',
+      id: 'phone', label: 'رقم الهاتف', heading: 'رقم هاتف العميل', hint: 'أدخل الرقم أولًا؛ إذا كان العميل مسجلًا سيظهر اسمه تلقائيًا.',
       enterHint: 'next',
       body: (
         <div className="flex gap-2">
@@ -159,10 +159,10 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
       ),
       pinned: registered
         ? <p data-registered className="rounded-lg bg-success-soft px-3 py-2 text-sm font-semibold text-success">✓ عميل مسجَّل: {registered.name}</p>
-        : digits.length >= MIN_LOOKUP_DIGITS ? <p className="text-sm text-muted">{lookup.isFetching ? 'جارٍ البحث…' : 'العميل غير مسجَّل بهذا الرقم، اكتب اسمه في الخطوة التالية'}</p> : undefined,
+        : digits.length >= MIN_LOOKUP_DIGITS ? <p className="text-sm text-muted">{lookup.isFetching ? 'جارٍ البحث…' : 'العميل غير مسجل بهذا الرقم. أدخل اسمه في الخطوة التالية.'}</p> : undefined,
     },
     {
-      id: 'name', label: 'اسم العميل', heading: 'اسم العميل', hint: registered ? 'العميل مسجَّل بهذا الرقم، لذلك تم تخطّي كتابة الاسم' : 'اكتب اسم العميل',
+      id: 'name', label: 'اسم العميل', heading: 'اسم العميل', hint: registered ? 'العميل مسجل بهذا الرقم، لذلك تم تخطي إدخال الاسم.' : 'أدخل اسم العميل.',
       enterHint: 'next', validate: nameOk,
       body: (
         <div className="space-y-2">
@@ -174,11 +174,11 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
       ),
     },
     {
-      id: 'model', label: 'موديل الجهاز', heading: 'موديل الجهاز', hint: 'اكتب الموديل كما هو على الجهاز (اختياري)', enterHint: 'next',
+      id: 'model', label: 'موديل الجهاز', heading: 'موديل الجهاز', hint: 'أدخل الموديل كما هو مكتوب على الجهاز (اختياري).', enterHint: 'next',
       body: <Input id="nr-model" dir="ltr" lang="en" autoCapitalize="words" autoComplete="off" aria-label="موديل الجهاز" className="text-start" inputMode="text" value={form.deviceModel} onChange={(e) => set('deviceModel', e.target.value)} />,
     },
     {
-      id: 'problem', label: 'العطل', heading: 'إيه العطل؟', hint: 'اختار من الجاهز أو اكتب بنفسك. ممكن يتحدد بعد الفحص', enterHint: 'done',
+      id: 'problem', label: 'العطل', heading: 'ما العطل؟', hint: 'اختر من القائمة أو اكتبه بنفسك. يمكن تحديده بعد الفحص.', enterHint: 'done',
       body: (
         <div className="space-y-3">
           <div aria-label="أعطال شائعة" className="flex flex-wrap gap-1.5">
@@ -196,11 +196,11 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
     },
     {
       id: 'deposit', label: 'العربون', heading: 'عربون مستلم الآن؟', enterHint: 'next', skip: { label: 'تخطّي', run: () => set('deposit', null) },
-      hint: 'اختياري. لو العميل دفع جزءًا مقدمًا اكتبه. السعر لسه مش معروف، والمبلغ يتخصم من الحساب لما تجهّز الجهاز',
+      hint: 'اختياري. إذا دفع العميل جزءًا مقدمًا فأدخله. السعر غير معروف بعد، وسيُخصم المبلغ من الحساب عند تجهيز الجهاز.',
       body: (
         <div className="space-y-3">
           <Field label="العربون (ج.م)" htmlFor="nr-deposit"><MoneyInput id="nr-deposit" value={form.deposit} onChange={(v) => set('deposit', v)} /></Field>
-          <p className="text-xs text-muted">يتسجّل كدفعة «عربون عند الاستلام» فور حفظ العملية. المبلغ بيتكتب بإيدك دايمًا، ومفيش سعر بيتحط تلقائيًا.</p>
+          <p className="text-xs text-muted">يُسجل كدفعة «عربون عند الاستلام» فور حفظ العملية. تُدخل المبلغ بنفسك دائمًا، ولا يوضع أي سعر تلقائيًا.</p>
         </div>
       ),
     },

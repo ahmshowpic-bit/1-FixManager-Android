@@ -1,4 +1,5 @@
 import type { RepairDetails } from '@shared/types/repairs';
+import { customerError } from '@/lib/customerMessage';
 import { Pencil } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -26,7 +27,7 @@ export function QuickCustomerPanel({ details }: { details: RepairDetails }) {
   const save = async () => {
     const name = f.name.trim(), phone = phoneDigits(f.phone);
     if (!name) { toast.error('اسم العميل مطلوب'); return; }
-    if (phone.length < MIN_PHONE_DIGITS) { toast.error('رقم التليفون غير صالح'); return; }
+    if (phone.length < MIN_PHONE_DIGITS) { toast.error('رقم الهاتف غير صحيح.'); return; }
     if (anonymous) { updateInfo.mutate({ customer: { name, phone } }, { onSuccess: () => setEdit(false) }); return; }
     // a known customer who only lacks a number: put it on his own record (a new customer would duplicate him)
     setBusy(true);
@@ -35,21 +36,21 @@ export function QuickCustomerPanel({ details }: { details: RepairDetails }) {
       await qc.invalidateQueries({ queryKey: ['repairs'] });
       void qc.invalidateQueries({ queryKey: ['customers'] });
       setEdit(false);
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر حفظ الرقم'); }
+    } catch (e) { toast.error(customerError(e, 'تعذّر حفظ الرقم')); }
     finally { setBusy(false); }
   };
 
   return (
     <section aria-label="بيانات العميل" className="space-y-2 rounded-lg border border-dashed border-warning/60 bg-warning-soft/40 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-bold text-warning">{anonymous ? 'العميل غير معروف' : 'مفيش رقم تليفون للعميل'}</span>
+        <span className="text-sm font-bold text-warning">{anonymous ? 'العميل غير معروف' : 'لا يوجد رقم هاتف للعميل.'}</span>
         {!edit && <Button size="sm" variant="ghost" onClick={() => { setF({ name: anonymous ? '' : customer?.name ?? '', phone: '' }); setEdit(true); }}><Pencil size={14} />{anonymous ? 'إضافة الاسم والرقم' : 'إضافة الرقم'}</Button>}
       </div>
       {edit && (
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="اسم العميل" htmlFor="qc-name"><Input id="qc-name" autoFocus readOnly={!anonymous} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-            <Field label="رقم التليفون" htmlFor="qc-phone"><Input id="qc-phone" dir="ltr" inputMode="tel" className="text-right" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+            <Field label="رقم الهاتف" htmlFor="qc-phone"><Input id="qc-phone" dir="ltr" inputMode="tel" className="text-right" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
           </div>
           <div className="flex gap-2">
             <Button size="sm" disabled={updateInfo.isPending || busy} onClick={() => void save()}>حفظ</Button>

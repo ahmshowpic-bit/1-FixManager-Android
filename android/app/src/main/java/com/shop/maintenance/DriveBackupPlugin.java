@@ -91,19 +91,18 @@ public class DriveBackupPlugin extends Plugin {
 
  static volatile boolean uploading=false;
  static volatile boolean notifyFail=true;
- /** Plain-language reason for a failure, with the exception class as a small tag so the next failure names itself. */
+ /** Plain-language reason for a failure. Technical detail stays in the log (rememberError), never in the message. */
  private static String reasonOf(Exception e){
   if(e instanceof DriveError)return e.getMessage();
-  String tag=" ["+e.getClass().getSimpleName()+"]";
-  if(e instanceof java.net.UnknownHostException||e instanceof java.net.ConnectException||e instanceof java.net.NoRouteToHostException)return "لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى خوادم Google."+tag;
-  if(e instanceof java.net.SocketTimeoutException)return "انتهت مهلة الاتصال بـ Google Drive. أعد المحاولة."+tag;
-  if(e instanceof javax.net.ssl.SSLException)return "تعذّر تأمين الاتصال بـ Google. تحقق من التاريخ والوقت في الهاتف."+tag;
-  if(e instanceof IOException)return "انقطع الاتصال أثناء الرفع. أعد المحاولة."+tag;
-  return "تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير."+tag;
+  if(e instanceof java.net.UnknownHostException||e instanceof java.net.ConnectException||e instanceof java.net.NoRouteToHostException)return "لا يوجد اتصال بالإنترنت، أو تعذّر الوصول إلى خوادم Google.";
+  if(e instanceof java.net.SocketTimeoutException)return "انتهت مهلة الاتصال بـ Google Drive. حاول مرة أخرى.";
+  if(e instanceof javax.net.ssl.SSLException)return "تعذّر تأمين الاتصال بـ Google. تحقق من التاريخ والوقت في الهاتف.";
+  if(e instanceof IOException)return "انقطع الاتصال أثناء الرفع. حاول مرة أخرى.";
+  return "تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.";
  }
  private void fail(PluginCall call,Exception e){
   String m=reasonOf(e);
-  if(uploading){uploading=false;if(notifyFail)note("لم يكتمل رفع النسخة",m+" النسخة المشفّرة محفوظة داخل التطبيق.",0,true);else cleanup();}
+  if(uploading){uploading=false;if(notifyFail)note("لم يكتمل رفع النسخة الاحتياطية",m+" النسخة المشفّرة محفوظة داخل التطبيق.",0,true);else cleanup();}
   call.reject(m,e instanceof DriveError?((DriveError)e).code:(e instanceof IOException?"NETWORK":"FAILED"));
  }
 
@@ -117,15 +116,15 @@ public class DriveBackupPlugin extends Plugin {
  @PluginMethod public void signInWithGoogle(PluginCall call){
   String web=call.getString("webClientId",null);
   Activity act=getActivity();
-  if(web==null||web.isEmpty()){call.reject("النسخة دي مش متظبطة: مفيش webClientId في إعدادات المزامنة. بياناتك على الجهاز زي ما هي. [webClientId]", "NO_WEB_CLIENT_ID");return;}
-  if(act==null||googleLauncher==null){call.reject("تعذّر فتح شاشة Google. افتح التطبيق وأعد المحاولة. [no activity]", "NO_ACTIVITY");return;}
+  if(web==null||web.isEmpty()){call.reject("المزامنة غير مهيأة في هذه النسخة من التطبيق. بياناتك على الجهاز لم تتغير.", "NO_WEB_CLIENT_ID");return;}
+  if(act==null||googleLauncher==null){call.reject("تعذّر فتح شاشة Google. افتح التطبيق وحاول مرة أخرى.", "NO_ACTIVITY");return;}
   if(pendingGoogle!=null){call.reject("تسجيل الدخول جارٍ بالفعل.", "BUSY");return;}
   try{
    GoogleSignInOptions opts=new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
      .requestIdToken(web).requestEmail().requestScopes(new Scope(SCOPE)).build();
    pendingGoogle=call;
    googleLauncher.launch(GoogleSignIn.getClient(act,opts).getSignInIntent());
-  }catch(Exception e){pendingGoogle=null;call.reject("تعذّر بدء تسجيل الدخول بجوجل. ["+e.getClass().getSimpleName()+"]", "AUTH");}
+  }catch(Exception e){pendingGoogle=null;call.reject("تعذّر بدء تسجيل الدخول بحساب Google. حاول مرة أخرى.", "AUTH");}
  }
 
  /** Called by MainActivity's launcher when the Sign in with Google screen returns. */
@@ -138,8 +137,8 @@ public class DriveBackupPlugin extends Plugin {
    final String idToken=acc==null?null:acc.getIdToken();
    final String email=acc==null?null:acc.getEmail();
    if(idToken==null||acc.getAccount()==null){
-    p.rememberError("no id token ["+(email==null?"no email":email)+"]");
-    call.reject("جوجل رجّع الحساب من غير id token. اتأكد إن الـ webClientId بتاع نفس مشروع Firebase. [no_id_token]", "NO_ID_TOKEN");return;
+    p.rememberError("no id token");   // never store the account email in the error log
+    call.reject("لم يكتمل التحقق من حساب Google. حاول مرة أخرى.", "NO_ID_TOKEN");return;
    }
    // the Drive half of the same consent, off the main thread: GoogleAuthUtil blocks
    new Thread(()->{
@@ -149,17 +148,17 @@ public class DriveBackupPlugin extends Plugin {
      JSObject r=new JSObject();r.put("connected",true);r.put("idToken",idToken);r.put("accessToken",access);r.put("email",email);
      call.resolve(r);
     }catch(Exception e){p.rememberError("drive token ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
-     call.reject("تم تسجيل الدخول، بس تصريح Drive ما جمش. ["+e.getClass().getSimpleName()+"]", "DRIVE_TOKEN");}
+     call.reject("تم تسجيل الدخول، لكن تصريح Drive لم يكتمل. حاول مرة أخرى.", "DRIVE_TOKEN");}
    }).start();
   }catch(ApiException e){
    int st=e.getStatusCode();
    p.rememberError("google sign-in ["+st+"] "+brief(e.getStatusMessage()));
    // 12501: he closed the screen. Everything else is Google's own code, and it is worth reading out.
    if(st==12501){JSObject r=new JSObject();r.put("connected",p.prefs().getBoolean("linked",false));r.put("cancelled",true);call.resolve(r);return;}
-   call.reject("موافقة Google ما كملتش. [google "+st+(e.getStatusMessage()==null?"":": "+brief(e.getStatusMessage()))+"]", "AUTH");
+   call.reject("لم تكتمل موافقة Google. حاول مرة أخرى.", "AUTH");
   }catch(Exception e){
    p.rememberError("sign-in ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
-   call.reject("تعذّر إكمال تسجيل الدخول. ["+e.getClass().getSimpleName()+"]", "AUTH");
+   call.reject("تعذّر إكمال تسجيل الدخول. حاول مرة أخرى.", "AUTH");
   }
  }
 
@@ -216,8 +215,8 @@ public class DriveBackupPlugin extends Plugin {
      }
      catch(Exception e){fail(call,e);}
     }).start();
-   }).addOnFailureListener(e->call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم أعد المحاولة. ["+e.getClass().getSimpleName()+"]","AUTH"));
-  }catch(Exception e){call.reject("تعذّر بدء الاتصال بـ Google. أعد المحاولة. ["+e.getClass().getSimpleName()+"]","AUTH");}
+   }).addOnFailureListener(e->call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم حاول مرة أخرى.","AUTH"));
+  }catch(Exception e){call.reject("تعذّر بدء الاتصال بـ Google. حاول مرة أخرى.","AUTH");}
  }
  /** Drive refused the token with 401: drop it from Play services' cache and ask again. A fresh token is used once; if Google needs consent, the card's button now shows the real consent screen. */
  private void dropStaleToken(Activity act,String stale,PluginCall call,Work w,DriveError why){
@@ -226,9 +225,9 @@ public class DriveBackupPlugin extends Plugin {
    try{
     cl.authorize(request()).addOnSuccessListener(res->{
      String fresh=res.hasResolution()?null:res.getAccessToken();
-     if(fresh==null||fresh.equals(stale)){fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" (تم مسح التوكن القديم. اضغط تأكيد الصلاحية لتظهر شاشة موافقة Google.)"));return;}
+     if(fresh==null||fresh.equals(stale)){fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" اضغط تأكيد الصلاحية لتظهر شاشة موافقة Google."));return;}
      new Thread(()->{try{w.run(fresh);}catch(Exception e){fail(call,e);}}).start();
-    }).addOnFailureListener(e->fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" ["+e.getClass().getSimpleName()+"]")));
+    }).addOnFailureListener(e->fail(call,new DriveError("NEEDS_CONSENT",why.getMessage())));
    }catch(Exception e){fail(call,why);}
   });
  }
@@ -243,11 +242,11 @@ public class DriveBackupPlugin extends Plugin {
  private void check(HttpURLConnection c)throws Exception{
   int code=c.getResponseCode();if(code>=200&&code<300)return;
   String body="";try(InputStream e=c.getErrorStream()){if(e!=null)body=new String(readAll(e),"UTF-8");}
-  if(code==401)throw new DriveError("NEEDS_CONSENT","الحساب مرتبط لكن Google رفض الصلاحية الحالية (رمز 401: "+brief(body)+"). اضغط تأكيد الصلاحية.");
+  if(code==401)throw new DriveError("NEEDS_CONSENT","الحساب مرتبط، لكن Google رفض الصلاحية الحالية. اضغط تأكيد الصلاحية.");
   if(code==403&&body.contains("storageQuota"))throw new DriveError("QUOTA","مساحة Google Drive ممتلئة.");
   if(code==403&&(body.contains("accessNotConfigured")||body.contains("SERVICE_DISABLED")))throw new DriveError("API_DISABLED","خدمة Google Drive غير مفعّلة للتطبيق.");
   if(code==403)throw new DriveError("DENIED","لم تُمنح الصلاحية المطلوبة.");
-  throw new DriveError("FAILED","تعذّرت العملية مع Google Drive (رمز "+code+").");
+  throw new DriveError("FAILED","تعذّرت العملية مع Google Drive. حاول مرة أخرى.");
  }
  static byte[] readAll(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;while((n=in.read(b))>0)o.write(b,0,n);return o.toByteArray();}
 
@@ -351,7 +350,7 @@ public class DriveBackupPlugin extends Plugin {
     if(n<=0)throw new DriveError("FAILED","تغيّر ملف النسخة أثناء الرفع. أعد المحاولة.");
     out.write(b,0,n);left-=n;at+=n;
     int pct=(int)(at*100/Math.max(1,total));
-    if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",at);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جاري رفع النسخة إلى Google Drive",pct+"%",pct,false);}
+    if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",at);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جارٍ رفع النسخة الاحتياطية إلى Google Drive",pct+"%",pct,false);}
    }
   }
   int code=c.getResponseCode();
@@ -412,7 +411,7 @@ public class DriveBackupPlugin extends Plugin {
    // Old copies are removed by the app (retention 7 daily + 4 weekly) only after this upload is verified; KEEP is just a safety cap.
    try{List<JSONObject> all=new ArrayList<>();for(JSONObject x:listFiles(token))if(PLATFORM.equals(platformOf(x)))all.add(x);for(int k=KEEP;k<all.size();k++){HttpURLConnection d=open("https://www.googleapis.com/drive/v3/files/"+all.get(k).getString("id"),"DELETE",token);d.getResponseCode();}}catch(Exception ignored){}
    uploading=false;
-   note("تم رفع النسخة","تم حفظ نسخة بياناتك على Google Drive.",100,true);
+   note("تم رفع النسخة الاحتياطية","تم حفظ نسخة بياناتك في Google Drive.",100,true);
    call.resolve(toJs(made));
   });
  }
@@ -464,7 +463,7 @@ public class DriveBackupPlugin extends Plugin {
    HttpURLConnection m=open("https://www.googleapis.com/drive/v3/files/"+id+"?fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"GET",token);check(m);
    JSONObject meta=new JSONObject(new String(readAll(m.getInputStream()),"UTF-8"));
    if(!DRIVE_NAME.matcher(meta.optString("name")).matches())throw new DriveError("FAILED","النسخة المختارة ليست نسخة Fix Manager.");
-   {String pf=platformOf(meta);if(!PLATFORM.equals(pf)&&!"pc".equals(pf))throw new DriveError("UNSUPPORTED","هذه النسخة من إصدار آخر من البرنامج، ولا يدعم هذا الإصدار استعادتها بعد.");}
+   {String pf=platformOf(meta);if(!PLATFORM.equals(pf)&&!"pc".equals(pf))throw new DriveError("UNSUPPORTED","هذه النسخة من إصدار آخر من التطبيق، ولا يدعم هذا الإصدار استعادتها بعد.");}
    long expected=Long.parseLong(meta.optString("size","-1"));
    HttpURLConnection c=open("https://www.googleapis.com/drive/v3/files/"+id+"?alt=media","GET",token);check(c);
    File tmp=new File(getContext().getCacheDir(),"drive-restore.part"),dest=new File(getContext().getCacheDir(),"drive-restore.msbak");

@@ -13,17 +13,17 @@ import { signInQueueWithGoogle, signInQueueWithGoogleIdToken } from './firebaseA
 export async function linkGoogleAccount(): Promise<{ ok: true; uid: string }> {
   await primeFirebaseConfig();
   const cfg = loadFirestoreConfig();
-  if (!cfg) throw new Error('النسخة دي مش متظبطة للمزامنة: مفيش إعدادات Firebase جوه التطبيق.');
+  if (!cfg) throw new Error('المزامنة غير مهيأة في هذه النسخة من التطبيق.');
   if (cfg.webClientId) {
     const g = await (DriveBackup.signInWithGoogle?.({ webClientId: cfg.webClientId }) ?? Promise.resolve({ cancelled: true }));
     if (g.cancelled) throw new Error('cancelled');
-    if (!g.idToken) throw new Error('جوجل ما رجّعتش الـ id token اللي المزامنة بتدخل بيه.');
+    if (!g.idToken) throw new Error('لم يكتمل التحقق من حساب Google. حاول مرة أخرى.');
     const s = await signInQueueWithGoogleIdToken(cfg, g.idToken);
     return { ok: true, uid: s.uid };
   }
   const r = await DriveBackup.connect();
   if (r.cancelled) throw new Error('cancelled');
-  if (!r.accessToken) throw new Error('جوجل ما رجّعتش التصريح اللي بيدخل بيه للمزامنة.');
+  if (!r.accessToken) throw new Error('لم يكتمل تصريح حساب Google. حاول مرة أخرى.');
   const s = await signInQueueWithGoogle(cfg, r.accessToken);
   return { ok: true, uid: s.uid };
 }

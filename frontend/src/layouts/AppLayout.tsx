@@ -57,26 +57,26 @@ function useBootData(enabled: boolean): boolean {
  * is not here still shows as-is: a screen that says UNKNOWN turns one bad minute into an evening of guessing.
  */
 const START_HINT: Record<string, string> = {
-  DB_TOO_NEW: 'قاعدة البيانات أحدث من النسخة دي من البرنامج. نزّل أحدث نسخة وسيب بياناتك زي ما هي.',
-  MIGRATION_FAILED: 'تجهيز قاعدة البيانات مكملش. بياناتك ما اتلمستش: اقفل البرنامج وافتحه، ولو رجع ابعت الصورة دي.',
-  DB_KEY_INVALID: 'البرنامج مش قادر يفتح قاعدة البيانات بمفتاحها. بياناتك لسه على الموبايل: متمسحش بيانات التطبيق، واسترجع من نسخة احتياطية.',
-  KEY_MISSING: 'مفتاح قاعدة البيانات مش موجود على الجهاز. بياناتك لسه على الموبايل: متمسحش بيانات التطبيق، واسترجع من نسخة احتياطية.',
-  KEY_UNAVAILABLE: 'مفتاح قاعدة البيانات مش متاح دلوقتي. اقفل البرنامج وافتحه، ولو رجع متمسحش بيانات التطبيق.',
-  UNAUTHORIZED: 'الجلسة انتهت. اقفل البرنامج وافتحه تاني.',
-  INTERNAL_ERROR: 'حصل خطأ داخلي قبل ما البيانات تتحمّل. اقفل البرنامج وافتحه تاني.',
-  NETWORK_ERROR: 'خدمة البرنامج المحلية مش بترد. اقفل البرنامج وافتحه تاني.',
-  BRIDGE_UNAVAILABLE: 'خدمة البرنامج المحلية ماقدرتش تبدأ. اقفل البرنامج وافتحه تاني، وبياناتك ما اتلمستش.',
-  LICENSE_EXPIRED: 'الترخيص انتهى.',
+  DB_TOO_NEW: 'بياناتك أحدث من هذه النسخة من التطبيق. حدّث التطبيق إلى أحدث نسخة، واترك بياناتك كما هي.',
+  MIGRATION_FAILED: 'لم يكتمل تجهيز البيانات، ولم تتغير بياناتك. أغلق التطبيق ثم افتحه مرة أخرى.',
+  DB_KEY_INVALID: 'تعذّر فتح بياناتك. ما زالت على الهاتف؛ لا تحذف بيانات التطبيق، واستعدها من نسخة احتياطية.',
+  KEY_MISSING: 'تعذّر فتح بياناتك. ما زالت على الهاتف؛ لا تحذف بيانات التطبيق، واستعدها من نسخة احتياطية.',
+  KEY_UNAVAILABLE: 'تعذّر فتح بياناتك الآن. أغلق التطبيق ثم افتحه مرة أخرى، ولا تحذف بيانات التطبيق.',
+  UNAUTHORIZED: 'انتهت الجلسة. أغلق التطبيق ثم افتحه مرة أخرى.',
+  INTERNAL_ERROR: 'حدث خطأ قبل تحميل البيانات. أغلق التطبيق ثم افتحه مرة أخرى.',
+  NETWORK_ERROR: 'تعذّر إتمام العملية. أغلق التطبيق ثم افتحه مرة أخرى.',
+  BRIDGE_UNAVAILABLE: 'تعذّر بدء التطبيق، ولم تتغير بياناتك. أغلقه ثم افتحه مرة أخرى.',
+  LICENSE_EXPIRED: 'انتهى الترخيص.',
 };
 
 function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const code = error instanceof ApiError ? error.code : 'UNKNOWN';
   const hint = START_HINT[code];
+  console.warn('[FixManager] startup blocked:', code);   // the code is for the log, never the screen
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
-      <p role="alert">تعذّر التحقق من حالة قفل البرنامج. لن تُعرض البيانات حتى يكتمل التحقق.</p>
-      <p className="font-mono text-xs" dir="ltr">START-{code}</p>
-      {hint ? <p className="max-w-xs text-xs leading-6 text-muted">{hint}</p> : null}
+      <p role="alert">تعذّر التحقق من حالة قفل التطبيق. لن تُعرض البيانات حتى يكتمل التحقق.</p>
+      <p className="max-w-xs text-xs leading-6 text-muted">{hint ?? 'حدث خطأ غير متوقع. أغلق التطبيق ثم افتحه مرة أخرى، ولا تحذف بيانات التطبيق.'}</p>
       <Button onClick={onRetry}>إعادة المحاولة</Button>
     </div>
   );

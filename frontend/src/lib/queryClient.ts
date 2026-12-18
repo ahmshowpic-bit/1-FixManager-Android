@@ -1,4 +1,5 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { customerError } from '@/lib/customerMessage';
 import { toast } from 'sonner';
 import { ApiError, onWriteSuccess, onSessionLost } from '@/api/client';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
@@ -28,8 +29,16 @@ export function createQueryClient(): QueryClient {
       },
       mutations: { networkMode: 'always' },
     },
-    // one place shows every failed write (server messages are already Arabic and specific)
-    mutationCache: new MutationCache({ onError: (e) => toast.error(e instanceof Error ? e.message : 'حدث خطأ غير متوقع') }),
+    // One place shows every failed write — unless the mutation already shows its own error.
+    // React Query calls BOTH handlers, which used to stack two identical toasts for one failure.
+    // The toast id also collapses repeats of the same message into a single notice.
+    mutationCache: new MutationCache({
+      onError: (e, _variables, _context, mutation) => {
+        if (mutation.options.onError) return;
+        const message = customerError(e, 'حدث خطأ غير متوقع. حاول مرة أخرى.');
+        toast.error(message, { id: `error:${message}` });
+      },
+    }),
   });
   if (PERSONAL_ANDROID) {
     const forgetPrivate = () => { void client.cancelQueries({predicate: q => isPrivateCache(q.queryKey)}); client.removeQueries({predicate: q => isPrivateCache(q.queryKey)}); };
