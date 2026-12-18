@@ -1,4 +1,5 @@
 import { request } from './client';
+import type { BackupCoordinationState } from '../../../shared/backupCoordination';
 
 export interface SyncSkipped { tbl: string; remoteId: number; why: string }
 export interface SyncRunResult {
@@ -55,6 +56,7 @@ export interface BootstrapStatus {
   peerOnline?: boolean | null;
   /** transfer waiting on the offline computer: paused, resumes by itself when it reopens */
   transferPaused?: boolean;
+  backup?: BackupCoordinationState;
 }
 /** One line of the clear log: a value that lost, kept with both sides. Nothing blocks on it. */
 export interface SyncReviewEntry {
@@ -115,6 +117,8 @@ export const syncApi = {
   /** the clear log: values that lost a conflict, with both sides */
   review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
+  backupState: async (done: boolean, day: string) =>
+    (await request<{ ok: boolean }>({ method: 'POST', url: '/sync/backup-state', data: { done, day, at: new Date().toISOString() } })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,
   /** cancel completed/partial transfer work and request a fresh snapshot from the computer */
   retry: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: { retry: true }, timeout: 60_000 })).data,

@@ -6,6 +6,7 @@ import { DriveBackup } from './driveBackup';
 import { driveJobBusy, startDriveBackup } from './driveJob';
 import { loadNudge, saveNudge, shouldRunDailyDriveBackup } from './driveNudge';
 import { syncApi } from '@/api/sync';
+import { backupDayOf, decideDailyBackup, emptyBackupCoordination } from '../../../shared/backupCoordination';
 import { SecretStore } from './secretStore';
 
 /**
@@ -79,6 +80,18 @@ export async function maybeAutoBackup(onDone: () => void = () => undefined): Pro
     if (!due) return;
     const connected = (await DriveBackup.status()).connected;
     if (!shouldRunDailyDriveBackup({ connected, due, bootstrapPending: await bootstrapPending() })) return;
+    // One daily copy per account: the computer uploads while present; the phone
+    // covers only when it is absent or its copy went stale, and never over a
+    // fresh claim or a copy already done today by either device.
+    const boot = (await syncApi.status().catch(() => null))?.bootstrap;
+    if (boot?.state === 'verified') {
+      const decision = decideDailyBackup({ role: 'android', nowMs: Date.now(), peerOnline: boot.peerOnline ?? null, state: boot.backup ?? emptyBackupCoordination() });
+      if (decision.action === 'skip') {
+        if (decision.reason === 'done-today') saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
+        return;
+      }
+      await syncApi.backupState(false, backupDayOf(Date.now())).catch(() => undefined);
+    }
     if (!loadNudge().autoOn) saveNudge({ ...loadNudge(), autoOn: true });
     let pin: string;
     try { pin = await SecretStore.get(); if (!isBackupPin(pin)) throw new Error('bad'); }

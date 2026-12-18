@@ -4,6 +4,8 @@ import { settingsApi } from '@/api/settings';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
 import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
+import { syncApi } from '@/api/sync';
+import { backupDayOf } from '../../../shared/backupCoordination';
 
 /**
  * A Drive backup runs as a background job: the dialog closes at once, a small bar shows the progress, and the result
@@ -52,6 +54,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
     await DriveBackup.backup({ name, notifyFail: gate.allowed });
     writePending(null);
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
+    await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
     set({ phase: 'idle' });                               // the dark toast is the one success notice (no banner)
     toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);
@@ -103,6 +106,7 @@ export async function resumeDriveBackup(onDone: () => void): Promise<void> {
     writePending(null);
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
+    await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
     set({ phase: 'idle' });
     toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);

@@ -1,6 +1,6 @@
 /**
- * Which Drive backups to delete: this app keeps exactly one phone backup ('android') on Drive — the one just uploaded,
- * because his instruction is a daily copy that replaces the previous one. PC files are never considered. Nothing is
+ * Which Drive backups to delete: exactly one current backup stays on Drive — the one just uploaded and verified,
+ * whichever device made it; every older copy (phone or computer) is deleted. Nothing is
  * deleted unless the file just uploaded (keepId) is present in the list: it is the verified one (the upload checked its
  * size), so an interrupted upload can never cost the copy that is already there. Pure, so it is testable.
  */
@@ -25,7 +25,7 @@ export function selectLocalCopiesToDelete(copies: LocalCopy[], keepName: string,
 
 export function selectToDelete(files: RetentionFile[], _now: number, keepId?: string): string[] {
   if (!keepId) return [];
-  const mine = files.filter((f) => (f.platform ?? 'android') === 'android' && Number.isFinite(Date.parse(f.createdTime)))
+  const mine = files.filter((f) => Number.isFinite(Date.parse(f.createdTime)))
     .sort((a, b) => Date.parse(b.createdTime) - Date.parse(a.createdTime));
   if (!mine.some((f) => f.id === keepId)) return [];
   const keep = new Set<string>([keepId]);

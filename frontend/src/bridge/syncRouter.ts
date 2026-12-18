@@ -15,6 +15,7 @@ import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDro
 import { ensureLinked, exchangeOverQueue, hasQueueSession, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { validateQueueSession } from '../lib/firebaseAuth';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
+import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -166,6 +167,16 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const body = (req.body ?? {}) as { confirm?: unknown };
     if (body.confirm !== true) throw new AppError('VALIDATION_ERROR', 'يلزم التأكيد قبل الحذف.', 422);
     res.json({ success: true, data: await dedupeLedger(db, true) });
+  });
+
+  /** Daily-backup coordination: claim today's one copy / record it done (published with the heartbeat). */
+  r.post('/backup-state', async (req: MiniRequest, res: MiniResponse) => {
+    const body = bodyOf(req);
+    const day = String(body.day ?? ''); const at = String(body.at ?? new Date().toISOString());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new AppError('VALIDATION_ERROR', 'يوم النسخة غير صالح.', 422);
+    if (body.done === true) await recordBackupDone(db, day, at); else await recordBackupClaim(db, day, at);
+    void startWatch().catch(() => undefined); // publish the claim/done with the next heartbeat at once
+    res.json({ success: true, data: { ok: true } });
   });
 
   r.post('/run', async (req: MiniRequest, res: MiniResponse) => {

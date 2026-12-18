@@ -416,6 +416,10 @@ export function SyncCard() {
           still wins, because silence is exactly what he spent an afternoon on. */}
       {boot?.peerOnline === true ? <p className="mt-2 text-xs leading-6 text-muted">الكمبيوتر متصل الآن.</p>
         : boot?.peerOnline === false && boot.peerLastSeenAt ? <p className="mt-2 text-xs leading-6 text-warning">الكمبيوتر غير متصل — آخر ظهور: {new Date(boot.peerLastSeenAt).toLocaleString('ar-EG')}.</p> : null}
+      {boot?.backup ? <p className="mt-2 text-xs leading-6 text-muted">{boot.backup.peerDoneAt && (!boot.backup.ownDoneAt || boot.backup.peerDoneAt > boot.backup.ownDoneAt)
+        ? `آخر نسخة احتياطية رفعها الكمبيوتر: ${new Date(boot.backup.peerDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`
+        : boot.backup.ownDoneAt ? `آخر نسخة احتياطية رفعها الهاتف: ${new Date(boot.backup.ownDoneAt).toLocaleString('ar-EG')}. نسخة واحدة يوميًا للجهازين.`
+        : 'النسخة الاحتياطية اليومية واحدة للجهازين: يرفعها الكمبيوتر، والهاتف يرفعها مكانه إذا غاب.'}</p> : null}
       {runLine ? <p className={`mt-2 text-xs leading-6 ${runLine.tone === 'warning' ? 'text-warning' : 'text-muted'}`}>{runLine.text}</p> : null}
       {syncStateLine ? <p className={`mt-2 text-xs leading-6 ${syncStateLine.tone === 'warn' ? 'text-warning' : 'text-muted'}`}>{syncStateLine.text}</p> : null}
       {status.isError ? <p className="mt-2 text-xs leading-6 text-warning">تعذّرت قراءة حالة المزامنة. ستتم المحاولة تلقائيًا؛ لا حاجة إلى ربط الحساب مرة أخرى.</p> : null}
