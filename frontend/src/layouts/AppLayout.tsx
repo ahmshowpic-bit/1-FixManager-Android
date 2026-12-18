@@ -70,7 +70,7 @@ const START_HINT: Record<string, string> = {
   LICENSE_EXPIRED: 'انتهى الترخيص.',
 };
 
-function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function StartupBlocked({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
   const code = error instanceof ApiError ? error.code : 'UNKNOWN';
   const hint = START_HINT[code];
   console.warn('[FixManager] startup blocked:', code);   // the code is for the log, never the screen
@@ -78,7 +78,11 @@ function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => voi
     <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
       <p role="alert">تعذّر التحقق من حالة قفل التطبيق. لن تُعرض البيانات حتى يكتمل التحقق.</p>
       <p className="max-w-xs text-xs leading-6 text-muted">{hint ?? 'حدث خطأ غير متوقع. أغلق التطبيق ثم افتحه مرة أخرى، ولا تحذف بيانات التطبيق.'}</p>
-      <Button onClick={onRetry}>إعادة المحاولة</Button>
+      <Button onClick={onRetry} disabled={retrying} aria-busy={retrying}>
+        {retrying
+          ? <span className="inline-flex items-center gap-2"><span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />جارٍ إعادة المحاولة…</span>
+          : 'إعادة المحاولة'}
+      </Button>
     </div>
   );
 }
@@ -128,14 +132,23 @@ export function AppLayout() {
   // once per opening: exchange changes with the computer. Silent on purpose: when Drive is not linked there is nothing
   // to tell him, and anything that needs his decision shows up in Settings as a question.
   const syncedOnce = useRef(false);
+  // Never a dead end: while the startup read is blocked, keep retrying by itself.
   useEffect(() => {
-    if (!shop.data || syncedOnce.current || !isPhoneBuild()) return;
+    if (shop.data || !shop.isError) return;
+    const t = setInterval(() => { void shop.refetch(); }, 5_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!shop.data, shop.isError]);
+  useEffect(() => {
+    // The exchange (and interrupted-transfer recovery) must run even if the settings
+    // read is momentarily blocked — it is what unblocks the phone. Live v86.
+    if ((!shop.data && !shop.isError) || syncedOnce.current || !isPhoneBuild()) return;
     syncedOnce.current = true;
     // the injected config first (on the phone it is the only way it exists), then the launch exchange and the watch
     void primeFirebaseConfig().then(() => runSyncOnOpen());
     // the daily copy asks for its four-digit number once, here, the first time it is due with none stored
     void maybeAutoBackup().then(() => { if (backupPinNeeded()) setPinPromptOpen(true); });
-  }, [shop.data]);
+  }, [shop.data, shop.isError]);
   // Device photos go 30 days after DELIVERY (his rule): once when the app opens, and again every day while it stays open —
   // a shop that never closes the app must not keep a picture forever because day 30 fell on a day nobody restarted.
   // The sweep is idempotent and compares dates, so an app opened on day 40 cleans exactly like one opened on day 31.
@@ -162,7 +175,7 @@ export function AppLayout() {
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
   if (shop.data && !(shop.data.pinEnabled ?? false) && !bootReady) return <StartupSplash />;
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
-  if (!shop.data) return <StartupBlocked error={shop.error} onRetry={() => void shop.refetch()} />;
+  if (!shop.data) return <StartupBlocked error={shop.error} retrying={shop.isFetching} onRetry={() => void shop.refetch()} />;
   if (pinEnabled && role === null) return <LockScreen shopName={shopName} onUnlock={unlock} allowGuest />;
   const current: Role = role ?? 'manager';
   const modeLabel = current === 'manager' ? ROLE_LABEL.manager : actor && actor.name !== 'فني' ? `فني: ${actor.name}` : ROLE_LABEL.technician;

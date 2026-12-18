@@ -217,6 +217,22 @@ export async function localBootstrap(db: ADb): Promise<LocalRow> {
   const row = await db.get<LocalRow>('SELECT state, generation, shop_id, device_uid, peer_uid, peer_instance, cutoff_seq, manifest_digest, detail FROM sync_bootstrap WHERE id = 1');
   return row ?? { state: 'unpaired', generation: 0, shop_id: null, device_uid: null, peer_uid: null, peer_instance: null, cutoff_seq: null, manifest_digest: null, detail: null };
 }
+/**
+ * An update/kill mid-apply leaves state 'verifying' with an applying:/verifying: stage
+ * detail, and the apply transaction rolled back by SQLite itself. On restart clear the
+ * stale stage so the next exchange simply re-applies the intact staged batch (or, if the
+ * transaction had in fact committed, the staged-count check clean-restarts) — automatically,
+ * no dead-end screen, no code, no replace confirmation. Live v86.
+ */
+export async function recoverInterruptedApply(db: ADb): Promise<boolean> {
+  try {
+    const local = await localBootstrap(db);
+    if (local.state !== 'verifying' || !/^(applying|verifying):/.test(local.detail ?? '')) return false;
+    await setLocal(db, { detail: null });
+    return true;
+  } catch { return false; }
+}
+
 async function setLocal(db: ADb, patch: Partial<LocalRow>): Promise<void> {
   const cols = Object.keys(patch);
   if (!cols.length) return;

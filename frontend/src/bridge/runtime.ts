@@ -19,6 +19,7 @@ import { createErrorHandler, notFoundHandler } from '../../../backend/src/core/e
 import { createLicenseRouter } from '../../../backend/src/modules/license/license.routes';
 import { licenseGuardAsync } from '../../../backend/src/bridge/licenseGuardAsync';
 import { bootstrapGuardAsync, resetBootstrapAfterRestore } from '../../../backend/src/bridge/bootstrapGuardAsync';
+import { isStartupPath } from '../../../backend/src/bridge/startupPaths';
 import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/src/core/license/licenseService.web';
 import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
 import type { ADb } from '../../../backend/src/core/database/adb';
@@ -27,7 +28,7 @@ import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/datab
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
 import { createSyncRouter } from './syncRouter';
-import { bootstrapApplyGate } from '../../../backend/src/core/sync/protocol';
+import { bootstrapApplyGate, recoverInterruptedApply } from '../../../backend/src/core/sync/protocol';
 import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
 import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
@@ -96,6 +97,9 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   }
   // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done
   await resetJournalWindow(db);
+  // An update/kill mid-apply: clear the stale stage; the exchange on open re-applies
+  // the staged batch or clean-restarts by itself.
+  await recoverInterruptedApply(db);
   bootStage = 'FTS_PROBE';
   const fts5Trigram = await platform.probeFts5Trigram(db);
   const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
@@ -123,9 +127,12 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   // transaction, shop reads on this same connection would see the half-applied shop
   // (customers in, drawer still zero, supplier total wrong). Hold them until the batch
   // commits or rolls back; sync status stays readable so the stage line keeps moving.
-  api.use(((req: { path: string }, _res: unknown, next: (e?: unknown) => void) => {
+  api.use(((req: { method: string; path: string }, _res: unknown, next: (e?: unknown) => void) => {
     const gate = bootstrapApplyGate();
-    if (!gate || req.path.startsWith('/sync') || req.path.startsWith('/license')) return next();
+    // Startup reads (lock state, licence, sync status) must NEVER wait on the apply
+    // gate: live v86 after an update mid-transfer, the lock-status read queued behind
+    // the gate/chain and the app dead-ended on the lock-check screen with a dead retry.
+    if (!gate || isStartupPath(req.method, req.path)) return next();
     void Promise.race([gate, new Promise((r) => setTimeout(r, 120_000))]).then(() => next(), next);
   }) as never);
   api.use('/license', createLicenseRouter(licenseService) as never);
@@ -187,9 +194,10 @@ export async function handleApi(method: string, path: string, body: unknown, hea
   const { app } = await ready();
   if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الهاتف.' } } };
   if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الهاتف شخصية؛ دخول الفنيين غير متاح.' } } };
-  // Sync status must stay readable while a shop read waits on the apply gate,
-  // otherwise the stage line freezes exactly when it matters.
-  if (method === 'GET' && path === '/sync') {
+  // Sync status and the startup reads must stay readable while a shop read waits on
+  // the apply gate / behind a long exchange in the serialized chain, otherwise the
+  // stage line freezes and the lock check dead-ends exactly when it matters.
+  if (isStartupPath(method, path)) {
     return dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
   }
   return serialized(async () => {
