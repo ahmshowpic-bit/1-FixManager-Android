@@ -68,6 +68,11 @@ export function HomePage() {
   });
   const d = q.data;
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
+  // Coordinated state: a copy the computer uploaded counts here too — one daily copy for both devices.
+  // Hooks stay above every conditional return: below the loading returns this pair
+  // changed the hook count when data arrived and crashed startup (v89 white screen).
+  const [peerBackupAt, setPeerBackupAt] = useState<string | null>(null);
+  useEffect(() => { void syncApi.status().then((st) => setPeerBackupAt(st.bootstrap?.backup?.peerDoneAt ?? null)).catch(() => undefined); }, []);
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
   // A raw message must never be able to blank the screen again: an unbroken server string (a JWT, a JSON body) overflowed
@@ -91,9 +96,6 @@ export function HomePage() {
   const canGoBack = currentKey !== null && shiftMonth(viewing.key, -1) >= shiftMonth(currentKey, -MAX_MONTHS_BACK);
   const goBack = () => setMonth(shiftMonth(viewing.key, -1));
   const goForward = () => { const n = shiftMonth(viewing.key, 1); setMonth(n === currentKey ? undefined : n); };
-  // Coordinated state: a copy the computer uploaded counts here too — one daily copy for both devices.
-  const [peerBackupAt, setPeerBackupAt] = useState<string | null>(null);
-  useEffect(() => { void syncApi.status().then((st) => setPeerBackupAt(st.bootstrap?.backup?.peerDoneAt ?? null)).catch(() => undefined); }, []);
   const localBackupAt = PERSONAL_ANDROID ? mobileBackups.data?.[0]?.createdAt ?? null : d.lastBackupAt;
   const lastBackupAt = [localBackupAt, peerBackupAt].filter(Boolean).sort().at(-1) ?? null;
   const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered + r.failed === 0;
