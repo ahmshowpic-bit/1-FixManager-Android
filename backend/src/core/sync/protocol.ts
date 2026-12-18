@@ -27,11 +27,10 @@ import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
 import { withJournalPaused } from '../database/changeLog';
 import {
-  MERGE_ORDER, canonicalRow, digestCanonical, digestDatabase, foreignKeys, referenceFailures,
+  DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, columnsOf, digestCanonical, digestDatabase, foreignKeys, isContentColumn, referenceFailures,
   type MergeTable, type Row, type TableDigest,
 } from './canonical';
-import { applyMergeBundle, snapshotOf } from './merge';
-import { attachRefUids } from './refUids';
+import { snapshotOf, withBalanceGuardsLifted } from './merge';
 import { ensureInstance, rotateInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
@@ -79,7 +78,7 @@ export interface BootstrapStatus {
 
 const quote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 /** No chunk/state progress for this long while bootstrapping = stalled, said out loud on the card. */
-export const STALL_MS = 90_000;
+export const STALL_MS = 60_000;
 const PROGRESS_AT_KEY = 'sync_bootstrap_progress_at';
 const PROGRESS_SIG_KEY = 'sync_bootstrap_progress_sig';
 const nowIso = (): string => new Date().toISOString();
@@ -614,23 +613,43 @@ export async function publishBootstrap(
   const cutoffSeq = await txFor(db).run(async () => {
     const cutoff = (await db.get<{ seq: number | null }>('SELECT MAX(seq) AS seq FROM change_log'))?.seq ?? 0;
     await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
+    // Prefetch uids/FKs once and write in batches: per-row reference lookups and
+    // inserts froze staging for a whole shop (same fix the Windows copy carries).
+    const uidOf = new Map<string, string>();
+    for (const u of await db.all<{ tbl: string; local_id: number; uid: string }>('SELECT tbl, local_id, uid FROM sync_uid')) {
+      uidOf.set(`${u.tbl}:${u.local_id}`, u.uid);
+    }
+    const stageRows: unknown[][] = [];
+    const baseRows: unknown[][] = [];
     for (const tbl of MERGE_ORDER) {
-      const rows = await db.all<Row>(
-        `SELECT t.*, (SELECT u.uid FROM sync_uid u WHERE u.tbl = ? AND u.local_id = t.id) AS __uid FROM ${quote(tbl)} t ORDER BY t.id`,
-        tbl);
+      const fks = await foreignKeys(db, tbl);
+      const rows = await db.all<Row>(`SELECT t.* FROM ${quote(tbl)} t ORDER BY t.id`);
       for (const row of rows) {
+        row.__uid = uidOf.get(`${tbl}:${Number(row.id)}`) ?? null;
         if (!row.__uid) throw new Error(`row without uid in ${tbl}#${String(row.id)}`);
-        await attachRefUids(db, tbl, row);
-        await db.run('INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?)',
-          generation, tbl, String(row.__uid), JSON.stringify(row));
+        const refs: Record<string, string> = {};
+        for (const fk of fks) {
+          const v = row[fk.column];
+          if (typeof v !== 'number') continue;
+          const uid = uidOf.get(`${fk.target}:${v}`);
+          if (uid) refs[fk.column] = uid;
+        }
+        const poly = POLYMORPHIC[tbl];
+        if (poly && typeof row.ref_id === 'number') {
+          const target = poly.tables[String(row[poly.typeColumn] ?? '')];
+          const uid = target ? uidOf.get(`${target}:${row.ref_id}`) : undefined;
+          if (uid) refs.ref_id = uid;
+        }
+        if (Object.keys(refs).length) row.__refs = refs;
+        stageRows.push([generation, tbl, String(row.__uid), JSON.stringify(row)]);
         // The staged row is the agreed baseline at the cutoff: the next edit on either device is judged against
         // exactly this state, including rows the computer received long ago and never journaled.
-        await db.run(
-          `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
-           ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-          tbl, Number(row.id), snapshotOf(row, tbl));
+        baseRows.push([tbl, Number(row.id), snapshotOf(row, tbl)]);
       }
     }
+    await bulkInsert(db, 'INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row)', 4, stageRows);
+    await bulkInsert(db, 'INSERT INTO sync_row (tbl, local_id, snapshot)', 3, baseRows,
+      " ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
     await setLocal(db, { cutoff_seq: cutoff });
     return cutoff;
   });
@@ -950,6 +969,100 @@ async function autoRestartSnapshot(db: ADb, generation: number, detail: string):
 
 export interface BootstrapProgress { state: BootstrapState; detail: string | null; chunksDone: number; chunksTotal: number }
 
+
+/** Multi-row INSERT in bounded-parameter batches: on the phone every statement is a
+ *  native bridge round-trip, so per-row inserts over a whole shop took minutes. */
+async function bulkInsert(db: ADb, head: string, width: number, rows: unknown[][], tail = ''): Promise<void> {
+  const per = Math.max(1, Math.floor(900 / width));
+  for (let i = 0; i < rows.length; i += per) {
+    const part = rows.slice(i, i + per);
+    await db.run(`${head} VALUES ${part.map(() => `(${Array(width).fill('?').join(',')})`).join(',')}${tail}`,
+      ...part.flat());
+  }
+}
+
+/**
+ * While the complete batch applies inside its transaction, other requests on the same
+ * connection would read the half-applied shop (live: customers complete, drawer zero,
+ * supplier total wrong — one connection sees its own uncommitted rows). The bridge
+ * waits on this gate for shop reads; the sync status itself stays readable so the
+ * stage line keeps moving. All-or-nothing visibility, not just atomic commit.
+ */
+let applyGate: Promise<void> | null = null;
+export function bootstrapApplyGate(): Promise<void> | null { return applyGate; }
+async function withApplyGate<T>(fn: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  applyGate = new Promise<void>((r) => { release = r; });
+  try { return await fn(); } finally { applyGate = null; release(); }
+}
+
+/**
+ * Apply the complete staged snapshot onto the just-wiped tables in bulk. The generic
+ * merge judges row by row (conflicts, baselines, provenance) — right for changes,
+ * ruinous for a whole shop through the Capacitor bridge (301k statements on an 11k-row
+ * trial shop). Here the computer's snapshot is authoritative and the tables are empty,
+ * so rows land as published, ids preserved (references need no translation), derived
+ * columns left to their triggers, and every bookkeeping table the merge would have
+ * written is written in batches. sqlite_sequence is restored afterwards so this
+ * phone keeps allocating from its own id block, never the computer's.
+ */
+async function applySnapshotBatch(
+  db: ADb, rows: Partial<Record<MergeTable, Row[]>>, manifest: BootstrapManifest,
+  onStage: (detail: string) => Promise<void>,
+): Promise<void> {
+  const total = MERGE_ORDER.reduce((n, t) => n + (rows[t]?.length ?? 0), 0);
+  let done = 0;
+  const seqBefore = await db.all<{ name: string; seq: number }>('SELECT name, seq FROM sqlite_sequence').catch(() => []);
+  await withBalanceGuardsLifted(db, () => withJournalPaused(db, async () => {
+    for (const tbl of MERGE_ORDER) {
+      const list = [...(rows[tbl] ?? [])];
+      if (tbl === 'stock_movements' || tbl === 'profit_transactions' || tbl === 'capital_transactions') {
+        const delta = (r: Row): number => Number(tbl === 'stock_movements' ? r.change_qty ?? 0 : r.amount ?? 0);
+        list.sort((a, b) => Number(delta(b) > 0) - Number(delta(a) > 0));
+      }
+      if (list.length) {
+        const cols = await columnsOf(db, tbl);
+        const derived = new Set(DERIVED[tbl] ?? []);
+        const insertCols = [...cols].filter((c) => !derived.has(c) && c in list[0]!);
+        await bulkInsert(db,
+          `INSERT INTO ${quote(tbl)} (${insertCols.map(quote).join(', ')})`, insertCols.length,
+          list.map((r) => insertCols.map((c) => r[c] ?? null)));
+        const uidRows: unknown[][] = [], mapRows: unknown[][] = [], baseRows: unknown[][] = [],
+          fieldRows: unknown[][] = [], recentRows: unknown[][] = [];
+        const contentCols = insertCols.filter((c) => isContentColumn(tbl, c) || c === 'deleted_at');
+        for (const r of list) {
+          const id = Number(r.id);
+          uidRows.push([tbl, id, String(r.__uid ?? '')]);
+          mapRows.push([tbl, id, id]);
+          baseRows.push([tbl, id, snapshotOf(r, tbl)]);
+          for (const c of contentCols) fieldRows.push([tbl, id, c, 'pc', manifest.cutoffSeq, manifest.createdAt]);
+          recentRows.push([tbl, id, 'insert']);
+        }
+        await bulkInsert(db, 'INSERT INTO sync_uid (tbl, local_id, uid)', 3, uidRows,
+          ' ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid');
+        await bulkInsert(db, 'INSERT OR IGNORE INTO id_map (tbl, remote_id, local_id)', 3, mapRows);
+        await bulkInsert(db, 'INSERT OR REPLACE INTO sync_alias (tbl, remote_id, local_id)', 3, mapRows);
+        await bulkInsert(db, 'INSERT INTO sync_row (tbl, local_id, snapshot)', 3, baseRows,
+          " ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+        await bulkInsert(db,
+          'INSERT INTO sync_field_state (tbl, local_id, column_name, author, seq, accepted_at)', 6, fieldRows,
+          ' ON CONFLICT(tbl, local_id, column_name) DO UPDATE SET author = excluded.author, seq = excluded.seq, accepted_at = excluded.accepted_at');
+        await bulkInsert(db,
+          "INSERT INTO sync_recent (tbl, local_id, op, at)", 4,
+          recentRows.map((r) => [...r, manifest.createdAt]),
+          ' ON CONFLICT(tbl, local_id) DO UPDATE SET op = excluded.op, at = excluded.at');
+      }
+      done += list.length;
+      await onStage(`applying:${done}/${total}`);
+    }
+    await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
+                  WHERE resolved_at IS NULL AND tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+  }));
+  for (const s of seqBefore) {
+    await db.run('UPDATE sqlite_sequence SET seq = ? WHERE name = ?', s.seq, s.name);
+  }
+}
+
 /**
  * The phone's side (owner direction): the first transfer applies as ONE complete batch,
  * never section by section. Every chunk is downloaded into local staging first (progress
@@ -1059,11 +1172,9 @@ export async function downloadBootstrap(
     const entries = JSON.parse(body) as Array<{ tbl: MergeTable; row: Row }>;
     // Stage only — live tables are not touched until every section has arrived.
     await txFor(db).run(async () => {
-      for (const entry of entries) {
-        await db.run(
-          'INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row) VALUES (?, ?, ?, ?) ON CONFLICT(generation, tbl, uid) DO UPDATE SET row = excluded.row',
-          generation, entry.tbl, String(entry.row.__uid ?? ''), JSON.stringify(entry.row));
-      }
+      await bulkInsert(db, 'INSERT INTO sync_bootstrap_stage (generation, tbl, uid, row)', 4,
+        entries.map((e) => [generation, e.tbl, String(e.row.__uid ?? ''), JSON.stringify(e.row)]),
+        ' ON CONFLICT(generation, tbl, uid) DO UPDATE SET row = excluded.row');
       await db.run('INSERT OR IGNORE INTO sync_bootstrap_chunk (generation, chunk_id) VALUES (?, ?)', generation, chunk.id);
     });
     applied.add(chunk.id);
@@ -1097,8 +1208,12 @@ export async function downloadBootstrap(
   // it. Any failure rolls everything back — previous live state untouched, no partial
   // sections ever exposed — and the batch re-stages automatically (bounded).
   let mine: Awaited<ReturnType<typeof digestDatabase>>;
+  const totalRows = MERGE_ORDER.reduce((n, t) => n + (manifest.tables[t]?.count ?? 0), 0);
+  await setLocal(db, { state: 'verifying', detail: `applying:0/${totalRows}` });
+  await writeBootstrapProgress(phoneClient, generation, phoneUid,
+    applied.size, manifest.chunks.length, initialSections, 'applying');
   try {
-    mine = await txFor(db).run(async () => {
+    mine = await withApplyGate(() => txFor(db).run(async () => {
       const rows: Partial<Record<MergeTable, Row[]>> = {};
       for (const tbl of MERGE_ORDER) {
         const staged = await db.all<{ row: string }>(
@@ -1110,7 +1225,12 @@ export async function downloadBootstrap(
       await wipeSyncedTables(db);
       await db.run('DELETE FROM sync_waiting');
       await db.run('DELETE FROM sync_deferred');
-      await applyMergeBundle(db, { from: 'pc', rows });
+      await applySnapshotBatch(db, rows, manifest, async (detail) => {
+        await setLocal(db, { state: 'verifying', detail });
+        await noteProgress(db, `${generation}:${detail}`);
+      });
+      await setLocal(db, { state: 'verifying', detail: `verifying:0/${totalRows}` });
+      await noteProgress(db, `${generation}:verifying-records`);
       const digests = await digestDatabase(db);
       for (const tbl of MERGE_ORDER) {
         const want = manifest.tables[tbl];
@@ -1129,7 +1249,7 @@ export async function downloadBootstrap(
       }
       await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ?', generation);
       return digests;
-    });
+    }));
   } catch (e) {
     const detail = e instanceof Error ? e.message : 'apply-failed';
     const restarted = await autoRestartSnapshot(db, generation, detail);

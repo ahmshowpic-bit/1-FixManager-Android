@@ -27,6 +27,7 @@ import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/datab
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
 import { createSyncRouter } from './syncRouter';
+import { bootstrapApplyGate } from '../../../backend/src/core/sync/protocol';
 import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
 import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
@@ -118,6 +119,15 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   api.use(licenseGuardAsync(licenseService as unknown as AsyncLicenseService) as never);
   // Read-only from pairing start until the first transfer verifies; standalone use is untouched.
   api.use(bootstrapGuardAsync(db) as never);
+  // All-or-nothing visibility: while the complete first-transfer batch applies in its
+  // transaction, shop reads on this same connection would see the half-applied shop
+  // (customers in, drawer still zero, supplier total wrong). Hold them until the batch
+  // commits or rolls back; sync status stays readable so the stage line keeps moving.
+  api.use(((req: { path: string }, _res: unknown, next: (e?: unknown) => void) => {
+    const gate = bootstrapApplyGate();
+    if (!gate || req.path.startsWith('/sync') || req.path.startsWith('/license')) return next();
+    void Promise.race([gate, new Promise((r) => setTimeout(r, 120_000))]).then(() => next(), next);
+  }) as never);
   api.use('/license', createLicenseRouter(licenseService) as never);
   // Android backup endpoints shadow the container's file-based ones (mounted first; unmatched
   // /settings paths fall through to the container router unchanged).
@@ -177,6 +187,11 @@ export async function handleApi(method: string, path: string, body: unknown, hea
   const { app } = await ready();
   if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الهاتف.' } } };
   if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الهاتف شخصية؛ دخول الفنيين غير متاح.' } } };
+  // Sync status must stay readable while a shop read waits on the apply gate,
+  // otherwise the stage line freezes exactly when it matters.
+  if (method === 'GET' && path === '/sync') {
+    return dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
+  }
   return serialized(async () => {
     const changesRepairs=method!=='GET'&&(/^\/repairs(?:\/|$)/.test(path)||/\/backups\/.*\/restore/.test(path));
     if(changesRepairs)await platform?.invalidateReminders?.().catch(()=>{});

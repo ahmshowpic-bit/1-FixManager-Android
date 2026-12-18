@@ -89,14 +89,20 @@ function StartupBlocked({ error, onRetry }: { error: unknown; onRetry: () => voi
 function BootstrapPendingBanner() {
   const status = useQuery({
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
-    enabled: isPhoneBuild(), refetchInterval: 5_000,
+    enabled: isPhoneBuild(), refetchInterval: 2_000,
   });
   const b = status.data?.bootstrap;
   if (!b || !['pairing', 'bootstrapping', 'verifying', 'verify-failed', 'fenced'].includes(b.state)) return null;
   const pct = b.chunksTotal > 0 ? Math.min(100, Math.round((b.chunksDone / b.chunksTotal) * 100)) : null;
+  const stage = /^(applying|verifying):(\d+)\/(\d+)$/.exec(b.detail ?? '');
+  const stageText = b.state === 'verifying'
+    ? stage?.[1] === 'applying'
+      ? `جارٍ تطبيق البيانات دفعة واحدة: ${Number(stage[2]).toLocaleString('ar-EG')} من ${Number(stage[3]).toLocaleString('ar-EG')} سجل…`
+      : 'جارٍ التحقق من البيانات سجلًا بسجل…'
+    : null;
   return (
     <div role="alert" className="mb-3 rounded-xl border border-warning/50 p-3">
-      <p className="flex items-center gap-2 text-sm font-bold text-warning"><span className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-warning/40 border-t-warning" aria-hidden="true" />النقل الأول من الكمبيوتر لم يكتمل بعد{pct !== null ? ` — اكتمل ${pct}%` : ''}</p>
+      <p className="flex items-center gap-2 text-sm font-bold text-warning"><span className="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-warning/40 border-t-warning" aria-hidden="true" />النقل الأول من الكمبيوتر لم يكتمل بعد{stageText ? ` — ${stageText}` : pct !== null ? ` — اكتمل ${pct}%` : ''}</p>
       <p className="mt-1 text-xs leading-6 text-muted">البيانات المعروضة غير مكتملة، والهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه. اترك الجهازين مفتوحين، وسيكتمل كل شيء تلقائيًا دون أي إجراء.</p>
     </div>
   );

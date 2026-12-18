@@ -364,11 +364,19 @@ export function SyncCard() {
           text: 'النقل الأول من الكمبيوتر جارٍ، وتصل الأقسام بالترتيب: الرئيسية، ثم المخزون، ثم العملاء، ثم بقية الأقسام. يبقى الهاتف للقراءة فقط حتى يكتمل النقل ويتم التحقق منه، ثم يفتح تلقائيًا.',
         };
       }
-      case 'verifying': return {
-        step: 'جارٍ التحقق من البيانات سجلًا بسجل…',
-        progress: 1,
-        text: 'اكتمل النقل، ويجري الآن التحقق من مطابقة كل سجل للكمبيوتر. يبقى الهاتف للقراءة فقط حتى ينتهي التحقق، ثم يفتح تلقائيًا.',
-      };
+      case 'verifying': {
+        const m = /^(applying|verifying):(\d+)\/(\d+)$/.exec(boot.detail ?? '');
+        const doneRows = m ? Number(m[2]) : 0;
+        const totalRows = m ? Number(m[3]) : 0;
+        const applying = m?.[1] === 'applying';
+        return {
+          step: applying
+            ? `جارٍ تطبيق بيانات المحل دفعة واحدة: ${doneRows.toLocaleString('ar-EG')} من ${totalRows.toLocaleString('ar-EG')} سجل…`
+            : 'جارٍ التحقق من البيانات سجلًا بسجل…',
+          progress: applying && totalRows > 0 ? Math.min(1, doneRows / totalRows) : 1,
+          text: 'وصل النقل كاملًا، ويُطبَّق الآن دفعة واحدة ثم يتم التحقق من مطابقة كل سجل للكمبيوتر. لن تظهر بيانات ناقصة؛ يبقى الهاتف للقراءة فقط حتى ينتهي التحقق، ثم يفتح تلقائيًا.',
+        };
+      }
       case 'verify-failed': return {
         warn: true,
         text: boot.detail === 'phone-has-data' && boot.canReplace
