@@ -44,11 +44,19 @@ export class SettingsRepository extends ABaseRepository {
 }
 
 export class SequenceRepository extends ABaseRepository {
-  /** Atomically takes the next number. Numbers are never reused, even if the owning row is deleted. */
+  /** Atomically takes the next number. Numbers are never reused, even if the owning row is deleted.
+   *  Self-healing: a snapshot/replace can leave the counter behind numbers already in repairs
+   *  (sequences are outside sync scope), so taken values are skipped instead of colliding. */
   async next(name: 'repair_number' | 'device_code'): Promise<number> {
     await this.requireTx(`sequence.${name}`);
-    const row = (await this.db.get('UPDATE sequences SET value = value + 1 WHERE name = ? RETURNING value', name)) as { value: number } | undefined;
-    if (!row) throw new AppError('INTERNAL_ERROR', `Unknown sequence ${name}`, 500);
-    return row.value;
+    for (let attempt = 0; attempt < 100000; attempt++) {
+      const row = (await this.db.get('UPDATE sequences SET value = value + 1 WHERE name = ? RETURNING value', name)) as { value: number } | undefined;
+      if (!row) throw new AppError('INTERNAL_ERROR', `Unknown sequence ${name}`, 500);
+      const taken = name === 'repair_number'
+        ? await this.db.get('SELECT 1 AS x FROM repairs WHERE repair_number = ?', row.value)
+        : await this.db.get('SELECT 1 AS x FROM repairs WHERE device_code = ?', `DV-${String(row.value).padStart(4, '0')}`);
+      if (!taken) return row.value;
+    }
+    throw new AppError('INTERNAL_ERROR', `No free ${name}`, 500);
   }
 }

@@ -1100,6 +1100,10 @@ async function applySnapshotBatch(
     }
     await db.run(`UPDATE sync_conflict SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolution = 'remote'
                   WHERE resolved_at IS NULL AND tbl IN (${MERGE_ORDER.map(() => '?').join(',')})`, ...MERGE_ORDER);
+    // Numbering counters are outside sync scope and were reset by replace: advance them past
+    // every number the snapshot brought, or the first local repair collides (UNIQUE) on DV-0001.
+    await db.run(`UPDATE sequences SET value = MAX(value, (SELECT COALESCE(MAX(repair_number), 0) FROM repairs)) WHERE name = 'repair_number'`);
+    await db.run(`UPDATE sequences SET value = MAX(value, (SELECT COALESCE(MAX(CAST(substr(device_code, 4) AS INTEGER)), 0) FROM repairs)) WHERE name = 'device_code'`);
   }));
   for (const s of seqBefore) {
     await db.run('UPDATE sqlite_sequence SET seq = ? WHERE name = ?', s.seq, s.name);

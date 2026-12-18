@@ -196,6 +196,19 @@ export class RepairItemRepository extends ABaseRepository {
   }
 }
 
+
+/** Local idempotency for «طياري» submit (migration 054, never synced). */
+export class QuickRequestRepository extends ABaseRepository {
+  async findRepairId(requestId: string): Promise<number | undefined> {
+    const r = (await this.db.get('SELECT repair_id FROM quick_request WHERE request_id = ?', requestId)) as { repair_id: number } | undefined;
+    return r?.repair_id;
+  }
+  async remember(requestId: string, repairId: number): Promise<void> {
+    await this.requireTx('quickRequest.remember');
+    await this.db.run('INSERT INTO quick_request (request_id, repair_id) VALUES (?, ?) ON CONFLICT(request_id) DO NOTHING', requestId, repairId);
+  }
+}
+
 export class RepairPaymentRepository extends ABaseRepository {
   async add(repairId: number, amount: number, note: string | null = null, paidAt: string = nowIso()): Promise<number> {
     await this.requireTx('repairPayments.add');

@@ -13,7 +13,7 @@ import { useIsManager } from '@/modules/auth/role';
 import { useDebounced } from '../hooks/useDebounced';
 import { useCreateQuick } from '../hooks/useRepairs';
 import {
-  clearPart, emptyQuick, MIN_PHONE_DIGITS, paidChosen, phoneDigits, QUICK_CUSTOMER_NAME, pickPart, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
+  clearPart, emptyQuick, MIN_PHONE_DIGITS, paidChosen, phoneDigits, QUICK_CUSTOMER_NAME, pickPart, newQuickRequestId, quickPaymentSummary, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
 } from '../lib/quickForm';
 import { PartPicker } from './PartPicker';
 
@@ -28,8 +28,10 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [step, setStep] = useState(0);
   /** the name in the box was filled by the phone lookup (so it may be taken back when the phone changes) */
   const [autoName, setAutoName] = useState<string | null>(null);
+  /** One id per form: retry/double-tap returns the same registered job. */
+  const [requestId, setRequestId] = useState(() => newQuickRequestId());
 
-  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setStep(0); };
+  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setStep(0); setRequestId(newQuickRequestId()); };
   const create = useCreateQuick((d) => {
     toast.success(`تم تسجيل العملية السريعة ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
     onOpenChange(false);
@@ -74,15 +76,21 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
       return;
     }
     if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
-    create.mutate(toQuickPayload(f, match?.id ?? null));
+    create.mutate(toQuickPayload(f, match?.id ?? null, requestId));
   };
 
   const chip = (on: boolean) => cn('min-h-11 flex-1 rounded-full border px-3 text-sm font-bold', on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background');
   const chosen = paidChosen(f);
+  const paySummary = quickPaymentSummary(t);
   const remainingBar = (
-    <div role="status" data-quick-remaining className={cn('flex items-center justify-between rounded-lg px-3 py-2', !chosen ? 'bg-background text-muted' : owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')}>
-      <span className="text-sm font-bold">{!chosen ? 'اختر طريقة الدفع' : owing ? 'المتبقي على العميل (آجل)' : 'مدفوع بالكامل'}</span>
-      {chosen && <span className="text-base font-extrabold">{formatEgp(t.remaining)}</span>}
+    <div role="status" data-quick-remaining className={cn('flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2', !chosen ? 'bg-background text-muted' : owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')}>
+      <span className="text-sm font-bold">{!chosen ? 'اختر طريقة الدفع' : paySummary.status}</span>
+      {chosen && (
+        <span className="flex flex-wrap gap-x-3 text-sm font-bold">
+          <span>{paySummary.paidText}</span>
+          <span>{paySummary.remainingText}</span>
+        </span>
+      )}
     </div>
   );
   const nameLabel = f.deviceModel.trim() || (f.part ? itemLabel(f.part.name, f.part.brand) : 'طياري');
