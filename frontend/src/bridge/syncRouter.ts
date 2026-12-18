@@ -12,11 +12,12 @@ import { dedupeLedger, owingCustomers, tableCounts } from '../../../backend/src/
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
-import { ensureLinked, exchangeOverQueue, hasQueueSession, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
+import { ensureLinked, exchangeOverQueue, hasQueueSession, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { queueApp, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { createSyncSupervisor, shouldTouchFirebase } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
+import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
@@ -75,6 +76,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     await exchangeOverQueue(db, mine);
   } });
   registerInstantSync(instant);
+  // Supervisor close-flush: leaving/backgrounding sends the batch now.
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') instant.flush(); });
+    globalThis.addEventListener?.('pagehide', () => instant.flush());
+  }
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
@@ -107,6 +113,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         onApplied: () => instant.nudge(),
       }).catch(() => null);
     }
+    setSyncListenerLive(listener?.health().state === 'live');
     watch = startRestFeed({
       intervalMs: listener?.running() ? 15_000 : 5_000,
       drain: async () => {
@@ -114,7 +121,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         // Firebase zero times; changes publish/apply by nudge/listener push.
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
         if (!shouldTouchFirebase({
-          verified: boot?.state === 'verified', listenerLive: !!listener?.running(),
+          verified: boot?.state === 'verified', listenerLive: listener?.health().state === 'live',
           pending: await pendingCount(db).catch(() => 1),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
@@ -127,7 +134,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     watchWhy = null; lastWatchError = null;
     return true;
   };
-  const stopWatch = (): void => { watch?.stop(); watch = null; void listener?.stop(); listener = null; };
+  const stopWatch = (): void => { watch?.stop(); watch = null; void listener?.stop(); listener = null; setSyncListenerLive(false); };
   // In-app supervisor: runs from launch on every page/background, heals a dead
   // watch/session/stuck queue by itself; customer sees only action/problem.
   let pendingSince = 0; let lastPending = 0;
@@ -147,12 +154,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         duplicates: (await openDuplicates(db).catch(() => [])).length,
         reconcileNeeded: !!boot?.reconciling,
         peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+        ...(await quotaSupervisorState(db, 'pc').catch(() => ({ ackOutboxPending: false, frozenBatchPending: 0 }))),
       };
     },
     heal: async (actions) => {
       if (actions.includes('restore-session')) await validateQueueSession().catch(() => undefined);
       if (actions.includes('start-watch')) await startWatch().catch(() => false);
-      if (actions.includes('run-exchange') || actions.includes('trigger-reconcile')) await exchangeOverQueue(db, mine);
+      if (actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) await exchangeOverQueue(db, mine);
     },
   });
   void supervisor.tick().catch(() => undefined);

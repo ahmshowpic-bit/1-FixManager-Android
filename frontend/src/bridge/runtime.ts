@@ -28,7 +28,7 @@ import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/datab
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
 import { createSyncRouter } from './syncRouter';
-import { isSyncWorthyMutation, nudgeInstantSync } from '../../../backend/src/core/sync/instantSync';
+import { isFinancialMutation, isSyncWorthyMutation, nudgeInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { bootstrapApplyGate, recoverInterruptedApply } from '../../../backend/src/core/sync/protocol';
 import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
 import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
@@ -207,7 +207,7 @@ export async function handleApi(method: string, path: string, body: unknown, hea
     try{const reply = await dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
       // A committed local change leaves for the computer at once (~200ms debounce),
       // not on the next 5-second tick.
-      if (reply.status < 400 && isSyncWorthyMutation(method, path)) nudgeInstantSync();
+      if (reply.status < 400 && isSyncWorthyMutation(method, path)) nudgeInstantSync(isFinancialMutation(method, path));
       return reply;}
     finally{if(changesRepairs||method==='GET')await syncRepairState();}
   });

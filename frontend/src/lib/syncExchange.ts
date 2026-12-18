@@ -84,6 +84,8 @@ export interface QueueExchangeResult {
  * computer already authorised this identity and staged a snapshot before a confirmed replace reset
  * the local state (adoptAuthorisedBootstrap), and otherwise stays silent.
  */
+let listenerLive = false;
+export function setSyncListenerLive(v: boolean): void { listenerLive = v; }
 export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
   const cfg = loadFirestoreConfig();
   if (!cfg) return null;
@@ -103,7 +105,7 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
     return { sent: 0, received: 0, acknowledged: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
   }
   const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
-    firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid }));
+    firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid, listenerLive }));
   // the diagnostic file, written by the app itself after every exchange: the only way to see two devices' tables side by side
   // without him pressing anything. It never breaks the exchange (the writer swallows its own failures).
   try {
