@@ -106,6 +106,101 @@ export async function clearTransferProgress(db: ADb): Promise<void> {
   await putSetting(db, PROGRESS_AT_KEY, nowIso());
 }
 
+
+const RETRY_PENDING_KEY = 'sync_bootstrap_retry_pending';
+export interface BootstrapRetryPending { generation: number; nonce: string; at: string }
+
+/** Owner rule: retry cancels ALL completed/partial bootstrap work and starts clean.
+ *  Staged rows, chunk markers, section progress and totals from the cancelled attempt
+ *  are discarded, so no card can keep showing the old 100% beside empty live data. */
+export async function discardBootstrapWork(db: ADb): Promise<void> {
+  // Preserve provenance before deleting markers: partial live rows that came from a
+  // PC snapshot must still be recognised as snapshot-derived on the fresh generation,
+  // or the clean retry would refuse phone-has-data and ask replace again.
+  if (await snapshotDerivedOnly(db).catch(() => false)) {
+    await putSetting(db, 'sync_bootstrap_snapshot_derived', '1');
+  }
+  await txFor(db).run(async () => {
+    await db.run('DELETE FROM sync_bootstrap_stage').catch(() => undefined);
+    await db.run('DELETE FROM sync_bootstrap_chunk').catch(() => undefined);
+    await db.run("DELETE FROM settings WHERE key LIKE 'sync_bootstrap_auto_restarts_%'").catch(() => undefined);
+  });
+  await clearTransferProgress(db);
+}
+
+export async function pendingBootstrapRetry(db: ADb): Promise<BootstrapRetryPending | null> {
+  try {
+    const raw = await setting(db, RETRY_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BootstrapRetryPending;
+    return parsed && Number(parsed.generation) > 0 && typeof parsed.nonce === 'string' ? parsed : null;
+  } catch { return null; }
+}
+export async function clearPendingBootstrapRetry(db: ADb): Promise<void> {
+  await dropSetting(db, RETRY_PENDING_KEY);
+}
+
+/**
+ * Discard the current attempt and ask the computer for a FRESH generation/snapshot.
+ * The request rides bootstrap/{generation}/meta/retry-request, which the published
+ * rules already allow the authorised phone to write; the computer increments the
+ * generation and republishes, and this phone adopts it with no code/replace prompt.
+ * Caller must hold the sync-operation lock (exchange tick / manual retry wrapper).
+ */
+export async function requestBootstrapRetry(
+  db: ADb, phoneClient: FirestoreClient, phoneUid: string,
+): Promise<boolean> {
+  const local = await localBootstrap(db);
+  if (!local.generation || !['bootstrapping', 'verifying', 'verify-failed'].includes(local.state)) return false;
+  if (local.detail === 'phone-has-data') return false;
+  const existing = await pendingBootstrapRetry(db);
+  const pending: BootstrapRetryPending = existing && existing.generation === local.generation
+    ? existing
+    : { generation: local.generation, nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, at: nowIso() };
+  await putSetting(db, RETRY_PENDING_KEY, JSON.stringify(pending));
+  await discardBootstrapWork(db);
+  await setLocal(db, { state: 'bootstrapping', detail: 'retry-requested' });
+  await phoneClient.patchDoc(`bootstrap/${local.generation}/meta/retry-request`, {
+    generation: local.generation, phoneUid, nonce: pending.nonce, requestedAt: pending.at,
+  }).catch(() => undefined); // pending locally; next tick re-sends until PC increments generation
+  await writeBootstrapProgress(phoneClient, local.generation, phoneUid, 0, 0, [], 'retry-requested');
+  return true;
+}
+
+/** Bounded stall: no recorded progress for STALL_MS while a transfer should be moving. */
+export async function isBootstrapStalled(db: ADb): Promise<boolean> {
+  const local = await localBootstrap(db);
+  if (!local.generation || local.detail === 'phone-has-data' || local.detail === 'retry-requested'
+    || local.detail === 'waiting-manifest' || local.detail === 'waiting-chunk') return false;
+  if (!['bootstrapping', 'verifying', 'verify-failed'].includes(local.state)) return false;
+  const progressAt = await setting(db, PROGRESS_AT_KEY);
+  return !!progressAt && Date.now() - Date.parse(progressAt) > STALL_MS;
+}
+
+/**
+ * Computer side of a clean retry: a new nonce under the current generation means the
+ * phone discarded that attempt. Increment the generation (same authorised phone, no
+ * code), clear phone-confirmed progress, and publish a fresh snapshot. Idempotent:
+ * the nonce is remembered, and once generation moves the old request is never read.
+ */
+export async function handleBootstrapRetryRequest(db: ADb, pcClient: FirestoreClient): Promise<boolean> {
+  const control = await readControl(pcClient);
+  if (!control || control.phoneState !== 'bootstrapping' || !control.phoneUid) return false;
+  const doc = await pcClient.getDoc(`bootstrap/${control.generation}/meta/retry-request`).catch(() => null);
+  if (!doc || Number(doc.fields.generation ?? 0) !== control.generation
+    || String(doc.fields.phoneUid ?? '') !== control.phoneUid) return false;
+  const nonce = String(doc.fields.nonce ?? '');
+  if (!nonce || (await setting(db, 'sync_bootstrap_retry_handled_nonce')) === nonce) return false;
+  await putSetting(db, 'sync_bootstrap_retry_handled_nonce', nonce);
+  const generation = control.generation + 1;
+  await writeControl(pcClient, { ...control, generation, phoneState: 'bootstrapping' });
+  await setLocal(db, { state: 'bootstrapping', generation, detail: null });
+  await clearTransferProgress(db);
+  await putSetting(db, 'sync_bootstrap_chunks_done', '0');
+  await publishBootstrap(db, pcClient, generation, control.phoneInstance);
+  return true;
+}
+
 export async function linkedShopId(db: ADb): Promise<string | null> {
   return await setting(db, 'sync_shop_id');
 }
@@ -648,6 +743,7 @@ export async function snapshotDerivedOnly(db: ADb): Promise<boolean> {
   // the PC, typed here) holds the previous snapshot, not un-synced owner work: the new
   // snapshot replaces it. Refusing phone-has-data there deadlocked the live re-pair.
   if (verifiedGen > 0 && local.generation > verifiedGen) return true;
+  if ((await setting(db, 'sync_bootstrap_snapshot_derived')) === '1' && verifiedGen === 0) return true;
   const markers = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sync_bootstrap_chunk'))?.n ?? 0;
   if (markers === 0) return false;
   return verifiedGen === 0;
@@ -871,6 +967,14 @@ export async function downloadBootstrap(
 ): Promise<BootstrapProgress> {
   const local = await localBootstrap(db);
   const generation = local.generation;
+  const pendingRetry = await pendingBootstrapRetry(db);
+  if (pendingRetry && pendingRetry.generation === generation) {
+    // Cancelled attempt: never re-download/verify it. Re-send the request until the
+    // computer increments the generation, then the fresh snapshot downloads clean.
+    await requestBootstrapRetry(db, phoneClient, phoneUid);
+    return { state: 'bootstrapping', detail: 'retry-requested', chunksDone: 0, chunksTotal: 0 };
+  }
+  if (pendingRetry && pendingRetry.generation < generation) await clearPendingBootstrapRetry(db);
   const manifest = generation ? await readManifest(phoneClient, generation) : null;
   // A stale/other generation's manifest must never apply: identity must match exactly.
   if (manifest && (manifest.generation !== generation || !manifest.ready)) {
@@ -949,8 +1053,8 @@ export async function downloadBootstrap(
     }
     const body = String(doc.fields.body ?? '');
     if (sha256Hex(body) !== chunk.digest) {
-      await setLocal(db, { state: 'verify-failed', detail: `chunk-digest:${chunk.id}` });
-      return { state: 'verify-failed', detail: `chunk-digest:${chunk.id}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+      await requestBootstrapRetry(db, phoneClient, phoneUid);
+      return { state: 'bootstrapping', detail: 'retry-requested', chunksDone: 0, chunksTotal: 0 };
     }
     const entries = JSON.parse(body) as Array<{ tbl: MergeTable; row: Row }>;
     // Stage only — live tables are not touched until every section has arrived.
@@ -972,6 +1076,7 @@ export async function downloadBootstrap(
   }
 
   await setLocal(db, { state: 'verifying', detail: null });
+  await noteProgress(db, `${generation}:verifying:${applied.size}`);
   // Verify the complete staged batch against the manifest before touching live data.
   for (const tbl of MERGE_ORDER) {
     const stagedCount = (await db.get<{ n: number }>(
@@ -980,8 +1085,12 @@ export async function downloadBootstrap(
       const detail = `staged-count:${tbl}`;
       const restarted = await autoRestartSnapshot(db, generation, detail);
       if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
-      await setLocal(db, { state: 'verify-failed', detail });
-      return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+      // Bounded same-generation restarts exhausted: the old code parked in
+      // verify-failed and every tick re-verified the same staged batch forever
+      // (live v84: 100% verifying stall, retry returned to the same banner).
+      // Discard it all and request a fresh generation instead.
+      await requestBootstrapRetry(db, phoneClient, phoneUid);
+      return { state: 'bootstrapping', detail: 'retry-requested', chunksDone: 0, chunksTotal: 0 };
     }
   }
   // ONE transaction: wipe + apply the entire snapshot + verify digests/references inside
@@ -1025,16 +1134,14 @@ export async function downloadBootstrap(
     const detail = e instanceof Error ? e.message : 'apply-failed';
     const restarted = await autoRestartSnapshot(db, generation, detail);
     if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
-    await setLocal(db, { state: 'verify-failed', detail });
-    return { state: 'verify-failed', detail, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    await requestBootstrapRetry(db, phoneClient, phoneUid);
+    return { state: 'bootstrapping', detail: 'retry-requested', chunksDone: 0, chunksTotal: 0 };
   }
 
   // Verified. The ack is what lets the rules accept this phone's writes; the cursor starts at the cutoff, so
   // exactly the post-cutoff changes arrive next, each once in effect.
   const digest = sha256Hex(MERGE_ORDER.map((t) => `${t}:${mine[t]!.count}:${mine[t]!.digest}`).join('\n'));
-  await phoneClient.patchDoc(`bootstrap/${generation}/meta/ack`, {
-    generation, phoneUid, phoneInstance: await ensureInstance(db), digest, at: nowIso(),
-  });
+  await putSetting(db, 'sync_bootstrap_ack_digest', digest);
   await txFor(db).run(async () => {
     await db.run(`INSERT INTO sync_cursor (peer, instance, seq, at) VALUES ('pc', ?, ?, ?)
                   ON CONFLICT(peer, instance) DO UPDATE SET seq = excluded.seq, at = excluded.at`,
@@ -1045,6 +1152,14 @@ export async function downloadBootstrap(
       manifest_digest: sha256Hex(JSON.stringify(manifest.tables)), detail: null,
     });
   });
+  await clearPendingBootstrapRetry(db);
+  await dropSetting(db, 'sync_bootstrap_snapshot_derived');
+  // Ack is bookkeeping for the PC, never a gate on verified local data: an older PC
+  // version, a dead Google session or a transient write failure must not send the
+  // phone back to verifying/re-download. Best-effort here, rewritten on later ticks.
+  await phoneClient.patchDoc(`bootstrap/${generation}/meta/ack`, {
+    generation, phoneUid, phoneInstance: await ensureInstance(db), digest, at: nowIso(),
+  }).catch(() => undefined);
   await putSetting(db, VERIFIED_GENERATION_KEY, String(generation));
   await noteProgress(db, `${generation}:verified`);
   await writeBootstrapProgress(phoneClient, generation, phoneUid,
@@ -1053,6 +1168,20 @@ export async function downloadBootstrap(
   await updateSectionProgress(db, manifest,
     Object.fromEntries(MERGE_ORDER.map((tbl) => [tbl, manifest.tables[tbl]?.count ?? 0])));
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+}
+
+
+/** Rewrite the verified ack on later ticks if the first write was lost. */
+export async function writeBootstrapAckIfVerified(
+  db: ADb, phoneClient: FirestoreClient, phoneUid: string,
+): Promise<void> {
+  const local = await localBootstrap(db);
+  if (local.state !== 'verified' || !local.generation) return;
+  const digest = await setting(db, 'sync_bootstrap_ack_digest');
+  if (!digest) return;
+  await phoneClient.patchDoc(`bootstrap/${local.generation}/meta/ack`, {
+    generation: local.generation, phoneUid, phoneInstance: await ensureInstance(db), digest, at: nowIso(),
+  }).catch(() => undefined);
 }
 
 /**

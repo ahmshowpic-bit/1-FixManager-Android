@@ -17,10 +17,10 @@
  * reports signedIn=false, and the card shows the link button again.
  */
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onIdTokenChanged, signInWithCredential, signOut, type Auth, type User } from 'firebase/auth';
+import { browserLocalPersistence, getAuth, GoogleAuthProvider, onIdTokenChanged, setPersistence, signInWithCredential, signOut, type Auth, type User } from 'firebase/auth';
 import type { FirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { createFirestoreClient, type FirestoreClient } from '../../../backend/src/core/sync/firestoreClient';
-import { hasQueueSession, setQueueSession } from './syncExchange';
+import { hasQueueSession, markExplicitDisconnect, setQueueSession } from './syncExchange';
 
 let app: FirebaseApp | null = null;
 /** The app whose Auth holds the signed-in user, for the feed: it uses this app as it is, with no credential exchange. */
@@ -40,6 +40,12 @@ let sessionGen = 0;
 let watchedAuth: Auth | null = null;
 let unwatch: (() => void) | null = null;
 let lastValidatedAt = 0;
+let lastLinkedAt = 0;
+/** Durable persistence explicitly: default WebView persistence can be in-memory,
+ *  which made a just-linked session vanish minutes later / on process recycle. */
+async function ensurePersistence(a: Auth): Promise<void> {
+  await setPersistence(a, browserLocalPersistence).catch(() => undefined);
+}
 
 const appFor = (cfg: FirestoreConfig): FirebaseApp => {
   if (app) return app;
@@ -78,6 +84,9 @@ function clearSession(): void {
 async function applyAuthUser(cfg: FirestoreConfig, user: User | null, clientFor: ClientFor): Promise<boolean> {
   const gen = ++sessionGen;
   if (!user) {
+    // Transient null right after a successful link (watcher races sign-in) must not
+    // unlink him again within minutes; a real sign-out goes through signOutQueue.
+    if (Date.now() - lastLinkedAt < 5 * 60_000 && auth?.currentUser) return hasQueueSession();
     idToken = null;
     liveClient = null;
     setQueueSession(null);
@@ -96,6 +105,7 @@ async function applyAuthUser(cfg: FirestoreConfig, user: User | null, clientFor:
   liveClient = client;
   idToken = token;
   lastValidatedAt = Date.now();
+  lastLinkedAt = Date.now();
   setQueueSession(client);
   return true;
 }
@@ -130,7 +140,18 @@ export async function validateQueueSession(force = false): Promise<boolean> {
     }
     return hasQueueSession();
   } catch (e) {
-    if (isDeadSessionError(e)) clearSession();
+    if (isDeadSessionError(e)) {
+      // One forced refresh before declaring death: a stale cached token must not
+      // unlink a session linked minutes ago.
+      try {
+        const token = await user.getIdToken(true);
+        lastValidatedAt = Date.now();
+        if (liveClient) { liveClient.useToken(token, user.uid); idToken = token; }
+        return hasQueueSession();
+      } catch (e2) {
+        if (isDeadSessionError(e2)) clearSession();
+      }
+    }
     return hasQueueSession();
   }
 }
@@ -141,6 +162,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
  */
 export async function signInQueueWithGoogle(cfg: FirestoreConfig, accessToken: string): Promise<{ ok: true; uid: string }> {
   auth = getAuth(appFor(cfg));
+  await ensurePersistence(auth);
   watchSession(cfg, auth, createFirestoreClient, realSubscribe);
   const result = await signInWithCredential(auth, GoogleAuthProvider.credential(accessToken));
   await applyAuthUser(cfg, result.user, createFirestoreClient);
@@ -179,6 +201,7 @@ export async function restoreQueueSession(cfg: FirestoreConfig, deps: RestoreDep
   const subscribe = deps.subscribe ?? realSubscribe;
   const a = authFor(cfg);
   auth = a;
+  if (!deps.authFor) await ensurePersistence(a);
   watchSession(cfg, a, clientFor, subscribe);
   const user = await (deps.waitForUser ? deps.waitForUser(a) : firstUser(a, subscribe));
   if (!user) {
@@ -196,6 +219,7 @@ export async function restoreQueueSession(cfg: FirestoreConfig, deps: RestoreDep
  */
 export async function signInQueueWithGoogleIdToken(cfg: FirestoreConfig, token: string): Promise<{ ok: true; uid: string }> {
   auth = getAuth(appFor(cfg));
+  await ensurePersistence(auth);
   watchSession(cfg, auth, createFirestoreClient, realSubscribe);
   const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(token));
   await applyAuthUser(cfg, cred.user, createFirestoreClient);
@@ -204,6 +228,7 @@ export async function signInQueueWithGoogleIdToken(cfg: FirestoreConfig, token: 
 
 /** Signing out turns the queue off; the app keeps working locally, exactly as it did before signing in. */
 export async function signOutQueue(): Promise<void> {
+  markExplicitDisconnect();
   clearSession();
   if (auth) await signOut(auth).catch(() => undefined);
   clearSession();

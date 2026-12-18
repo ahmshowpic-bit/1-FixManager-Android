@@ -34,6 +34,7 @@ import {
   clearTransferProgress, downloadBootstrap, localBootstrap, noteAuthorisationCleared,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest,
   healStaleReplaceRefusal, refreshPhoneProgress, withSyncOperationLock, writeAck,
+  discardBootstrapWork, handleBootstrapRetryRequest, isBootstrapStalled, requestBootstrapRetry, writeBootstrapAckIfVerified,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
 
@@ -352,6 +353,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   });
 
   if (ctx.role === 'android') {
+    if (local.state === 'verified') await writeBootstrapAckIfVerified(db, ctx.client, ctx.deviceUid);
     if (local.state === 'fenced') return summary({});
     // Stale phone-has-data refusal over an already-replaced (seed-only) phone: heal to
     // unpaired so the authorised-bootstrap adoption below runs in this same tick.
@@ -402,7 +404,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         return summary({ state: 'pairing', detail: 'awaiting-approval' });
       }
       if ((control.phoneState === 'bootstrapping' || control.phoneState === 'verified') && control.generation !== here.generation) {
-        await clearTransferProgress(db);
+        await discardBootstrapWork(db);
         await db.run('UPDATE sync_state SET instance = ? WHERE id = 1', control.phoneInstance).catch(() => undefined);
         await db.run(`UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = NULL,
           peer_uid = ?, peer_instance = ? WHERE id = 1`,
@@ -410,6 +412,12 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
     }
     const afterPairing = await localBootstrap(db);
+    // Automatic clean recovery: a bounded stall discards the attempt and requests a
+    // fresh generation, exactly as manual retry does — no owner press required.
+    if (await isBootstrapStalled(db).catch(() => false)) {
+      await requestBootstrapRetry(db, ctx.client, ctx.deviceUid);
+      return summary({ state: 'bootstrapping', detail: 'retry-requested' });
+    }
     if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
       try {
         const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
@@ -475,6 +483,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
     }
     if (control.phoneState === 'bootstrapping') {
+      if (await handleBootstrapRetryRequest(db, ctx.client)) {
+        const fresh = await readControl(ctx.client);
+        if (fresh) control = fresh;
+      }
       const manifest = await readManifest(ctx.client, control.generation);
       if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
       else await checkBootstrapAck(db, ctx.client);

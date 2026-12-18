@@ -315,8 +315,8 @@ export function SyncCard() {
   const retryNow = async (): Promise<void> => {
     await runPending(setRetrying, async () => {
       try {
-        await syncApi.run();
-        toast.success('بدأت إعادة المحاولة. سيستكمل النقل تلقائيًا دون أي خطوة أخرى.');
+        await syncApi.retry();
+        toast.success('أُلغي العمل السابق، وبدأ نقل جديد من الكمبيوتر تلقائيًا دون أي خطوة أخرى.');
       } catch (e) {
         toast.error(customerError(e, 'تعذّرت إعادة المحاولة. ستُعاد تلقائيًا في الخلفية.'));
       }
@@ -466,7 +466,7 @@ export function SyncCard() {
           <p className={bootLine.step ? 'mt-2' : undefined}>{bootLine.text}</p>
           {boot?.stalled ? (
             <div className="mt-2">
-              <p className="text-warning">توقف النقل منذ فترة دون تقدم جديد. تأكد من أن الكمبيوتر مفتوح ومتصل بالإنترنت، ثم اضغط إعادة المحاولة.</p>
+              <p className="text-warning">توقف النقل منذ فترة دون تقدم جديد. ستُلغى المحاولة الحالية ويبدأ نقل جديد من الكمبيوتر تلقائيًا؛ تأكد فقط من أنه مفتوح ومتصل بالإنترنت.</p>
               <Button size="sm" variant="outline" className="mt-2" disabled={retrying} onClick={() => void retryNow()}>
                 {retrying ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" />جارٍ إعادة المحاولة…</> : 'إعادة المحاولة'}
               </Button>

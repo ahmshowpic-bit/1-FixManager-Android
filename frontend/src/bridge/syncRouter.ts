@@ -12,7 +12,7 @@ import { dedupeLedger, tableCounts } from '../../../backend/src/core/sync/compar
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
-import { ensureLinked, exchangeOverQueue, hasQueueSession, submitPairing, type SyncPlatform } from '../lib/syncExchange';
+import { ensureLinked, exchangeOverQueue, hasQueueSession, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { validateQueueSession } from '../lib/firebaseAuth';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { markReviewSeen, openReview, reviewCount } from '../../../backend/src/core/sync/merge';
@@ -66,7 +66,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (watch?.running()) return true;
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
-    if (!hasQueueSession()) { stopWatch(); watchWhy = 'no-session'; return false; } // disconnected: feed stays off
+    if (isExplicitlyDisconnected()) { stopWatch(); watchWhy = 'no-session'; return false; } // explicit disconnect only; expired Google session must not strand authorised transfer
     const shopId = await ensureLinked(db);
     if (!shopId) { watchWhy = 'no-session'; return false; }
     const local = await localBootstrap(db).catch(() => null);
@@ -98,7 +98,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const whyNoListener = (): typeof watchWhy => {
     if (watch?.running()) return null;
     if (!loadFirestoreConfig()) return 'no-config';
-    if (!hasQueueSession()) return 'no-session'; // explicit disconnect: card says so, feed is off
+    if (isExplicitlyDisconnected()) return 'no-session';
     return watchWhy;
   };
 
@@ -168,10 +168,23 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     res.json({ success: true, data: await dedupeLedger(db, true) });
   });
 
-  r.post('/run', async (_req: MiniRequest, res: MiniResponse) => {
-    // Retry means retry: re-validate/restore the session first, restart the watch,
-    // then exchange. A dead-looking session with a valid grant heals here silently.
+  r.post('/run', async (req: MiniRequest, res: MiniResponse) => {
     await validateQueueSession(true).catch(() => undefined);
+    if (bodyOf(req).retry === true) {
+      // Owner rule: retry cancels any completed/partial work and starts clean.
+      const requested = await retryBootstrapOverQueue(db).catch(() => false);
+      if (requested) {
+        void startWatch().catch(() => undefined);
+        void exchangeOverQueue(db, mine).catch(() => null);
+        const boot = await bootstrapStatus(db, 'android');
+        res.json({ success: true, data: {
+          sent: 0, acknowledged: 0, received: 0, updated: 0, failed: 0, questions: 0,
+          state: boot.state, detail: boot.detail, pending: await pendingCount(db),
+          conflicts: await openConflictCount(db), notices: await openNoticeCount(db), skipped: [],
+        } });
+        return;
+      }
+    }
     void startWatch().catch(() => undefined);
     let queued;
     try {

@@ -112,6 +112,8 @@ export const syncApi = {
   review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/review/seen', data: {} })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,
+  /** cancel completed/partial transfer work and request a fresh snapshot from the computer */
+  retry: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: { retry: true }, timeout: 60_000 })).data,
   /** the app came to the front (watch the queue, catch up) or went to the background (stop) */
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,
   recent: async () => (await request<SyncRecent[]>({ method: 'GET', url: '/sync/recent' })).data,

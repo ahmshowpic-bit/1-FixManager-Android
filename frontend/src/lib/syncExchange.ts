@@ -3,7 +3,7 @@ import type { FirestoreClient } from '../../../backend/src/core/sync/firestoreCl
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
 import { firestoreExchange, type FirestoreRunSummary } from '../../../backend/src/core/sync/firestore';
-import { linkShop, linkedShopId, localBootstrap, submitPairingRequest } from '../../../backend/src/core/sync/protocol';
+import { linkShop, linkedShopId, localBootstrap, requestBootstrapRetry, submitPairingRequest, withSyncOperationLock } from '../../../backend/src/core/sync/protocol';
 import { writeSyncDiagnostic } from './syncDiagnostic';
 
 /** The two devices by the same names the backup files use. */
@@ -24,10 +24,25 @@ export const otherPlatform = (mine: SyncPlatform): SyncPlatform => (mine === 'an
  * The data plane always speaks as the device identity, never as the shop account.
  */
 let session: FirestoreClient | null = null;
+/** Only the owner's explicit «فصل الحساب» stops sync. A Google session that merely
+ *  expired minutes after re-link must not strand an authorised transfer: the device
+ *  identity (not the Google session) is the data-plane credential, and the stored
+ *  shop id only names the shop. Persisted so explicit disconnect survives restart. */
+const DISCONNECTED_KEY = 'fixmanager-sync-explicit-disconnect';
+let explicitDisconnect = (() => { try { return globalThis.localStorage?.getItem(DISCONNECTED_KEY) === '1'; } catch { return false; } })();
+export const isExplicitlyDisconnected = (): boolean => explicitDisconnect;
+export function markExplicitDisconnect(): void {
+  explicitDisconnect = true;
+  try { globalThis.localStorage?.setItem(DISCONNECTED_KEY, '1'); } catch { /* in-memory flag still applies */ }
+}
 
 /** The sign-in screen hands the signed-in shop client here; only its uid (the shop id) is taken from it. */
 export function setQueueSession(client: FirestoreClient | null): void {
   session = client;
+  if (client) {
+    explicitDisconnect = false;
+    try { globalThis.localStorage?.removeItem(DISCONNECTED_KEY); } catch { /* ignore */ }
+  }
 }
 
 export const hasQueueSession = (): boolean => session !== null;
@@ -75,10 +90,15 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
   // Explicit disconnect («فصل الحساب») stops sync until the owner reconnects. The stored
   // shop id alone must never drive the exchange: it did, and a signed-out phone kept
   // downloading the bootstrap as its device identity while the card said disconnected.
-  if (!hasQueueSession()) return null;
+  if (isExplicitlyDisconnected()) return null;
   const shopId = await ensureLinked(db);
   if (!shopId) return null;
   const local = await localBootstrap(db).catch(() => null);
+  // No live Google session: an already-authorised transfer/verified sync continues
+  // as the device identity (staged-batch apply is local and PC-version independent);
+  // pairing a new phone still requires the Google link (submitPairing below).
+  if (!hasQueueSession() && !(local && local.generation > 0
+    && ['bootstrapping', 'verifying', 'verify-failed', 'verified'].includes(local.state))) return null;
   if (!local) {
     return { sent: 0, received: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
   }
@@ -109,4 +129,14 @@ export async function submitPairing(db: ADb, code: string): Promise<void> {
   if (!shopId) throw new Error('اربط حساب Google أولًا، ثم أدخل الكود الظاهر على الكمبيوتر.');
   await withDeviceClient(db, cfg, shopId, (client, identity) =>
     submitPairingRequest(db, client, identity.uid, code));
+}
+
+/** Manual retry = cancel everything completed/partial and request a fresh snapshot. */
+export async function retryBootstrapOverQueue(db: ADb): Promise<boolean> {
+  const cfg = loadFirestoreConfig();
+  if (!cfg || isExplicitlyDisconnected()) return false;
+  const shopId = await ensureLinked(db);
+  if (!shopId) return false;
+  return withDeviceClient(db, cfg, shopId, (client, identity) =>
+    withSyncOperationLock(() => requestBootstrapRetry(db, client, identity.uid)));
 }

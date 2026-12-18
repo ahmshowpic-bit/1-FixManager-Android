@@ -10,7 +10,7 @@ import { makeWorld, claim, checker, SHOP, count } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { linkShop, localBootstrap, startPairing, submitPairingRequest } from '../backend/src/core/sync/protocol';
 import { setFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
-import { exchangeOverQueue, setQueueSession, submitPairing } from '../frontend/src/lib/syncExchange';
+import { exchangeOverQueue, markExplicitDisconnect, setQueueSession, submitPairing } from '../frontend/src/lib/syncExchange';
 
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
@@ -36,7 +36,7 @@ await linkShop(phone.db, SHOP);
 const { code } = await startPairing(pc.db, pc.client);
 await submitPairingRequest(phone.db, phone.client, phone.uid, code);
 await firestoreExchange(pc.db, pc.ctx); // approve + publish
-setQueueSession(null); // «فصل الحساب»
+markExplicitDisconnect(); setQueueSession(null); // «فصل الحساب»
 const stopped = await exchangeOverQueue(phone.db, 'android');
 check('disconnected phone exchange does not run', stopped === null, JSON.stringify(stopped));
 check('bootstrap did not start while disconnected',
@@ -55,7 +55,7 @@ check('shop data arrived after reconnect', (await count(phone.db, 'SELECT COUNT(
 // Disconnect again: later PC changes must not arrive until reconnect.
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل تاني','01000000011')");
 await firestoreExchange(pc.db, pc.ctx);
-setQueueSession(null);
+markExplicitDisconnect(); setQueueSession(null);
 const stoppedAgain = await exchangeOverQueue(phone.db, 'android');
 check('disconnect stops later changes too', stoppedAgain === null
   && (await count(phone.db, 'SELECT COUNT(*) AS n FROM customers')) === 1);
