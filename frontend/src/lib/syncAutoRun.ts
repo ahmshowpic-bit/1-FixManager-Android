@@ -34,7 +34,7 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
     return null;
   })().then(() => syncApi
     .run()
-    .then((r) => { last = r; lastError = null; lastAt = new Date().toISOString(); return r; })
+    .then((r) => { last = r; lastError = null; return r; }) // lastAt is never an attempt: card reads persisted lastExchangeAt
     .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
     .finally(() => { inFlight = null; }));
   return inFlight;

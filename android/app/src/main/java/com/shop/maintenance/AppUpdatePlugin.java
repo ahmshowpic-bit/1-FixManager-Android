@@ -8,7 +8,9 @@ import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import org.json.JSONObject;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -37,6 +39,8 @@ public class AppUpdatePlugin extends Plugin {
  static final String APK_NAME = "update.apk";
  private volatile boolean cancelled = false;
  private volatile boolean busy = false;
+ private volatile boolean foreground = true;
+ private volatile int lastPct = -1;
 
  static class UpdateError extends Exception { final String code; UpdateError(String code, String msg) { super(msg); this.code = code; } }
 
@@ -44,7 +48,48 @@ public class AppUpdatePlugin extends Plugin {
  private static long codeOf(PackageInfo p) { return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode; }
 
  @Override public void load() {
-  try { File[] fs = dir().listFiles(); long cutoff = System.currentTimeMillis() - 24L * 3600L * 1000L; if (fs != null) for (File f : fs) if (f.lastModified() < cutoff) f.delete(); } catch (Exception ignored) {}
+  try { File[] fs = dir().listFiles(); long cutoff = System.currentTimeMillis() - 24L * 3600L * 1000L; if (fs != null) for (File f : fs) if (f.lastModified() < cutoff && !f.getName().endsWith(".part")) f.delete(); } catch (Exception ignored) {}
+  resumePending();
+ }
+ @Override protected void handleOnResume() { foreground = true; stopKeepAlive(); }
+ @Override protected void handleOnPause() { foreground = false; if (busy) startKeepAlive(lastPct); }
+ private File pendingFile() { return new File(getContext().getFilesDir(), "pending-update.json"); }
+ private void savePending(String url, String sha, long size, long code) {
+  try { JSONObject o = new JSONObject(); o.put("url", url); o.put("sha256", sha); o.put("sizeBytes", size); o.put("versionCode", code);
+   try (FileOutputStream os = new FileOutputStream(pendingFile())) { os.write(o.toString().getBytes("UTF-8")); } } catch (Exception ignored) {}
+ }
+ private void clearPending() { try { pendingFile().delete(); } catch (Exception ignored) {} }
+ private void startKeepAlive(int pct) {
+  try { Intent i = new Intent(getContext(), UpdateKeepAliveService.class); i.putExtra("progress", pct); ContextCompat.startForegroundService(getContext(), i); } catch (Exception ignored) {}
+ }
+ private void stopKeepAlive() { try { getContext().stopService(new Intent(getContext(), UpdateKeepAliveService.class)); } catch (Exception ignored) {} }
+ private void resumePending() {
+  try {
+   File f = pendingFile(); if (!f.isFile() || busy) return;
+   String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+   JSONObject o = new JSONObject(text);
+   String url = o.optString("url"), sha = o.optString("sha256").toLowerCase();
+   long size = o.optLong("sizeBytes"), code = o.optLong("versionCode");
+   if (!(url.startsWith(BASE) || url.startsWith(RELEASES)) || !sha.matches("[0-9a-f]{64}") || code <= 0) { clearPending(); return; }
+   busy = true; cancelled = false; lastPct = -1;
+   new Thread(() -> runDownload(url, sha, size, code, null)).start();
+  } catch (Exception ignored) {}
+ }
+ private void runDownload(String url, String sha, long size, long code, PluginCall call) {
+  File part = new File(dir(), APK_NAME + "." + sha.substring(0, 12) + ".part"), out = new File(dir(), APK_NAME);
+  try {
+   if (size > 0 && dir().getUsableSpace() < size + size / 5) throw new UpdateError("SPACE", "المساحة على الهاتف لا تكفي للتحديث. احذف بعض الملفات وحاول مرة أخرى.");
+   savePending(url, sha, size, code);
+   UpdateDownloader.run(url, part, out, sha, size, 12, 5000L, 15000, 30000,
+    (pct, sent, total) -> { lastPct = pct; JSObject pr = new JSObject(); pr.put("percent", pct); pr.put("sent", sent); pr.put("total", total); notifyListeners("progress", pr); if (!foreground) startKeepAlive(pct); },
+    () -> cancelled);
+   verifyApk(out, code);
+   clearPending();
+   if (call != null) call.resolve(new JSObject().put("ok", true));
+  } catch (UpdateDownloader.Fail e) { if (!"NETWORK".equals(e.code) && !"CANCELLED".equals(e.code)) { part.delete(); clearPending(); } out.delete(); if (call != null) call.reject(e.getMessage(), e.code);
+  } catch (UpdateError e) { out.delete(); if (!"SPACE".equals(e.code)) clearPending(); if (call != null) call.reject(e.getMessage(), e.code);
+  } catch (Exception e) { out.delete(); if (call != null) call.reject("تعذّر تجهيز التحديث. حاول مرة أخرى.", "FAILED");
+  } finally { busy = false; stopKeepAlive(); }
  }
 
  @PluginMethod public void current(PluginCall call) {
@@ -69,7 +114,7 @@ public class AppUpdatePlugin extends Plugin {
   }).start();
  }
 
- @PluginMethod public void cancel(PluginCall call) { cancelled = true; call.resolve(); }
+ @PluginMethod public void cancel(PluginCall call) { cancelled = true; clearPending(); stopKeepAlive(); call.resolve(); }
 
  @PluginMethod public void download(PluginCall call) {
   final String url = call.getString("url", "");
@@ -78,21 +123,8 @@ public class AppUpdatePlugin extends Plugin {
   final long code = UpdateDownloader.asLong(call.getData().opt("versionCode"), 0L);
   if (busy) { call.reject("التنزيل جارٍ بالفعل.", "BUSY"); return; }
   if (!(url.startsWith(BASE) || url.startsWith(RELEASES)) || !url.endsWith(".apk") || url.contains("..") || url.indexOf('?') >= 0 || !sha.matches("[0-9a-f]{64}") || code <= 0) { call.reject("بيانات التحديث غير صالحة.", "INVALID"); return; }
-  busy = true; cancelled = false;
-  new Thread(() -> {
-   File part = new File(dir(), APK_NAME + "." + sha.substring(0, 12) + ".part"), out = new File(dir(), APK_NAME);
-   try {
-    if (size > 0 && dir().getUsableSpace() < size + size / 5) throw new UpdateError("SPACE", "المساحة على الهاتف لا تكفي للتحديث. احذف بعض الملفات وحاول مرة أخرى.");
-    UpdateDownloader.run(url, part, out, sha, size, 6, 3000L, 15000, 30000,
-     (pct, sent, total) -> { JSObject p = new JSObject(); p.put("percent", pct); p.put("sent", sent); p.put("total", total); notifyListeners("progress", p); },
-     () -> cancelled);
-    verifyApk(out, code);
-    call.resolve(new JSObject().put("ok", true));
-   } catch (UpdateDownloader.Fail e) { if (!"NETWORK".equals(e.code) && !"CANCELLED".equals(e.code)) part.delete(); out.delete(); call.reject(e.getMessage(), e.code);
-   } catch (UpdateError e) { out.delete(); call.reject(e.getMessage(), e.code);
-   } catch (Exception e) { out.delete(); call.reject("تعذّر تجهيز التحديث. حاول مرة أخرى.", "FAILED");
-   } finally { busy = false; }
-  }).start();
+  busy = true; cancelled = false; lastPct = -1;
+  new Thread(() -> runDownload(url, sha, size, code, call)).start();
  }
 
  /** Same package, the announced (and higher) versionCode, and the same signing certificate as the installed app. */

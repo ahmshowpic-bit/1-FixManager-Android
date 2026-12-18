@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
-import { lastSyncAt, lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
+import { lastSyncError, lastSyncResult } from '@/lib/syncAutoRun';
 import { syncRunLine } from '@/lib/syncRunLine';
 import { linkGoogleAccount } from '@/lib/linkAccount';
 import { signOutQueue } from '@/lib/firebaseAuth';
@@ -133,7 +133,7 @@ export function SyncCard() {
 
   const open = questions.filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
-  const runLine = syncRunLine({ last: lastSyncResult(), at: lastSyncAt(), error: errorLine }, formatDateTime);
+  const runLine = syncRunLine({ last: lastSyncResult(), at: boot?.lastExchangeAt ?? null, error: errorLine }, formatDateTime);
   /**
    * One calm line about whether changes arrive by themselves. The mechanism and its
    * counters are programmer detail and never reach the screen; only the state the

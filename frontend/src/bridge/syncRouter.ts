@@ -284,7 +284,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       success: true,
       data: {
         sent: queued.sent,
-        acknowledged: 0,
+        acknowledged: queued.acknowledged,
         received: queued.received,
         updated: 0,
         failed: queued.failed,

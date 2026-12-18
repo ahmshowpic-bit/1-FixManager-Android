@@ -48,6 +48,7 @@ export interface BootstrapStatus {
   /** transfer in flight but no progress for over 90s: card says so and offers retry */
   stalled?: boolean;
   peerLastSeenAt?: string | null;
+  lastExchangeAt?: string | null;
   /** true = computer heartbeat fresh, false = expired (closed/offline), null = never seen */
   peerOnline?: boolean | null;
   /** transfer waiting on the offline computer: paused, resumes by itself when it reopens */

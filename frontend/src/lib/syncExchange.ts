@@ -72,7 +72,7 @@ export async function ensureLinked(db: ADb): Promise<string | null> {
 }
 
 export interface QueueExchangeResult {
-  sent: number; received: number; questions: number; failed: number;
+  sent: number; received: number; acknowledged: number; questions: number; failed: number;
   state: FirestoreRunSummary['state']; detail: string | null;
 }
 
@@ -100,7 +100,7 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
   if (!hasQueueSession() && !(local && local.generation > 0
     && ['bootstrapping', 'verifying', 'verify-failed', 'verified'].includes(local.state))) return null;
   if (!local) {
-    return { sent: 0, received: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
+    return { sent: 0, received: 0, acknowledged: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
   }
   const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
     firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid }));
@@ -111,7 +111,7 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
     await writeSyncDiagnostic({ db, device: 'android', money: null, sent: summary.sent, received: summary.received, pending: await pendingCount(db) });
   } catch { /* diagnostics are never allowed to stop sync */ }
   return {
-    sent: summary.sent, received: summary.received,
+    sent: summary.sent, received: summary.received, acknowledged: summary.acknowledged,
     questions: summary.applied?.conflicts.length ?? 0, failed: summary.failed.length,
     state: summary.state, detail: summary.detail,
   };
