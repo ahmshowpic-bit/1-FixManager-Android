@@ -13,7 +13,7 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
-import { clearSessionNeedsReauth, queueApp, sessionNeedsReauth, validateQueueSession } from '../lib/firebaseAuth';
+import { clearSessionNeedsReauth, queueApp, sessionReauthState, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { createSyncSupervisor, shouldTouchFirebase } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
@@ -196,7 +196,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (!watch?.running()) void startWatch().catch(() => undefined);
     const boot = await bootstrapStatus(db, 'android').catch(() => null);
     // Recent successful exchange/peer activity is proof sync works: clear a stale flag instead of warning over it.
-    if (boot?.state === 'verified' && [boot.lastExchangeAt, boot.peerLastSeenAt].some((v) => { const at = v ? Date.parse(v) : NaN; return Number.isFinite(at) && Date.now() - at <= 30 * 60_000; })) clearSessionNeedsReauth();
+      if (boot?.state === 'verified' && boot.lastExchangeAt && Date.now() - Date.parse(boot.lastExchangeAt) <= 30 * 60_000) clearSessionNeedsReauth(); // successful exchange, not peer activity
     const signed = hasQueueSession();
     res.json({ success: true, data: {
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
@@ -209,12 +209,12 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listenerError: lastWatchError,
       signedIn: signed,
       // Paired/verified device = a stored grant exists: a refreshing token restores itself
-      // (supervisor), only a dead grant (sessionNeedsReauth) asks him to re-link.
+      // (supervisor), only a dead grant (sessionReauthState) asks him to re-link.
       grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
-      needsReauth: sessionNeedsReauth(),
+      ...sessionReauthState(),
       sessionActionNeeded: sessionActionNeeded({ signedIn: signed, bootstrapState: boot?.state, peerOnline: boot?.peerOnline, reconciling: boot?.reconciling,
         grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
-        needsReauth: sessionNeedsReauth(), lastExchangeAt: boot?.lastExchangeAt, peerLastSeenAt: boot?.peerLastSeenAt }),
+        ...sessionReauthState(), lastExchangeAt: boot?.lastExchangeAt }),
       // pairing/bootstrap state and progress, so the card can show the read-only transfer and when it lifts
       bootstrap: boot,
       // values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log

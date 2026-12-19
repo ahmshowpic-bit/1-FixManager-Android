@@ -74,7 +74,7 @@ export interface SyncStatus {
   signedIn?: boolean;
   sessionActionNeeded?: boolean;
   grantLinked?: boolean;
-  needsReauth?: boolean;
+  needsReauth?: boolean; needsReauthAt?: string | null; needsReauthEvidence?: string | null; tokenRenewedAt?: string | null;
   /** pairing/bootstrap state and transfer progress; null on a build from before protocol 2 */
   bootstrap?: BootstrapStatus | null;
 }

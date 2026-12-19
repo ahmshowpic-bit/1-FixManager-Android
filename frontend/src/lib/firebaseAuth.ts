@@ -43,9 +43,15 @@ let lastValidatedAt = 0;
 /** True only when Firebase itself refused the grant (dead session): the one state that asks for re-link.
  *  A transient token/network failure or a momentary null user never sets it. */
 let needsReauth = false;
+let needsReauthAt: string | null = null;
+let needsReauthEvidence: string | null = null;
+let tokenRenewedAt: string | null = null;
 export const sessionNeedsReauth = (): boolean => needsReauth;
+export const sessionReauthState = (): { needsReauth: boolean; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null } => ({ needsReauth, needsReauthAt, needsReauthEvidence, tokenRenewedAt });
+const markNeedsReauth = (evidence: string): void => { needsReauth = true; needsReauthAt = new Date().toISOString(); needsReauthEvidence = evidence; };
+const markTokenRenewed = (): void => { tokenRenewedAt = new Date().toISOString(); needsReauth = false; needsReauthAt = null; needsReauthEvidence = null; };
 /** Proof the session/exchange works: a stale dead-grant flag must not keep warning. */
-export const clearSessionNeedsReauth = (): void => { needsReauth = false; };
+export const clearSessionNeedsReauth = (): void => { markTokenRenewed(); };
 let lastLinkedAt = 0;
 /** Durable persistence explicitly: default WebView persistence can be in-memory,
  *  which made a just-linked session vanish minutes later / on process recycle. */
@@ -76,7 +82,7 @@ const realSubscribe: Subscribe = (a, cb) => onIdTokenChanged(a, cb);
 
 /** Drop the queue session everywhere at once: card, pairing and exchange all read the same flag. */
 function clearSession(deadGrant = false): void {
-  if (deadGrant) needsReauth = true;
+  if (deadGrant) markNeedsReauth('dead-session');
   sessionGen += 1;
   idToken = null;
   liveClient = null;
@@ -113,7 +119,7 @@ async function applyAuthUser(cfg: FirestoreConfig, user: User | null, clientFor:
   idToken = token;
   lastValidatedAt = Date.now();
   lastLinkedAt = Date.now();
-  needsReauth = false;
+  markTokenRenewed();
   setQueueSession(client);
   return true;
 }
@@ -141,7 +147,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
   if (!force && Date.now() - lastValidatedAt < 30_000) return hasQueueSession();
   try {
     const token = await user.getIdToken(force); // pairing forces a real refresh: an expired token heals itself
-    needsReauth = false; // token refresh proof
+    markTokenRenewed(); // token refresh proof
     lastValidatedAt = Date.now();
     if (token !== idToken && liveClient) {
       liveClient.useToken(token, user.uid);
@@ -154,7 +160,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
       // unlink a session linked minutes ago.
       try {
         const token = await user.getIdToken(true);
-        needsReauth = false; // forced refresh recovered: flag was stale
+        markTokenRenewed(); // forced refresh recovered: flag was stale
         lastValidatedAt = Date.now();
         if (liveClient) { liveClient.useToken(token, user.uid); idToken = token; }
         return hasQueueSession();
