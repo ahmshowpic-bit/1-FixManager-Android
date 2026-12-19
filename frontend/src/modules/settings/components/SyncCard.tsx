@@ -149,7 +149,7 @@ export function SyncCard() {
   const syncStateLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
     if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
-    if (lh?.state === 'error') return { text: 'المزامنة متوقفة مؤقتًا.', tone: 'warn' };
+    if (lh?.state === 'error') return { text: 'الاتصال المباشر متوقف مؤقتًا، وستستمر المحاولة تلقائيًا.', tone: 'warn' };
     if (why === 'no-session' && status.data?.sessionActionNeeded) return { text: 'الحساب غير مرتبط.', tone: 'warn' };
     if (why === 'no-token' && status.data?.sessionActionNeeded) return { text: 'انتهت جلسة الحساب.', tone: 'warn' };
     if (why === 'no-config') return { text: 'المزامنة غير مهيأة في هذه النسخة.', tone: 'warn' };

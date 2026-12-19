@@ -18,7 +18,7 @@ describe('the last exchange, on the phone', () => {
 
   it('a failure wins and says why', () => {
     const line = syncRunLine({ last: { sent: 4, received: 7 }, at: '2026-12-17T12:40:00.000Z', error: 'الجهاز غير مرتبط بحساب Google.' }, when);
-    expect(line).toEqual({ tone: 'warning', text: 'لم تكتمل آخر مزامنة: الجهاز غير مرتبط بحساب Google.' });
+    expect(line).toEqual({ tone: 'warning', text: 'لم تكتمل آخر محاولة مزامنة: الجهاز غير مرتبط بحساب Google.' });
   });
 
   it('later successful exchange beats stale launch error', () => {

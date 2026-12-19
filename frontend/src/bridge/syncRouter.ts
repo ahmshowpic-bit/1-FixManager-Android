@@ -15,7 +15,7 @@ import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDro
 import { ensureLinked, exchangeOverQueue, hasQueueSession, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { clearSessionNeedsReauth, queueApp, sessionReauthState, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
-import { createSyncSupervisor, shouldTouchFirebase } from '../../../backend/src/core/sync/supervisor';
+import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, listenerRecovery, feedMayStart } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
@@ -74,9 +74,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    */
   let watch: RestFeed | null = null;
   let listener: QueueListener | null = null;
+  // Hidden = zero Firebase calls/arrivals. Unknown (proofs) counts as hidden
+  // until the app explicitly reports itself in front via /watch on:true.
+  let appVisible = typeof document !== 'undefined' && document.visibilityState !== 'hidden';
   // Instant publish: a local save nudges the exchange within ~200ms (burst-coalesced),
   // and a listener-applied change nudges it too so the ack leaves at once.
   const instant = createInstantSync({ run: async () => {
+    if (!appVisible) return; // queued locally; the visible catch-up sends it
     if (!(await syncEntitled().catch(() => false))) return;
     // a commit from any page (e.g. quick repair) publishes at once; if the watch
     // never started (no Settings visit), starting it is part of publishing
@@ -86,28 +90,30 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   registerInstantSync(instant);
   // Supervisor close-flush: leaving/backgrounding sends the batch now.
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') instant.flush(); });
-    globalThis.addEventListener?.('pagehide', () => instant.flush());
+    document.addEventListener('visibilitychange', () => {
+      appVisible = document.visibilityState !== 'hidden';
+      if (!appVisible) stopWatch(); // hidden: no calls, nothing arrives
+    });
   }
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
     if (!(await syncEntitled().catch(() => false))) { stopWatch(); return false; }
-    if (watch?.running() && listener?.health().state !== 'error') return true;
-    if (listener?.health().state === 'error') { const dead = listener; listener = null; watch?.stop(); watch = null; setSyncListenerLive(false); await dead.stop().catch(() => undefined); }
+    if (watch?.running() && appVisible && listenerRecovery(null, listener?.health().state) === 'none') return true;
+    if (listenerRecovery(null, listener?.health().state, { visible: appVisible }).startsWith('cleanup')) { const dead = listener!; listener = null; watch?.stop(); watch = null; setSyncListenerLive(false); await dead.stop().catch(() => undefined); }
+    if (!appVisible) { stopWatch(); return false; }
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
     if (isExplicitlyDisconnected()) { stopWatch(); watchWhy = 'no-session'; return false; } // explicit disconnect only; expired Google session must not strand authorised transfer
     const shopId = await ensureLinked(db);
     if (!shopId) { watchWhy = 'no-session'; return false; }
     const local = await localBootstrap(db).catch(() => null);
-    // Before pairing there is nothing to receive, and a fenced/failed phone must not spin against the
-    // rules every five seconds: the card's pairing entry / a manual run is the way forward there.
-    // Unpaired WITH a recorded device identity is the post-replace state: the tick must run
-    // so it can adopt the bootstrap the computer already authorised — excluding it stranded
-    // the phone waiting for a code the computer (mid-transfer) never shows again.
-    if (!local || !(['pairing', 'bootstrapping', 'verifying', 'verified'].includes(local.state)
-      || (local.state === 'unpaired' && !!local.device_uid))) return false;
+    // Feed starts only with pairing evidence (feedMayStart): never before
+    // pairing. Unpaired WITH a recorded device identity is the post-replace
+    // state and may adopt the authorised bootstrap; fenced/verify-failed with
+    // generation+identity restart the listener passively (applying fenced,
+    // idle exchange gated to zero quota below).
+    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) { stopWatch(); watchWhy = 'no-session'; return false; }
     // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
     // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
     // runs twice at once, so a slow one delays the next rather than piling up.
@@ -117,7 +123,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // 15s while the listener is live (presence heartbeat/read cadence on every
     // page, not only Settings), 5s when it could not attach.
     const cfgNow = cfg;
-    if (!listener?.running() && queueApp() && local.state === 'verified') {
+    if (!listener?.running() && queueApp()) {
       listener = await listenQueue({
         config: cfgNow, db, device: 'android', peers: ['pc'], app: queueApp(),
         onApplied: () => instant.nudge(),
@@ -130,12 +136,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         // Event-driven idle: listener live + verified + empty queue touches
         // Firebase zero times; changes publish/apply by nudge/listener push.
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
+        const localNow = await localBootstrap(db).catch(() => null);
         if (!shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: listener?.health().state === 'live',
           pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
-          pairingOrTransfer: boot?.state !== 'verified',
+          pairingOrTransfer: boot?.state !== 'verified', visible: appVisible, paired: !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: true }), bootstrapState: boot?.state, peerKnown: true,
         })) return 0;
         const r = await exchangeOverQueue(db, mine);
         return r?.received ?? 0;
@@ -149,13 +156,17 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   // watch/session/stuck queue by itself; customer sees only action/problem.
   let pendingSince = 0; let lastPending = 0;
   const supervisor = createSyncSupervisor({
-    intervalMs: 15_000,
+    intervalMs: SUPERVISOR_INTERVAL_MS,
     probe: async () => {
       const pending = await pendingCount(db).catch(() => 0);
       if (pending > 0 && pending === lastPending) { if (!pendingSince) pendingSince = Date.now(); }
       else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
       const boot = await bootstrapStatus(db, 'android').catch(() => null);
+      const local = await localBootstrap(db).catch(() => null);
       return {
+        visible: appVisible,
+        paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
+        bootstrapState: boot?.state ?? local?.state ?? null,
         watchRunning: !!watch?.running(), listenerHealthy: listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession(),
         explicitlyDisconnected: isExplicitlyDisconnected() || !(await syncEntitled().catch(() => false)), pending,
         pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
@@ -169,9 +180,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       };
     },
     heal: async (actions) => {
-      if (actions.includes('restore-session')) await validateQueueSession().catch(() => undefined);
+      if (actions.includes('restore-session') && appVisible) await validateQueueSession().catch(() => undefined);
+      // Listener restart first and independently: an exchange failure must never block it.
       if (actions.includes('start-watch')) await startWatch().catch(() => false);
-      if (actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) await exchangeOverQueue(db, mine);
+      if (appVisible && actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) await exchangeOverQueue(db, mine).catch(() => undefined);
     },
   });
   void supervisor.tick().catch(() => undefined);
@@ -192,9 +204,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // upgrade (or a link that completed a second ago) brings the feed up within one poll, with nothing pressed.
     // The live Firebase session is the one truth for «مرتبط»: validate it (throttled) before answering, so a
     // dead grant clears the session here and the card shows «ربط حساب Google» instead of a stale «مرتبط».
-    await validateQueueSession().catch(() => undefined);
-    await ensureLinked(db).catch(() => null);   // a Google session that just arrived stores the shop id here
-    if (!watch?.running()) void startWatch().catch(() => undefined);
+    if (appVisible) {
+      await validateQueueSession().catch(() => undefined);
+      await ensureLinked(db).catch(() => null);   // a Google session that just arrived stores the shop id here
+      if (!watch?.running()) void startWatch().catch(() => undefined);
+    }
     const boot = await bootstrapStatus(db, 'android').catch(() => null);
     // Recent successful exchange/peer activity is proof sync works: clear a stale flag instead of warning over it.
       if (boot?.state === 'verified' && boot.lastExchangeAt && Date.now() - Date.parse(boot.lastExchangeAt) <= 30 * 60_000) clearSessionNeedsReauth(); // successful exchange, not peer activity
@@ -395,10 +409,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** The app came to the front (start watching, and catch up from the cursor) or went to the background (stop). */
   r.post('/watch', async (req: MiniRequest, res: MiniResponse) => {
     const b = bodyOf(req);
-    // Backgrounded is not stopped (owner direction): the transfer/sync continues behind a
-    // foreground-service notification while the customer keeps working. Only an explicit
-    // account disconnect stops it (the tick itself refuses without a live session).
-    if (b.on === false) { const started = await startWatch(); res.json({ success: true, data: { watching: started } }); return; }
+    // Hidden: feed stops — no Firebase calls and nothing arrives; shown again
+    // catches up from the cursor in one exchange.
+    if (b.on === false) { appVisible = false; stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
+    appVisible = true;
     const started = await startWatch();
     if (started) void exchangeOverQueue(db, mine).catch(() => undefined);   // catch up in background, never block the UI
     res.json({ success: true, data: { watching: started } });

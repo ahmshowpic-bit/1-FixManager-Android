@@ -5,40 +5,24 @@
 // The bundle files a refused ROW, but everything around it (reading the document, its parents, the bookkeeping, and the
 // retry of an already-refused row) rethrew, so one bad document stopped the listener on every tick while the documents
 // around it still applied. This proves each of those now stays a document, not a dead listener.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { openDatabase } from '../backend/src/core/database/connection';
-import { migrate } from '../backend/src/core/database/migrator';
-import { NodeADb } from '../backend/src/core/database/adb-node';
-import { createFirestoreClient, type ChangeDocument } from '../backend/src/core/sync/firestoreClient';
 import { applyDocuments, firestoreExchange } from '../backend/src/core/sync/firestore';
 import { retryRejected } from '../backend/src/core/sync/conflicts';
 import { startRestFeed } from '../frontend/src/lib/restFeed';
-import { fakeFirestore } from './firestore-fake';
+import { makeWorld, claim, pairAndBootstrap } from './protocol-harness';
+import type { ChangeDocument } from '../backend/src/core/sync/firestoreClient';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'listener-'));
-const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'src/migrations');
-const open = (name: string) => {
-  const o = openDatabase({ path: path.join(tmp, name), key: crypto.randomBytes(32) });
-  migrate({ db: o.db, dir, capabilities: caps });
-  return new NodeADb(o.db);
-};
 
-const phone = open('phone.db');
-const pc = open('pc.db');
-await pc.run("INSERT INTO customers (name, phone) VALUES ('سيد عبد الله','01000000001')");
-
-const fake = await fakeFirestore();
-const target = { projectId: 'demo-listener', apiKey: 'unused', baseUrl: fake.url };
-const pcClient = createFirestoreClient(target); const phoneClient = createFirestoreClient(target);
-pcClient.useToken('owner', 'shop-1'); phoneClient.useToken('owner', 'shop-1');
-await firestoreExchange(pc, pcClient, 'pc');
-await firestoreExchange(phone, phoneClient, 'android');
+// Current signature: firestoreExchange(db, { role, client, deviceUid }) under
+// protocol 2 — claim + pair first, then the computer row arrives by exchange.
+const { fake, pc: pcDev, phone: phoneDev } = await makeWorld();
+await claim(pcDev);
+await pcDev.db.run("INSERT INTO customers (name, phone) VALUES ('سيد عبد الله','01000000001')");
+await pairAndBootstrap(pcDev, phoneDev);
+const phone = phoneDev.db; const pc = pcDev.db;
+await firestoreExchange(pc, pcDev.ctx);
+await firestoreExchange(phone, phoneDev.ctx);
 check('the phone starts level with the computer', ((await phone.get<{ n: number }>('SELECT COUNT(*) AS n FROM customers'))?.n ?? 0) === 1);
 
 const docOf = (over: Partial<ChangeDocument>): ChangeDocument => ({
@@ -56,7 +40,7 @@ try {
     docOf({ rowId: 900, seq: 9300, row: JSON.stringify({ id: 900, name: 'عميل مرفوض', phone: null, notes: 'ملاحظة' }) }),
     docOf({ rowId: 901, seq: 9301, row: JSON.stringify({ id: 901, name: 'عميل مقبول', phone: null }) }),
   ]);
-  rejected = one.rejected?.length ?? 0;
+  rejected = one.result.rejected?.length ?? 0; // current shape: { result, ackRows, throughSeq }
   goodLanded = ((await phone.get<{ n: number }>("SELECT COUNT(*) AS n FROM customers WHERE name = 'عميل مقبول'"))?.n ?? 0) === 1;
 } catch (e) { thrown = String((e as Error)?.message ?? e); }
 check('1: a refused document does not throw out of the batch', thrown === '', thrown);

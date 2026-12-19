@@ -70,11 +70,11 @@ export function watchWithTheApp(): void {
   watching = true;
   const sync = (on: boolean): void => { void syncApi.watch(on).catch(() => undefined); };
   document.addEventListener('visibilitychange', () => {
-    sync(true);
+    sync(document.visibilityState !== 'hidden');
     if (document.visibilityState !== 'hidden') void hideSyncNotification();
     else void updateBackgroundService();
   });
-  sync(true);
+  sync(document.visibilityState !== 'hidden');
   void updateBackgroundService();
   setInterval(() => { void updateBackgroundService(); }, 2000);
 }
