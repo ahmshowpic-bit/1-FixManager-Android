@@ -196,7 +196,7 @@ export function AppLayout() {
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       <AlertsBell onOpen={() => setAlertsOpen(true)} />
       <MobileNav nav={nav} pathname={pathname} />
-      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-sidebar text-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"><button type="button" aria-label="إغلاق التنبيهات" onClick={() => setAlertsOpen(false)} className="sticky top-3 z-10 ms-3 flex size-11 items-center justify-center rounded-full bg-white/10 text-2xl">×</button><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} /></div>}
+      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-[#101418] text-[#f4f6f8] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} onClose={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />
