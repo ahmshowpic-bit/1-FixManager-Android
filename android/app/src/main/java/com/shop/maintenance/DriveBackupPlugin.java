@@ -106,7 +106,17 @@ public class DriveBackupPlugin extends Plugin {
   call.reject(m,e instanceof DriveError?((DriveError)e).code:(e instanceof IOException?"NETWORK":"FAILED"));
  }
 
- @PluginMethod public void status(PluginCall call){JSObject r=new JSObject();r.put("connected",prefs().getBoolean("linked",false));r.put("lastError",prefs().getString("lastError",null));call.resolve(r);}
+ @PluginMethod public void status(PluginCall call){
+  boolean linked=prefs().getBoolean("linked",false);
+  JSObject r=new JSObject();r.put("grantLinked",linked);r.put("lastError",prefs().getString("lastError",null));
+  if(!linked||getActivity()==null){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",linked);call.resolve(r);return;}
+  // Stored link alone is not Drive truth: silently mint a Drive token first.
+  // Sync working never substitutes for this proof.
+  try{Identity.getAuthorizationClient(getActivity()).authorize(request())
+   .addOnSuccessListener(res->{boolean ok=!res.hasResolution()&&res.getAccessToken()!=null;r.put("connected",ok);r.put("driveTokenOk",ok);r.put("needsConsent",!ok);call.resolve(r);})
+   .addOnFailureListener(e->{r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);});
+  }catch(Exception e){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);}
+ }
 
  /**
   * One Google screen for both things: Sign in with Google with the web client id (that is what mints an id_token) and the

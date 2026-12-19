@@ -54,7 +54,7 @@ export function SignInCard() {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {linked === true ? (
           <>
-            <span className="text-xs leading-6 text-muted">مرتبط بحساب Google</span>
+            <span className="text-xs leading-6 text-muted">المزامنة مربوطة بحساب Google</span>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void disconnect()}>فصل الحساب</Button>
           </>
         ) : linked === false ? (

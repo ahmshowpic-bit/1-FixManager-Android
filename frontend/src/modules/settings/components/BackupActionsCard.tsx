@@ -32,7 +32,7 @@ export function BackupActionsCard() {
   const [driveOn, setDriveOn] = useState(false);
   const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
   const [drivePick, setDrivePick] = useState<DriveFile | null>(null);
-  useEffect(() => { void DriveBackup.status().then((r) => setDriveOn(r.connected)).catch(() => setDriveOn(false)); }, []);
+  useEffect(() => { void DriveBackup.status().then((r) => setDriveOn(r.connected && r.driveTokenOk === true)).catch(() => setDriveOn(false)); }, []);
   const [pin, setPin] = useState('');
   /** the file he saved through the system picker, so the card can say where the reachable copy is */
   const [savedName, setSavedName] = useState<string | null>(null);

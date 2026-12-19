@@ -1,4 +1,4 @@
-import { sessionActionNeeded, visibleSessionProblem } from '../backend/src/core/sync/sessionState';
+import { driveGrantState, sessionActionNeeded, visibleSessionProblem } from '../backend/src/core/sync/sessionState';
 let pass=0, fail=0;
 const check=(n:string,ok:boolean,d='')=>{console.log(`${ok?'PASS':'FAIL'} ${n}${d?` — ${d}`:''}`); ok?pass++:fail++;};
 // Screenshot state: linked, phone connected, reconcile running (bootstrapping).
@@ -27,6 +27,9 @@ check('renewal after flag beats evidence', sessionActionNeeded({signedIn:false,b
 check('exchange after flag beats evidence', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',grantLinked:true,needsReauth:true,needsReauthAt:'2026-12-19T12:00:00.000Z',lastExchangeAt:'2026-12-19T12:05:00.000Z'})===false);
 check('peer activity alone does not beat current evidence', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',grantLinked:true,needsReauth:true,needsReauthAt:'2026-12-19T12:00:00.000Z',peerLastSeenAt:'2026-12-19T12:05:00.000Z'})===true);
 check('flag after renewal still warns', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',grantLinked:true,needsReauth:true,needsReauthAt:'2026-12-19T12:10:00.000Z',tokenRenewedAt:'2026-12-19T12:05:00.000Z'})===true);
+check('sync working + Drive grant dead: backup card needs reauth, never connected', driveGrantState({state:'needs_reauth',grantLinked:true,needsReauth:true,needsReauthAt:'2026-12-19T21:00:00.000Z',tokenRenewedAt:'2026-12-19T20:00:00.000Z',syncWorking:true})==='needs_reauth');
+check('stored Drive link without token success is not connected', driveGrantState({state:'connected',grantLinked:true,syncWorking:true})==='needs_reauth');
+check('Drive token renewal after flag connects', driveGrantState({state:'needs_reauth',grantLinked:true,needsReauth:true,needsReauthAt:'2026-12-19T21:00:00.000Z',tokenRenewedAt:'2026-12-19T21:05:00.000Z',syncWorking:true})==='connected');
 console.log(`\n${pass} passed, ${fail} failed`); if(fail) process.exit(1);
 import { failureKind } from '../backend/src/core/sync/failureText';
 check('transient 401 is not expired Google grant', failureKind(new Error('401 unauthenticated'))==='not-authorised');

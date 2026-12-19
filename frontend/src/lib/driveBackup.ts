@@ -5,7 +5,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 /** name = the Drive file name (platform prefix, e.g. android-backup-DATE.msbak); localName = the .msbak name the app uses locally. */
 export interface DriveFile { id: string; name: string; localName: string; platform: 'android' | 'pc' | string; format: string; size: number; createdTime: string }
 export interface DriveBackupPlugin {
-  status(): Promise<{ connected: boolean; lastError?: string | null }>;
+  status(): Promise<{ connected: boolean; grantLinked?: boolean; driveTokenOk?: boolean; needsConsent?: boolean; lastError?: string | null }>;
   /** the same consent also signs the queue in: the access token covers the Drive scope AND the identity scopes */
   connect(): Promise<{ connected: boolean; cancelled?: boolean; accessToken?: string }>;
   /** One Google screen for identity and Drive: an id_token (what the queue signs in with) plus a Drive access token. */
