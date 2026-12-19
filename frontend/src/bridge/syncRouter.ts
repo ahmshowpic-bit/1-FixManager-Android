@@ -13,7 +13,7 @@ import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
-import { queueApp, validateQueueSession } from '../lib/firebaseAuth';
+import { queueApp, sessionNeedsReauth, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { createSyncSupervisor, shouldTouchFirebase } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
@@ -205,7 +205,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: signed,
-      sessionActionNeeded: sessionActionNeeded({ signedIn: signed, bootstrapState: boot?.state, peerOnline: boot?.peerOnline, reconciling: boot?.reconciling }),
+      // Paired/verified device = a stored grant exists: a refreshing token restores itself
+      // (supervisor), only a dead grant (sessionNeedsReauth) asks him to re-link.
+      grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
+      needsReauth: sessionNeedsReauth(),
+      sessionActionNeeded: sessionActionNeeded({ signedIn: signed, bootstrapState: boot?.state, peerOnline: boot?.peerOnline, reconciling: boot?.reconciling,
+        grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
+        needsReauth: sessionNeedsReauth() }),
       // pairing/bootstrap state and progress, so the card can show the read-only transfer and when it lifts
       bootstrap: boot,
       // values that lost a same-field conflict or a delete-vs-edit, kept in the clear review log

@@ -19,7 +19,7 @@ import { SecurityAlert } from '@/modules/auth/components/SecurityAlert';
 import { ShiftSummaryDialog } from '@/modules/auth/components/ShiftSummaryDialog';
 import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TECHNICIAN_BLOCKED, type Role } from '@/modules/auth/role';
 import { AlertsBell } from '@/modules/notifications/components/AlertsBell';
-import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
+import { NotificationsOverlay } from '@/modules/notifications/components/NotificationsOverlay';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
 import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
@@ -126,7 +126,7 @@ export function AppLayout() {
   const shopName = shop.data?.shopName || (PERSONAL_ANDROID ? '' : DEFAULT_SHOP_NAME);
   const { pathname } = useLocation();
   const [helpOpen, setHelpOpen] = useState(false);
-  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [alertsPhase, setAlertsPhase] = useState<'closed' | 'open' | 'closing'>('closed');
   // the daily copy's four-digit number: asked once, by itself, when a backup is first due without one
   const [pinPromptOpen, setPinPromptOpen] = useState(false);
   const pinEnabled = shop.data?.pinEnabled ?? false;
@@ -194,9 +194,14 @@ export function AppLayout() {
       <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><BootstrapPendingBanner /><CacheFreshness /><Outlet /></main>
       {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
-      <AlertsBell onOpen={() => setAlertsOpen(true)} />
+      {alertsPhase !== 'closed' && (
+        <NotificationsOverlay phase={alertsPhase}
+          onRequestClose={() => setAlertsPhase((phase) => phase === 'open' ? 'closing' : phase)}
+          onClosed={() => setAlertsPhase('closed')} />
+      )}
+      <AlertsBell open={alertsPhase !== 'closed'} closing={alertsPhase === 'closing'}
+        onToggle={() => setAlertsPhase((phase) => phase === 'closed' ? 'open' : phase === 'open' ? 'closing' : phase)} />
       <MobileNav nav={nav} pathname={pathname} />
-      {alertsOpen && <div role="dialog" aria-modal="true" aria-label="التنبيهات" className="fixed inset-0 z-[80] overflow-y-auto bg-[#101418] text-[#f4f6f8] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"><SmartAlertsPanel full onNavigate={() => setAlertsOpen(false)} onClose={() => setAlertsOpen(false)} /></div>}
       <GlobalHotkeys paths={nav.map((n) => n.to)} canLock={pinEnabled} onLock={requestLock} onHelp={() => setHelpOpen(true)} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />

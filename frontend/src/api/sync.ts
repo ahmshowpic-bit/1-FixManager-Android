@@ -73,6 +73,8 @@ export interface SyncStatus {
   listenerError?: string | null;
   signedIn?: boolean;
   sessionActionNeeded?: boolean;
+  grantLinked?: boolean;
+  needsReauth?: boolean;
   /** pairing/bootstrap state and transfer progress; null on a build from before protocol 2 */
   bootstrap?: BootstrapStatus | null;
 }

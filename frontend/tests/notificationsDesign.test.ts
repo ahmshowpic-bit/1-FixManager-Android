@@ -3,7 +3,8 @@ import type { RepairListRow } from '@shared/types/repairs';
 import { describe, expect, it } from 'vitest';
 import { buildAlerts } from '@/modules/notifications/lib/alerts';
 
-const panel = readFileSync(new URL('../src/modules/notifications/components/SmartAlertsPanel.tsx', import.meta.url), 'utf8');
+const panel = readFileSync(new URL('../src/modules/notifications/components/NotificationsOverlay.tsx', import.meta.url), 'utf8');
+const bell = readFileSync(new URL('../src/modules/notifications/components/AlertsBell.tsx', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../src/layouts/AppLayout.tsx', import.meta.url), 'utf8');
 
 const DAY = 86_400_000;
@@ -39,18 +40,25 @@ describe('approved alert wording (dynamic counts, amounts, ages; English numeral
   });
 });
 
-describe('dark identity alerts design', () => {
-  it('full view: near-black, orange eyebrow, title, close circle, hairline rows, 44px tinted tiles, chevron', () => {
-    for (const shown of ['bg-[#101418]', 'FIX MANAGER', 'text-[#f59e0b]', 'tracking-[2px]', 'التنبيهات',
-      'إغلاق التنبيهات', 'rounded-full border border-[#2b3540]', 'border-b border-[#20272f]',
-      'size-11', 'rounded-[13px]', 'ChevronLeft', 'text-[17px] font-extrabold', 'text-[#9aa7b4]', 'AlertRow']) {
+describe('full-screen notifications overlay', () => {
+  it('dims the app, flies cards from the measured bell with 45ms stagger, and retracts in reverse', () => {
+    for (const shown of ['data-notifications-overlay', 'data-notifications-scrim', 'opacity: closing ? 0 : 0.35',
+      "document.querySelector<HTMLElement>('[data-alert-bell]')", 'getBoundingClientRect()',
+      'scale(0.16) rotate(-6deg)', 'staggerDelay(index, renderedCount, closing)',
+      'الإشعارات', 'مسح الكل', 'إشعارات جديدة', 'data-notification-card', 'scale(1.02)']) {
       expect(panel).toContain(shown);
     }
-    expect(layout).toContain('bg-[#101418]');
-    expect(layout).toContain('onClose={() => setAlertsOpen(false)}');
+    expect(layout).toContain('NotificationsOverlay');
+    expect(layout).not.toContain('SmartAlertsPanel full');
+    expect(bell).toContain('z-[90]');
+    expect(bell).toContain('aria-expanded={open}');
+    expect(bell).toContain('إغلاق الإشعارات');
   });
-  it('no white surrounding banner in the full view', () => {
-    expect(layout).not.toContain('bg-sidebar text-white"><button type="button" aria-label="إغلاق التنبيهات"');
-    expect(panel).not.toContain('bg-white ');
+  it('handles Back, clear-all, navigation after close, empty state and long-list windowing', () => {
+    for (const shown of ['fmNotifications', "window.addEventListener('popstate', onPop)", 'clearAll()',
+      'pendingAction.current', 'data-notifications-empty', 'initialRenderCount(items.length, window.innerHeight)',
+      'nextRenderCount(current, items.length, window.innerHeight)', 'IntersectionObserver', 'overflow-y-auto']) {
+      expect(panel).toContain(shown);
+    }
   });
 });

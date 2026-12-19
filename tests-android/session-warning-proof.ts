@@ -7,7 +7,15 @@ check('screenshot state needs no user action', sessionActionNeeded(shot)===false
 check('screenshot stale re-login problem hidden', visibleSessionProblem({message:'يلزم تسجيل الدخول مجددًا. اربط حساب Google.'},shot)===null);
 check('transient signed-out while peer online hidden', sessionActionNeeded({...shot,signedIn:false})===false);
 check('verified peer online hidden', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:true})===false);
-check('truly disconnected needs action', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:false})===true);
+// 19 Dec screenshot: Drive linked (grant stored), sync verified, peer offline, token refreshing.
+const shot19={signedIn:false,bootstrapState:'verified',peerOnline:false,grantLinked:true,needsReauth:false};
+check('19Dec linked+verified+peer offline: no action', sessionActionNeeded(shot19)===false);
+check('19Dec re-login warning hidden', visibleSessionProblem({message:'يلزم تسجيل الدخول مجددًا. اربط حساب Google من بطاقة النسخ الاحتياطي.'},shot19)===null);
+check('offline restart with grant: no action', sessionActionNeeded({...shot19,bootstrapState:'bootstrapping'})===false);
+check('genuine dead grant: one action', sessionActionNeeded({...shot19,needsReauth:true})===true);
+check('genuine dead grant warning visible', visibleSessionProblem({message:'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.'},{...shot19,needsReauth:true})!==null);
+check('explicit disconnect with grant: action to resume', sessionActionNeeded({...shot19,explicitlyDisconnected:true})===true);
+check('no grant verified peer offline needs action', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:false})===true);
 check('unpaired no session needs action', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',peerOnline:null})===true);
 check('non-session problem still visible', visibleSessionProblem({message:'تعذر الاتصال بالشبكة'},shot)!==null);
 console.log(`\n${pass} passed, ${fail} failed`); if(fail) process.exit(1);

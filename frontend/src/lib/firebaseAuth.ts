@@ -40,6 +40,10 @@ let sessionGen = 0;
 let watchedAuth: Auth | null = null;
 let unwatch: (() => void) | null = null;
 let lastValidatedAt = 0;
+/** True only when Firebase itself refused the grant (dead session): the one state that asks for re-link.
+ *  A transient token/network failure or a momentary null user never sets it. */
+let needsReauth = false;
+export const sessionNeedsReauth = (): boolean => needsReauth;
 let lastLinkedAt = 0;
 /** Durable persistence explicitly: default WebView persistence can be in-memory,
  *  which made a just-linked session vanish minutes later / on process recycle. */
@@ -69,7 +73,8 @@ type Subscribe = (a: Auth, cb: (u: User | null) => void) => () => void;
 const realSubscribe: Subscribe = (a, cb) => onIdTokenChanged(a, cb);
 
 /** Drop the queue session everywhere at once: card, pairing and exchange all read the same flag. */
-function clearSession(): void {
+function clearSession(deadGrant = false): void {
+  if (deadGrant) needsReauth = true;
   sessionGen += 1;
   idToken = null;
   liveClient = null;
@@ -96,7 +101,7 @@ async function applyAuthUser(cfg: FirestoreConfig, user: User | null, clientFor:
   try {
     token = await user.getIdToken();
   } catch (e) {
-    if (gen === sessionGen && isDeadSessionError(e)) clearSession();
+    if (gen === sessionGen && isDeadSessionError(e)) clearSession(true);
     return false;
   }
   if (gen !== sessionGen) return hasQueueSession(); // a newer event (or a sign-out) already decided
@@ -106,6 +111,7 @@ async function applyAuthUser(cfg: FirestoreConfig, user: User | null, clientFor:
   idToken = token;
   lastValidatedAt = Date.now();
   lastLinkedAt = Date.now();
+  needsReauth = false;
   setQueueSession(client);
   return true;
 }
@@ -149,7 +155,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
         if (liveClient) { liveClient.useToken(token, user.uid); idToken = token; }
         return hasQueueSession();
       } catch (e2) {
-        if (isDeadSessionError(e2)) clearSession();
+        if (isDeadSessionError(e2)) clearSession(true);
       }
     }
     return hasQueueSession();

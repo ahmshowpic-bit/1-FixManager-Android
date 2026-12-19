@@ -30,7 +30,7 @@ describe('single startup loading bar', () => {
 describe('full-screen notifications', () => {
   it('has no white dialog frame or duplicate subtitle', () => {
     const layout = read('../src/layouts/AppLayout.tsx');
-    expect(layout).toContain('SmartAlertsPanel full');
+    expect(layout).toContain('NotificationsOverlay');
     expect(layout).not.toContain('تنبيهات العمل داخل التطبيق');
   });
 });

@@ -14,6 +14,8 @@ export interface SmartAlert {
   to: string;
   /** Used to detect that something got worse (more devices, older, redder). */
   count: number;
+  /** When this exact alert was first observed by the app (filled by useSmartAlerts). */
+  firstSeenAt?: number;
 }
 
 export const STUCK_AFTER_DAYS = 3;     // a device still in repair after this many days is "piling up"
