@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { StockStatus } from '@shared/types/enums';
 import type { InventoryItem } from '@shared/types/inventory';
 import { ITEM_CONDITION_LABEL, ITEM_ORIGIN_LABEL } from '@shared/types/enums';
@@ -14,27 +13,17 @@ import { BrandBadge } from './BrandBadge';
 
 const th = 'whitespace-nowrap px-3 py-3 text-start text-[13px] font-bold text-foreground';
 const td = 'px-3 py-4 align-middle';
-const MODELS_SHOWN = 12;   // enough to show every model of a normal part; a longer list folds behind one tap (never silently hidden)
 const QTY_COLOR: Record<StockStatus, string> = { ok: 'text-foreground', low: 'text-warning', out: 'text-danger' };
 
-/** «يناسب:» followed by every compatible model as a small chip. A very long list shows the first few and a «عرض N أخرى» button that opens the rest. */
+/** «يناسب:» followed by every compatible model. The card grows and the chips wrap, so no compatibility is hidden or clipped. */
 function CompatChips({ models, compact = false }: { compact?: boolean; models: NonNullable<InventoryItem['compatibleModels']> }) {
-  const [open, setOpen] = useState(false);
   const names = models.map((m) => (typeof m === 'string' ? m : m.name)).filter(Boolean);
   if (!names.length) return null;
-  const count = compact ? 3 : MODELS_SHOWN;
-  const hidden = names.length - count;
-  const shown = open || hidden <= 0 ? names : names.slice(0, count);
-  const chip = 'rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-semibold text-foreground';
+  const chip = 'max-w-full break-words rounded-md border border-border bg-background px-1.5 py-0.5 text-xs font-bold leading-4 text-foreground [overflow-wrap:anywhere]';
   return (
-    <div className={`${compact ? "mt-0" : "mt-1.5"} flex flex-wrap items-center gap-1`}>
-      <span className="text-xs font-semibold text-foreground/70">يناسب:</span>
-      {shown.map((n) => <span key={n} className={chip}>{n}</span>)}
-      {hidden > 0 && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`${chip} min-h-11 cursor-pointer text-primary hover:bg-primary-soft`}>
-          {open ? 'إخفاء' : `عرض المزيد (${hidden})`}
-        </button>
-      )}
+    <div data-compatible-models className={`${compact ? "mt-1" : "mt-1.5"} flex min-w-0 flex-wrap items-center gap-1`}>
+      <span className="shrink-0 text-xs font-extrabold text-foreground">يناسب:</span>
+      {names.map((n) => <span key={n} className={chip}>{n}</span>)}
     </div>
   );
 }
@@ -61,20 +50,20 @@ export interface ItemActions { onEdit: (it: InventoryItem) => void; onBuy: (it: 
 export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: ItemActions }) {
   return (
     <>
-      <div className="space-y-3 bg-slate-100/80 p-2.5 md:hidden" data-compact-inventory>
+      <div className="space-y-2 bg-slate-100/80 p-2 md:hidden" data-compact-inventory>
         {rows.map(it => {
           const st = stockStatusOf(it), theme = itemBrandTheme(it.brand, it.name);
-          return <article key={it.id} data-item-card className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-card px-3 py-1.5 shadow-lg" style={{borderInlineStartWidth:4,borderInlineStartColor:theme.border,boxShadow:`0 5px 12px -4px ${theme.border}45, 0 2px 5px #0f172a18`,backgroundImage:`linear-gradient(110deg, transparent 50%, ${theme.border}0d)`}}>
+          return <article key={it.id} data-item-card className="relative min-w-0 rounded-[15px] border border-border bg-card px-3 py-2 shadow-sm" style={{borderInlineStartWidth:4,borderInlineStartColor:theme.border,boxShadow:`0 5px 12px -4px ${theme.border}45, 0 2px 5px #0f172a18`,backgroundImage:`linear-gradient(110deg, transparent 50%, ${theme.border}0d)`}}>
             <div className="flex min-w-0 items-start justify-between gap-2" dir="ltr">
               <div className="min-w-0 flex-1">
-                <h3 className="max-w-full break-words pb-1.5 text-left text-base font-extrabold leading-6" dir="rtl" style={{overflowWrap:'anywhere'}}><bdi dir="auto" className="rounded-md px-2 py-0.5" style={{backgroundColor:theme.bg,color:theme.fg,boxDecorationBreak:'clone'}}>{itemLabel(it.name, it.brand)}</bdi></h3>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><span className="text-xs text-muted">{it.categoryName || '—'}</span><span className="text-[11px] text-muted">حد أدنى {it.minQuantity}</span></div>
+                <h3 className="max-w-full break-words pb-1.5 text-left text-[17px] font-black leading-6" dir="rtl" style={{overflowWrap:'anywhere'}}><bdi dir="auto" className="rounded-md px-2 py-0.5" style={{backgroundColor:theme.bg,color:theme.fg,boxDecorationBreak:'clone'}}>{itemLabel(it.name, it.brand)}</bdi></h3>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><span className="text-xs font-semibold text-foreground/75">{it.categoryName || '—'}</span><span className="text-[11px] font-semibold text-foreground/65">حد أدنى {it.minQuantity}</span></div>
                 <SpecChips it={it} />
               </div>
-              <div className="shrink-0 text-center"><span className={`block text-xl font-extrabold leading-6 ${QTY_COLOR[st]}`}>{it.quantity}</span><span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STOCK_STYLE[st]}`}>{STOCK_LABEL[st]}</span></div>
+              <div className="shrink-0 text-center"><span className={`block text-2xl font-black leading-6 ${QTY_COLOR[st]}`}>{it.quantity}</span><span className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold ${STOCK_STYLE[st]}`}>{STOCK_LABEL[st]}</span></div>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-1 gap-y-0 border-t border-border/70 pt-0.5" dir="ltr">
-              <div className="flex min-w-0 flex-wrap gap-x-2 gap-y-0 text-xs leading-5" dir="rtl"><div><span className="text-muted">جملة </span><bdi className="font-semibold">{formatEgp(it.purchasePrice)}</bdi></div><div><span className="text-muted">بيع </span><bdi className="font-extrabold text-info">{formatEgp(it.sellPrice)}</bdi></div></div>
+              <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-0 text-[13px] leading-5" dir="rtl"><div><span className="font-semibold text-foreground/70">جملة </span><bdi className="font-extrabold text-foreground">{formatEgp(it.purchasePrice)}</bdi></div><div><span className="font-semibold text-foreground/70">بيع </span><bdi className="text-[15px] font-black text-info">{formatEgp(it.sellPrice)}</bdi></div></div>
               <div className="ml-auto flex shrink-0 items-center" dir="rtl">
                 <Button variant="ghost" size="icon" className="h-11 w-11 text-blue-700" aria-label={`شراء ${itemLabel(it.name,it.brand)} من الدرج`} onClick={()=>actions.onBuy(it)}><ShoppingCart size={18}/></Button>
                 <ActionMenu triggerClassName="h-11 w-11" label={`المزيد لـ ${itemLabel(it.name,it.brand)}`} entries={[
@@ -86,7 +75,8 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
               </div>
             </div>
             {!!it.compatibleModels?.length && <CompatChips models={it.compatibleModels} compact/>}
-            {it.internalCode&&<p className="pb-1 text-[11px] text-muted" dir="auto">كود: {it.internalCode}</p>}
+            {it.notes&&<p className="mt-1 break-words text-[11px] font-medium leading-4 text-foreground/70 [overflow-wrap:anywhere]">{it.notes}</p>}
+            {it.internalCode&&<p className="mt-1 break-words pb-0.5 text-[11px] font-medium text-foreground/70 [overflow-wrap:anywhere]" dir="auto">كود: {it.internalCode}</p>}
           </article>;
         })}
       </div>
@@ -104,8 +94,10 @@ export function ItemsTable({ rows, actions }: { rows: InventoryItem[]; actions: 
             return (
               <tr key={it.id} className="hover:bg-surface">
                 <td data-label="الصنف" className={td}>
-                  <div className="flex flex-wrap items-center gap-2.5"><BrandBadge brand={it.brand} /><span className="text-[17px] font-bold text-foreground">{it.name}</span></div>
-                  {it.internalCode && <div className="mt-0.5 text-xs font-semibold text-foreground/70">كود: {it.internalCode}</div>}
+                  <div className="flex flex-wrap items-center gap-2.5"><BrandBadge brand={it.brand} /><span className="min-w-0 break-words text-[17px] font-bold text-foreground [overflow-wrap:anywhere]">{it.name}</span></div>
+                  {it.internalCode && <div className="mt-0.5 break-words text-xs font-semibold text-foreground/70 [overflow-wrap:anywhere]">كود: {it.internalCode}</div>}
+                  <SpecChips it={it} />
+                  {it.notes && <p className="mt-1 max-w-md break-words text-xs leading-5 text-foreground/70 [overflow-wrap:anywhere]">{it.notes}</p>}
                   {it.compatibleModels && it.compatibleModels.length > 0 && <CompatChips models={it.compatibleModels} />}
                 </td>
                 <td data-label="التصنيف" className={td}>{it.categoryName ? <span className="rounded-full bg-background px-3 py-1 text-[13px] font-semibold text-foreground">{it.categoryName}</span> : '—'}</td>
