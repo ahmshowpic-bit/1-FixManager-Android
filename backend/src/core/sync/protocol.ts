@@ -27,14 +27,14 @@ import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
 import { pendingCount, withJournalPaused } from '../database/changeLog';
 import {
-  DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, columnsOf, digestCanonical, digestDatabase, foreignKeys, isContentColumn, referenceFailures,
+  DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, canonicalTable, columnsOf, digestCanonical, digestDatabase, foreignKeys, isContentColumn, referenceFailures,
   type MergeTable, type Row, type TableDigest,
 } from './canonical';
 import { snapshotOf, withBalanceGuardsLifted } from './merge';
 import { ensureInstance, rotateInstance } from './instance';
 import { sha256Hex } from './sha256';
 import type { FirestoreClient } from './firestoreClient';
-import { peerSyncVersion, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
+import { peerSyncVersion, recordHeartbeat, storedBackupCoordination, storedPeerPresence, storedReconcileStatus } from './presence';
 import { CHUNK_MAX_STORED_BYTES, CHUNK_PLAIN_TARGET_BYTES, CHUNK_RAW_TARGET_BYTES, SYNC_WIRE_VERSION, decodeChunkBody, encodeChunkBody, utf8Bytes } from './quota';
 import type { BackupCoordinationState } from './backupCoordination';
 
@@ -1270,6 +1270,62 @@ export async function downloadBootstrap(
   // ONE transaction: wipe + apply the entire snapshot + verify digests/references inside
   // it. Any failure rolls everything back — previous live state untouched, no partial
   // sections ever exposed — and the batch re-stages automatically (bounded).
+  // Recovery of already-trapped phone work: a verified phone whose local rows
+  // diverge from this snapshot while its queue reads acked (an older build
+  // acked/pruned through held rows) must never be wiped by the snapshot.
+  // Queue the divergent local rows as fresh journal entries, report pending
+  // in presence, and let the computer reopen verified sync to receive them;
+  // a later snapshot then contains them. Exactly-once is by row uid.
+  if (Number(await setting(db, VERIFIED_GENERATION_KEY) ?? 0) > 0) {
+    const divergent: Array<{ tbl: MergeTable; localId: number; op: 'insert' | 'update' }> = [];
+    const sigParts: string[] = [];
+    for (const tbl of MERGE_ORDER) {
+      const staged = await db.all<{ uid: string; row: string }>(
+        'SELECT uid, row FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ?', generation, tbl);
+      const fks = await foreignKeys(db, tbl);
+      const fkCols = new Set(fks.map((f) => f.column));
+      const stagedByUid = new Map<string, string>();
+      for (const st of staged) {
+        const row = JSON.parse(st.row) as Row & { __refs?: Record<string, string> };
+        stagedByUid.set(st.uid, JSON.stringify(canonicalRow(tbl, st.uid, row,
+          (col) => row.__refs?.[col] ?? null, fkCols)));
+      }
+      const local = await canonicalTable(db, tbl);
+      for (const row of local.rows) {
+        const uid = String(row.uid ?? '');
+        if (!uid || uid.startsWith('missing:')) continue;
+        const stagedJson = stagedByUid.get(uid);
+        if (stagedJson === JSON.stringify(row)) continue;
+        const localId = (await db.get<{ local_id: number }>(
+          'SELECT local_id FROM sync_uid WHERE tbl = ? AND uid = ?', tbl, uid))?.local_id;
+        if (!localId) continue;
+        // Only rows that actually travelled and were acked are trapped work.
+        // Snapshot residue that never journalled/sent is corrected by the PC
+        // snapshot as before; resurrecting it would undo reconcile.
+        const travelled = await db.get<{ x: number }>(
+          `SELECT 1 AS x FROM change_log WHERE tbl = ? AND row_id = ?
+             AND sent_at IS NOT NULL AND acked_at IS NOT NULL AND superseded_at IS NULL LIMIT 1`, tbl, localId);
+        if (!travelled) continue;
+        divergent.push({ tbl, localId, op: stagedJson === undefined ? 'insert' : 'update' });
+        sigParts.push(`${tbl}:${uid}:${JSON.stringify(row)}`);
+      }
+    }
+    if (divergent.length) {
+      const sig = sha256Hex(`${generation}\n${sigParts.sort().join('\n')}`);
+      if ((await setting(db, 'sync_recovery_queued_signature')) !== sig) {
+        await txFor(db).run(async () => {
+          for (const d of divergent) {
+            await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, ?)',
+              d.tbl, d.localId, d.op, 'sync-recovery');
+          }
+        });
+        await putSetting(db, 'sync_recovery_queued_signature', sig);
+      }
+      await setLocal(db, { state: 'bootstrapping', detail: 'waiting-phone-changes' });
+      await noteProgress(db, `${generation}:waiting-phone-changes`);
+      return { state: 'bootstrapping', detail: 'waiting-phone-changes', chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+    }
+  }
   let mine: Awaited<ReturnType<typeof digestDatabase>>;
   const totalRows = MERGE_ORDER.reduce((n, t) => n + (manifest.tables[t]?.count ?? 0), 0);
   if (await hasVerifiedData(db)) {
@@ -1354,6 +1410,10 @@ export async function downloadBootstrap(
     BOOTSTRAP_SECTIONS.map((s) => ({ key: s.key, label: s.label, state: 'done' as const })), 'verified');
   await updateSectionProgress(db, manifest,
     Object.fromEntries(MERGE_ORDER.map((tbl) => [tbl, manifest.tables[tbl]?.count ?? 0])));
+  // Publish the post-transfer digest at once: the heartbeat at exchange start
+  // still described the empty/pre-snapshot phone, and a supplier-aware digest
+  // would otherwise trigger a needless reconcile generation on the PC.
+  await recordHeartbeat(db, phoneClient, 'android').catch(() => false);
   return { state: 'verified', detail: null, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
 }
 
@@ -1508,7 +1568,10 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
   let advanced = 0;
   await txFor(db).run(async () => {
     for (const row of ack.rows) {
-      if (row.seq <= seen) continue;
+      if (row.seq <= seen) {
+        await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ? AND tbl = ?", row.seq, row.tbl);
+        continue;
+      }
       const entry = await db.get<{ row_json: string | null; tbl: string; row_id: number }>(
         'SELECT row_json, tbl, row_id FROM change_log WHERE seq = ?', row.seq);
       if (!entry?.row_json || entry.tbl !== row.tbl) continue;
@@ -1523,6 +1586,7 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
         `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
          ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
         row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
+      await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ?", row.seq);
       advanced += 1;
     }
     if (ack.throughSeq > 0) await db.run(
