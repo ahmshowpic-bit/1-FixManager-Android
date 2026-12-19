@@ -234,14 +234,16 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
   };
 
   return (
-    <div dir="rtl" role="dialog" aria-modal="true" aria-label="الإشعارات" data-notifications-overlay
-      className="fixed inset-0 z-[80] md:hidden">
+    <>
+      {/* Layering is explicit and flat: scrim 40, panel 50, bell 60 (AppLayout).
+          No wrapper with z-index/transform/opacity/filter may wrap these siblings,
+          or the scrim can paint over the cards once its fade settles. */}
       <div aria-hidden="true" data-notifications-scrim
-        className="absolute inset-0 bg-black transition-opacity"
-        style={{ opacity: closing ? 0 : 0.35, transitionDuration: closing ? '180ms' : '300ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
-      <section className="absolute inset-0 flex flex-col pt-[env(safe-area-inset-top)]">
-        <div aria-hidden="true" className="absolute inset-0 bg-background transition-opacity duration-500"
-          style={{ opacity: settled && !closing ? 1 : 0 }} />
+        className="fixed inset-0 z-40 transition-opacity md:hidden"
+        style={{ background: 'rgba(0,0,0,0.35)', opacity: closing ? 0 : 1, transitionDuration: closing ? '180ms' : '300ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
+      <section dir="rtl" role="dialog" aria-modal="true" aria-label="الإشعارات" data-notifications-overlay data-notifications-panel
+        className={cn('fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top)] transition-colors duration-500 md:hidden',
+          settled && !closing ? 'bg-background' : 'bg-transparent')}>
         <header className="relative flex items-start justify-between gap-3 px-5 pb-3 pt-5 transition-opacity duration-300"
           style={{ opacity: settled && !closing ? 1 : 0, pointerEvents: settled && !closing ? 'auto' : 'none' }}>
           <div>
@@ -301,6 +303,6 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
           )}
         </div>
       </section>
-    </div>
+    </>
   );
 }

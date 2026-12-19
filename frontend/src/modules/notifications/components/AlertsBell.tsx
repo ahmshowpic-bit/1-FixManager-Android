@@ -14,7 +14,7 @@ export function AlertsBell({ open = false, closing = false, onToggle }: { open?:
   const label = open ? 'إغلاق الإشعارات' : !loaded ? 'التنبيهات، جارٍ التحقق' : error ? 'التنبيهات، تعذّر تحديث بعض البيانات' : state.count ? `${state.count} تنبيهات نشطة${state.attention ? '، تحتاج متابعة' : ''}` : 'لا توجد تنبيهات';
   return (
     <button type="button" onClick={onToggle} aria-label={label} title={label} aria-expanded={open} data-alert-bell data-open={open || undefined} data-count={loaded ? state.count : 0} data-state={!loaded ? 'loading' : state.tone}
-      className={cn('absolute end-4 bottom-[74px] z-[90] flex h-12 w-12 items-center justify-center rounded-full border border-border bg-card shadow-lg transition-[transform,box-shadow] active:scale-95 md:hidden',
+      className={cn('absolute end-4 bottom-[74px] z-[60] flex h-12 w-12 items-center justify-center rounded-full border border-border bg-card shadow-lg transition-[transform,box-shadow] active:scale-95 md:hidden',
         open && 'ring-2 ring-primary ring-offset-2 ring-offset-background', closing && 'opacity-80')}>
       <Bell size={22} className={!loaded || !state.count ? 'text-muted' : state.attention ? 'text-danger' : 'text-success'} />
       {loaded && state.count > 0 && (

@@ -42,7 +42,7 @@ describe('approved alert wording (dynamic counts, amounts, ages; English numeral
 
 describe('full-screen notifications overlay', () => {
   it('dims the app, flies cards from the measured bell with 45ms stagger, and retracts in reverse', () => {
-    for (const shown of ['data-notifications-overlay', 'data-notifications-scrim', 'opacity: closing ? 0 : 0.35',
+    for (const shown of ['data-notifications-overlay', 'data-notifications-scrim', "background: 'rgba(0,0,0,0.35)'",
       "document.querySelector<HTMLElement>('[data-alert-bell]')", 'getBoundingClientRect()',
       'scale(0.16) rotate(-6deg)', 'staggerDelay(index, renderedCount, closing)',
       'الإشعارات', 'مسح الكل', 'إشعارات جديدة', 'data-notification-card', 'scale(1.02)']) {
@@ -50,9 +50,29 @@ describe('full-screen notifications overlay', () => {
     }
     expect(layout).toContain('NotificationsOverlay');
     expect(layout).not.toContain('SmartAlertsPanel full');
-    expect(bell).toContain('z-[90]');
+    expect(bell).toContain('z-[60]');
     expect(bell).toContain('aria-expanded={open}');
     expect(bell).toContain('إغلاق الإشعارات');
+  });
+  it('keeps flat layering scrim 40 < panel 50 < bell 60, with no dimming ancestor over cards', () => {
+    const scrimAt = panel.indexOf('data-notifications-scrim');
+    const panelAt = panel.indexOf('data-notifications-panel');
+    expect(scrimAt).toBeGreaterThan(-1);
+    expect(panelAt).toBeGreaterThan(scrimAt); // scrim is a separate DOM sibling before the panel
+    expect(panel).toContain('fixed inset-0 z-40');
+    expect(panel).toContain('fixed inset-0 z-50');
+    expect(bell).toContain('z-[60]');
+    expect(panel).not.toContain('z-[80]');
+    expect(panel).not.toContain('backdrop-filter');
+    expect(panel).not.toContain('backdrop-blur');
+    // Card ancestors (panel, scroll container, list) carry no opacity/filter/transform:
+    // animation lives on each card's own style only.
+    const panelTag = panel.slice(panelAt, panel.indexOf('>', panelAt));
+    expect(panelTag).not.toMatch(/opacity|filter|transform/);
+    const scrollTag = panel.slice(panel.indexOf('data-notifications-scroll'), panel.indexOf('onScroll'));
+    expect(scrollTag).not.toMatch(/opacity|filter|transform|style=/);
+    expect(panel).toContain('<div className="flex flex-col gap-2.5">');
+    expect(panel).toContain('style={cardStyle(item, index)}');
   });
   it('handles Back, clear-all, navigation after close, empty state and long-list windowing', () => {
     for (const shown of ['fmNotifications', "window.addEventListener('popstate', onPop)", 'clearAll()',
