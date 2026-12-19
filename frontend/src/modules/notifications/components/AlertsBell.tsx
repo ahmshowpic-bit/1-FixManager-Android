@@ -13,9 +13,9 @@ export function AlertsBell({ open = false, closing = false, onToggle }: { open?:
   const state = bellState(alerts);
   const label = open ? 'إغلاق الإشعارات' : !loaded ? 'التنبيهات، جارٍ التحقق' : error ? 'التنبيهات، تعذّر تحديث بعض البيانات' : state.count ? `${state.count} تنبيهات نشطة${state.attention ? '، تحتاج متابعة' : ''}` : 'لا توجد تنبيهات';
   return (
-    <button type="button" onClick={onToggle} aria-label={label} title={label} aria-expanded={open} data-alert-bell data-open={open || undefined} data-count={loaded ? state.count : 0} data-state={!loaded ? 'loading' : state.tone}
+    <button type="button" onClick={onToggle} aria-label={label} title={label} aria-expanded={open} data-alert-bell data-open={open || undefined} data-closing={closing || undefined} data-count={loaded ? state.count : 0} data-state={!loaded ? 'loading' : state.tone} style={{ zIndex: 60 }}
       className={cn('absolute end-4 bottom-[74px] z-[60] flex h-12 w-12 items-center justify-center rounded-full border border-border bg-card shadow-lg transition-[transform,box-shadow] active:scale-95 md:hidden',
-        open && 'ring-2 ring-primary ring-offset-2 ring-offset-background', closing && 'opacity-80')}>
+        open && 'ring-2 ring-primary ring-offset-2 ring-offset-background')}>
       <Bell size={22} className={!loaded || !state.count ? 'text-muted' : state.attention ? 'text-danger' : 'text-success'} />
       {loaded && state.count > 0 && (
         <span aria-hidden="true" className={cn('absolute -end-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-card px-1 text-[10px] font-extrabold leading-none text-white', state.attention ? 'bg-danger' : 'bg-success')}>{state.count > 99 ? '99+' : state.count}</span>

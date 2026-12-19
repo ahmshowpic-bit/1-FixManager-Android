@@ -1,5 +1,6 @@
 import { BadgeCheck, Boxes, Monitor, PackageCheck, Truck, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { useAppUpdate } from '@/modules/updates/hooks/useAppUpdate';
@@ -186,9 +187,9 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
 
   useEffect(() => {
     if (!entered || closing) return;
-    const timer = window.setTimeout(() => setSettled(true), CARD_FLIGHT_MS);
+    const timer = window.setTimeout(() => setSettled(true), CARD_FLIGHT_MS + staggerDelay(Math.max(0, renderedCount - 1), renderedCount, false));
     return () => window.clearTimeout(timer);
-  }, [entered, closing]);
+  }, [entered, closing, renderedCount]);
 
   useEffect(() => {
     if (!closing) return;
@@ -222,30 +223,31 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
     const offset = offsets[item.key];
     const atBell = !entered && fromBell && offset;
     const pressed = pressedKey === item.key;
+    const atRest = settled && !closing && !pressed && !clearing;
     return {
-      transform: pressed ? 'scale(1.02)' : atBell ? `translate(${offset.x}px, ${offset.y}px) scale(0.16) rotate(-6deg)` : 'translate(0, 0) scale(1) rotate(0deg)',
+      transform: pressed ? 'scale(1.02)' : atBell ? `translate(${offset.x}px, ${offset.y}px) scale(0.16) rotate(-6deg)` : atRest ? 'none' : 'translate(0, 0) scale(1) rotate(0deg)',
       opacity: clearing || atBell ? 0 : 1,
-      transitionProperty: 'transform, opacity, box-shadow',
-      transitionDuration: pressed ? '160ms' : `${CARD_FLIGHT_MS}ms`,
+      transitionProperty: atRest ? 'none' : 'transform, opacity, box-shadow',
+      transitionDuration: atRest ? '0ms' : pressed ? '160ms' : `${CARD_FLIGHT_MS}ms`,
       transitionTimingFunction: 'cubic-bezier(0.22, 0.9, 0.28, 1)',
-      transitionDelay: pressed || clearing ? '0ms' : `${staggerDelay(index, renderedCount, closing)}ms`,
+      transitionDelay: atRest || pressed || clearing ? '0ms' : `${staggerDelay(index, renderedCount, closing)}ms`,
       zIndex: pressed ? 2 : 1,
     };
   };
 
-  return (
+  return createPortal(
     <>
       {/* Layering is explicit and flat: scrim 40, panel 50, bell 60 (AppLayout).
           No wrapper with z-index/transform/opacity/filter may wrap these siblings,
           or the scrim can paint over the cards once its fade settles. */}
       <div aria-hidden="true" data-notifications-scrim
-        className="fixed inset-0 z-40 transition-opacity md:hidden"
-        style={{ background: 'rgba(0,0,0,0.35)', opacity: closing ? 0 : 1, transitionDuration: closing ? '180ms' : '300ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
+        className="fixed inset-0 z-40 md:hidden"
+        style={{ zIndex: 40, background: 'rgba(0,0,0,0.35)', opacity: closing ? 0 : 1, transitionProperty: closing ? 'opacity' : 'none', transitionDuration: closing ? '180ms' : '0ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
       <section dir="rtl" role="dialog" aria-modal="true" aria-label="الإشعارات" data-notifications-overlay data-notifications-panel
-        className={cn('fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top)] transition-colors duration-500 md:hidden',
-          settled && !closing ? 'bg-background' : 'bg-transparent')}>
-        <header className="relative flex items-start justify-between gap-3 px-5 pb-3 pt-5 transition-opacity duration-300"
-          style={{ opacity: settled && !closing ? 1 : 0, pointerEvents: settled && !closing ? 'auto' : 'none' }}>
+        style={{ zIndex: 50 }}
+        className="fixed inset-0 z-50 flex flex-col bg-background pt-[env(safe-area-inset-top)] md:hidden">
+        <header className="relative flex items-start justify-between gap-3 px-5 pb-3 pt-5"
+          style={{ opacity: 1, pointerEvents: closing ? 'none' : 'auto' }}>
           <div>
             <h2 className="text-[27px] font-black leading-tight text-foreground">الإشعارات</h2>
             <p className="mt-0.5 text-[13px] font-semibold text-muted" aria-live="polite">{countLine(items.length)}</p>
@@ -283,7 +285,7 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
                     ref={(el) => { if (el) cardRefs.current.set(item.key, el); else cardRefs.current.delete(item.key); }}
                     onClick={() => pick(item)} disabled={closing}
                     style={cardStyle(item, index)}
-                    className={cn('relative flex w-full items-center gap-3 rounded-2xl bg-card p-3.5 text-start shadow-lg will-change-transform',
+                    className={cn('relative flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-3.5 text-start shadow-lg',
                       pressedKey === item.key && 'shadow-2xl ring-2 ring-primary/30')}>
                     <span className={cn('grid size-11 shrink-0 place-items-center rounded-[13px]', item.tile)} aria-hidden="true">
                       <Icon size={21} />
@@ -303,6 +305,7 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
           )}
         </div>
       </section>
-    </>
+    </>,
+    document.body,
   );
 }

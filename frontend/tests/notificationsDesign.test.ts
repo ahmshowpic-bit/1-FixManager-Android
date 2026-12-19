@@ -73,6 +73,19 @@ describe('full-screen notifications overlay', () => {
     expect(scrollTag).not.toMatch(/opacity|filter|transform|style=/);
     expect(panel).toContain('<div className="flex flex-col gap-2.5">');
     expect(panel).toContain('style={cardStyle(item, index)}');
+    // Settled state must not change appearance after a moment: opaque panel from
+    // first paint, no colour/opacity transition on ancestors, cards end at
+    // transform none / opacity 1 with no transition or will-change layer.
+    expect(panel).toContain('createPortal');
+    expect(panel).toContain('document.body');
+    expect(panel).toContain('bg-background pt-[env(safe-area-inset-top)]');
+    expect(panel).not.toContain('transition-colors');
+    expect(panel).not.toContain('bg-transparent');
+    expect(panel).not.toContain('will-change-transform');
+    expect(panel).toContain("atRest ? 'none'");
+    expect(panel).toContain("transitionProperty: atRest ? 'none'");
+    expect(bell).toContain('style={{ zIndex: 60 }}');
+    expect(bell).not.toContain('opacity-80');
   });
   it('handles Back, clear-all, navigation after close, empty state and long-list windowing', () => {
     for (const shown of ['fmNotifications', "window.addEventListener('popstate', onPop)", 'clearAll()',
