@@ -21,6 +21,8 @@ export async function writeSyncDiagnostic(a: {
   sent: number;
   received: number;
   pending: number;
+  /** contained step failures, raw detail for this local file only — never rendered */
+  errors?: string[];
 }): Promise<void> {
   try {
     const tables = await tableCounts(a.db);
@@ -28,6 +30,7 @@ export async function writeSyncDiagnostic(a: {
       `device: ${a.device}`,
       `at: ${new Date().toISOString()}`,
       `last exchange: sent ${a.sent}, received ${a.received}, still waiting ${a.pending}`,
+      ...(a.errors?.length ? [`exchange errors: ${a.errors.join(' | ')}`] : []),
       a.money
         ? `money: profit ${a.money.profit}, drawer ${a.money.drawer}, stock ${a.money.stockValue}, customers ${a.money.customerRemaining}, suppliers ${a.money.supplierDue}`
         : 'money: unavailable',

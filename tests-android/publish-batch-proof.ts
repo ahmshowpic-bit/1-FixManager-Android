@@ -50,7 +50,8 @@ check('the next batch, with nothing new, sends nothing and leaves nothing pendin
 await phone.db.run("UPDATE repairs SET notes = 'تعديل هيترفض' WHERE device_code = 'DV-0001'");
 await phone.db.run("INSERT INTO customers (name) VALUES ('عميل بعد الرفض')");
 const refusing = { ...phone.client, publish: async (doc: never) => {
-  if ((doc as { tbl?: string }).tbl === 'repairs') throw new Error('refused by the service');
+  const d = doc as { tbl?: string; batch?: string };
+  if (d.tbl === 'repairs' || (d.batch && d.batch.includes('"tbl":"repairs"'))) throw new Error('refused by the service');
   return phone.client.publish(doc);
 } };
 const failed: Array<{ tbl: string; why: string }> = [];

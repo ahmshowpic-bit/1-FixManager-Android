@@ -52,6 +52,7 @@
     "053_sync_protocol2.sql",
     "054_quick_request.sql",
     "055_change_ack.sql",
-    "056_sync_uid_peer.sql"
+    "056_sync_uid_peer.sql",
+    "057_frozen_wire_doc.sql"
   ]
 }

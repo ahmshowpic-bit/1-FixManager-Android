@@ -22,6 +22,8 @@ export const lastSyncResult = (): SyncRunResult | null => last;
 export const lastSyncAt = (): string | null => lastAt;
 /** Why the exchange at launch failed, in his words, or null. A silent failure is not acceptable: the card says it. */
 export const lastSyncError = (): string | null => lastError;
+/** A later successful exchange clears the stale launch error from the card. */
+export function noteSyncSuccess(): void { lastError = null; lastErrorAt = null; }
 export const lastSyncErrorAt = (): string | null => lastErrorAt;
 
 /** Runs once per launch; later calls return the same promise. Never throws: a failed exchange must not break startup. */
@@ -84,6 +86,7 @@ async function updateBackgroundService(): Promise<void> {
   if (!(await featureEntitledNow('sync', true))) { await hideSyncNotification(); return; }
   try {
     const status = await syncApi.status();
+    if (lastErrorAt && status.bootstrap?.lastExchangeAt && status.bootstrap.lastExchangeAt > lastErrorAt) noteSyncSuccess();
     if (!shouldShowSyncNotification(status, document.visibilityState)) {
       await hideSyncNotification();
       return;

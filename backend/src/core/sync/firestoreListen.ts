@@ -21,7 +21,7 @@ import type { ChangeDocument } from './firestoreClient';
 import { changeName, expandChangeDocument } from './firestoreClient';
 import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
-import { localBootstrap, recordLastExchange } from './protocol';
+import { localBootstrap, recordLastExchange, withSyncOperationLock } from './protocol';
 import { failureDetail, failureText } from './failureText';
 
 export interface QueueListener {
@@ -103,6 +103,8 @@ export async function listenQueue(a: {
   /** the GOOGLE id_token from the consent. Never a Firebase id token. */
   idToken?: string | null;
   onApplied?: (n: number) => void;
+  /** health transitions (attaching -> live/error) so callers never sample a stale flag */
+  onHealth?: (state: QueueHealthState) => void;
 }): Promise<QueueListener> {
   const cfg = a.config;
   const identity = queueIdentity(a);
@@ -111,6 +113,7 @@ export async function listenQueue(a: {
   const app: FirebaseApp = a.app ?? initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, `fixmanager-${Date.now()}`);
   let stopped = false;
   const health: QueueHealth = { state: 'attaching', delivered: 0, lastAt: null, reason: null };
+  const setHealth = (state: QueueHealthState): void => { if (health.state !== state) { health.state = state; a.onHealth?.(state); } };
   const unsubs: Unsubscribe[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   try {
@@ -137,11 +140,11 @@ export async function listenQueue(a: {
         const data = snap.data() as Record<string, unknown> | undefined;
         const seenInstance = asString(data?.instance);
         if (instance && seenInstance && seenInstance !== instance) {
-          health.state = 'error'; health.reason = 'جارٍ استعادة المزامنة تلقائيًا.'; health.detail = 'peer instance changed';
+          setHealth('error'); health.reason = 'جارٍ استعادة المزامنة تلقائيًا.'; health.detail = 'peer instance changed';
           if (a.onApplied) a.onApplied(0);
           return;
         }
-        health.state = 'live'; health.reason = null;
+        setHealth('live'); health.reason = null;
         if (Number(data?.pending ?? 0) > 0 && a.onApplied) a.onApplied(0);
       }, () => undefined));
       const q = query(
@@ -151,14 +154,14 @@ export async function listenQueue(a: {
       );
       unsubs.push(onSnapshot(q, (snap: QuerySnapshot) => {
         // the first snapshot, even an empty one, is the proof the query attached: from here the feed is live
-        health.state = 'live'; health.reason = null;
+        setHealth('live'); health.reason = null;
         const all = snap.docChanges()
           .filter((c: DocumentChange) => c.type === 'added' || c.type === 'modified')
           .flatMap((c: DocumentChange) => expandChangeDocument(toChange(c.doc.id, c.doc.data() as Record<string, unknown>)));
         if (!all.length) return;
         // only the authorised generation is applied; anything else in the collection is fenced history.
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
-        chain = chain.then(async () => {
+        chain = chain.then(() => withSyncOperationLock(async () => {
           const local = await localBootstrap(a.db).catch(() => null);
           const docs = local && listenerMayApply(local.state)
             ? all.filter((d) => d.protocol === 2 && d.generation <= local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
@@ -166,7 +169,7 @@ export async function listenQueue(a: {
           const outcome = await applyDocuments(a.db, peer as 'pc' | 'android', docs);
           await queueAckOutbox(a.db, peer, outcome.throughSeq, outcome.ackRows).catch(() => undefined);
           return outcome;
-        })
+        }))
           .then((o) => {
             const r = o.result;
             const n = Object.values(r.inserted).reduce((s, x) => s + x, 0) + Object.values(r.updated).reduce((s, x) => s + x, 0);
@@ -178,12 +181,12 @@ export async function listenQueue(a: {
             // recorded as a held/rejected row by the apply path and retried on exchange;
             // it must not stop the feed or brand it dead («المستمع واقف») while the rest
             // still applies. Only feed/connection failures mark health as error.
-            if (isRowRejection(e)) { health.state = 'live'; health.reason = null; health.detail = failureDetail(e); return; }
-            health.state = 'error'; health.reason = failureText(e); health.detail = failureDetail(e);
+            if (isRowRejection(e)) { setHealth('live'); health.reason = null; health.detail = failureDetail(e); return; }
+            setHealth('error'); health.reason = failureText(e); health.detail = failureDetail(e);
           });
       }, (e: unknown) => {
         // a refused or broken listen is NOT silent any more: the card says which, and the run-on-open path still carries it
-        health.state = 'error';
+        setHealth('error');
         health.reason = failureText(e);
         health.detail = failureDetail(e);
       }));

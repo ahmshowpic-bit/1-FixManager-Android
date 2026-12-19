@@ -77,6 +77,8 @@ export async function ensureLinked(db: ADb): Promise<string | null> {
 
 export interface QueueExchangeResult {
   sent: number; received: number; acknowledged: number; questions: number; failed: number;
+  /** contained step failures (raw, local log/diagnostic only — never rendered) */
+  errors: string[];
   state: FirestoreRunSummary['state']; detail: string | null;
 }
 
@@ -90,7 +92,23 @@ export interface QueueExchangeResult {
  */
 let listenerLive = false;
 export function setSyncListenerLive(v: boolean): void { listenerLive = v; }
-export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
+let exchangeInFlight: Promise<QueueExchangeResult | null> | null = null;
+let exchangeQueued: Promise<QueueExchangeResult | null> | null = null;
+/** Single-flight coalescing scheduler for every caller (instant nudge, REST
+ *  feed, supervisor, card run): one exchange in flight, at most one shared
+ *  rerun queued for callers who arrive during it — never stacked ticks. */
+export function exchangeOverQueue(db: ADb, mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
+  if (!exchangeInFlight) {
+    exchangeInFlight = exchangeOverQueueOnce(db, mine).finally(() => { exchangeInFlight = null; });
+    return exchangeInFlight;
+  }
+  exchangeQueued ??= exchangeInFlight.catch(() => null).then(() => {
+    exchangeQueued = null;
+    return exchangeOverQueue(db, mine);
+  });
+  return exchangeQueued;
+}
+async function exchangeOverQueueOnce(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
   const cfg = loadFirestoreConfig();
   if (!cfg) return null;
   // Explicit disconnect («فصل الحساب») stops sync until the owner reconnects. The stored
@@ -106,19 +124,30 @@ export async function exchangeOverQueue(db: ADb, _mine: SyncPlatform = 'android'
   if (!hasQueueSession() && !(local && local.generation > 0
     && ['bootstrapping', 'verifying', 'verify-failed', 'verified'].includes(local.state))) return null;
   if (!local) {
-    return { sent: 0, received: 0, acknowledged: 0, questions: 0, failed: 0, state: 'unpaired', detail: null };
+    return { sent: 0, received: 0, acknowledged: 0, questions: 0, failed: 0, errors: [], state: 'unpaired', detail: null };
   }
   const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
     firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid, listenerLive }));
   // the diagnostic file, written by the app itself after every exchange: the only way to see two devices' tables side by side
   // without him pressing anything. It never breaks the exchange (the writer swallows its own failures).
+  // Persist the failure detail locally (settings + diagnostic file) so it
+  // survives the next successful tick; raw detail never reaches the card.
+  if (summary.failed.length || summary.errors.length) {
+    const detail = [...summary.failed.map((f) => `publish ${f.tbl}#${f.rowId}: ${f.why}`), ...summary.errors].join(' | ');
+    await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_exchange_error', ?)
+                  ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      `${new Date().toISOString()} ${detail}`.slice(0, 2000)).catch(() => undefined);
+  }
   try {
     const { pendingCount } = await import('../../../backend/src/core/database/changeLog');
-    await writeSyncDiagnostic({ db, device: 'android', money: null, sent: summary.sent, received: summary.received, pending: await pendingCount(db) });
+    await writeSyncDiagnostic({ db, device: 'android', money: null, sent: summary.sent, received: summary.received, pending: await pendingCount(db),
+      errors: [...summary.failed.map((f) => `publish ${f.tbl}#${f.rowId}: ${f.why}`), ...summary.errors] });
   } catch { /* diagnostics are never allowed to stop sync */ }
   return {
     sent: summary.sent, received: summary.received, acknowledged: summary.acknowledged,
-    questions: summary.applied?.conflicts.length ?? 0, failed: summary.failed.length,
+    questions: summary.applied?.conflicts.length ?? 0,
+    failed: summary.failed.length + summary.errors.length,
+    errors: [...summary.failed.map((f) => `publish ${f.tbl}#${f.rowId}: ${f.why}`), ...summary.errors],
     state: summary.state, detail: summary.detail,
   };
 }

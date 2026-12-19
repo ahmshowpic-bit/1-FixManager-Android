@@ -21,7 +21,7 @@ export interface RestFeedOptions {
   cancel?: (handle: unknown) => void;
 }
 
-export interface RestFeed { stop(): void; health(): FeedHealth; tick(): Promise<void>; running(): boolean }
+export interface RestFeed { stop(): void; health(): FeedHealth; tick(): Promise<void>; running(): boolean; failures(): number }
 
 export const FEED_INTERVAL_MS = 5_000;
 
@@ -34,10 +34,14 @@ export function startRestFeed(o: RestFeedOptions): RestFeed {
   let stopped = false;
   let handle: unknown = null;
   let inFlight = false;
+  let failures = 0;
 
   const loop = (): void => {
     if (stopped) return;
-    handle = schedule(() => { void tick(); }, interval);
+    // Backoff on consecutive drain failures: 5s -> 15s -> 30s -> 60s cap,
+    // so a wedged exchange is retried, never hammered. Success resets.
+    const backoff = [5_000, 15_000, 30_000][failures - 1] ?? (failures > 0 ? 60_000 : 0);
+    handle = schedule(() => { void tick(); }, Math.max(interval, backoff));
   };
 
   const tick = async (): Promise<void> => {
@@ -45,10 +49,12 @@ export function startRestFeed(o: RestFeedOptions): RestFeed {
     inFlight = true;
     try {
       const n = await o.drain();
+      failures = 0;
       health.state = 'live';
       health.reason = null;
       if (n > 0) { health.delivered += n; health.lastAt = iso(); }
     } catch (e) {
+      failures += 1;
       health.state = 'error';
       health.reason = String((e as Error)?.message ?? e).slice(0, 160);
     } finally {
@@ -64,6 +70,7 @@ export function startRestFeed(o: RestFeedOptions): RestFeed {
     stop(): void { stopped = true; if (handle !== null) { cancel(handle); handle = null; } },
     health: () => ({ ...health }),
     running: () => !stopped,
+    failures: () => failures,
     tick,
   };
 }

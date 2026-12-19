@@ -37,7 +37,7 @@ import {
   advanceBaselinesFromAck, adoptAuthorisedBootstrap, approvePairingIfAny, checkBootstrapAck,
   clearTransferProgress, downloadBootstrap, localBootstrap, recordLastExchange, noteAuthorisationCleared,
   pollPairingApproval, pruneQueue, publishBootstrap, readControl, readManifest,
-  healStaleReplaceRefusal, queueDigestRecovery, resendTrapped, refreshPhoneProgress, withSyncOperationLock, writeAck, writeControl,
+  healStaleReplaceRefusal, queueDigestRecovery, resendTrapped, refreshPhoneProgress, withCoalescedSyncOperation, writeAck, writeControl,
   discardBootstrapWork, handleBootstrapRetryRequest, isBootstrapStalled, requestBootstrapRetry, writeBootstrapAckIfVerified,
   type AckRow, type BootstrapState, type ControlState, type DeviceRole,
 } from './protocol';
@@ -51,6 +51,8 @@ export interface FirestoreRunSummary {
   applied: MergeResult | null;
   read: number;
   failed: PublishFailure[];
+  /** Contained step failures (bootstrap/drain/ack): raw detail for the local log and backoff, never rendered. */
+  errors: string[];
   state: BootstrapState;
   detail: string | null;
 }
@@ -132,6 +134,34 @@ async function baseAndChanged(
     && (!(k in baseline) || !sameValue(row[k], baseline[k])));
   if (!!row.deleted_at !== deleted) changed.push('deleted_at');
   return { base: { fields, deleted }, changed };
+}
+
+/** Bounded re-journal of a frozen group blocked by an identity collision. */
+async function recoverFrozenCollision(
+  db: ADb, entries: Array<{ seq: number; tbl: string; rowId: number }>,
+): Promise<number> {
+  let recovered = 0;
+  for (const e of entries) {
+    const key = `sync_frozen_tries:${e.tbl}:${e.rowId}`;
+    const tries = Number((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key).catch(() => null))?.value ?? 0) || 0;
+    if (tries >= 3) continue;
+    const atKey = `sync_frozen_at:${e.tbl}:${e.rowId}`;
+    const lastAt = Date.parse((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', atKey).catch(() => null))?.value ?? '');
+    if (tries > 0 && Number.isFinite(lastAt) && Date.now() - lastAt < 300_000) continue;
+    const exists = await db.get<{ x: number }>(`SELECT 1 AS x FROM ${quote(e.tbl)} WHERE id = ?`, e.rowId).catch(() => undefined);
+    await txFor(db).run(async () => {
+      await db.run(`UPDATE change_log SET superseded_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                    WHERE seq = ? AND sent_at IS NULL AND superseded_at IS NULL`, e.seq);
+      await db.run('INSERT INTO change_log (tbl, row_id, op, actor) VALUES (?, ?, ?, ?)',
+        e.tbl, e.rowId, exists ? 'update' : 'delete', 'sync-repair');
+    });
+    for (const [k, v] of [[key, String(tries + 1)], [atKey, new Date().toISOString()]] as const) {
+      await db.run(`INSERT INTO settings (key, value) VALUES (?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v).catch(() => undefined);
+    }
+    recovered += 1;
+  }
+  return recovered;
 }
 
 export async function publishPending(
@@ -230,6 +260,30 @@ export async function publishPending(
     const group: Built[] = [];
     let groupBytes = 2;
     let buildFailure: PublishFailure | null = null;
+    let outer: ChangeDocument | null = null;
+    // Complete wire document frozen before first publish: a retry republishes
+    // it byte-identical (parents/partial/changed included), never recomputed.
+    const head = entries[index]!;
+    if (head.wireJson) {
+      try {
+        outer = JSON.parse(head.wireJson) as ChangeDocument;
+        const batchItems = outer.batch
+          ? JSON.parse(outer.batch) as Array<Record<string, unknown>> : null;
+        for (let j = index; j < entries.length; j++) {
+          const e = entries[j]!;
+          if (j > index && e.docId !== head.docId) break;
+          const item = batchItems?.find((b) => Number(b.seq) === e.seq);
+          const doc = (item ? { ...outer, ...item, batch: undefined } : outer) as ChangeDocument;
+          group.push({
+            e, doc,
+            fullRow: e.rowJson ? JSON.parse(e.rowJson) as Row : null,
+            fullBase: e.baseJson ?? '',
+          });
+          if (!batchItems) break;
+        }
+      } catch { outer = null; group.length = 0; }
+    }
+    if (!outer) {
     // A frozen batch (doc_id already assigned) retries as exactly that batch.
     const frozenId = canBatch ? entries[index]!.docId : null;
     while (index + group.length < entries.length && group.length < (canBatch ? BATCH_MAX_CHANGES : 1)) {
@@ -251,12 +305,12 @@ export async function publishPending(
       if (buildFailure) failed.push(buildFailure);
       break;
     }
-    const first = group[0]!.doc;
-    const last = group[group.length - 1]!.doc;
-    const outer: ChangeDocument = group.length === 1 ? first : {
-      id: changeName(ctx.role, instance, last.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
-      instance, seq: last.seq, seqStart: first.seq, device: ctx.role, tbl: '__batch__', rowId: 0,
-      op: 'batch', at: last.at, row: null, uid: null, agreed: false, parents: '[]', base: '',
+    const firstDoc = group[0]!.doc;
+    const lastDoc = group[group.length - 1]!.doc;
+    outer = group.length === 1 ? firstDoc : {
+      id: changeName(ctx.role, instance, lastDoc.seq), protocol: 2, generation, authorUid: ctx.deviceUid,
+      instance, seq: lastDoc.seq, seqStart: firstDoc.seq, device: ctx.role, tbl: '__batch__', rowId: 0,
+      op: 'batch', at: lastDoc.at, row: null, uid: null, agreed: false, parents: '[]', base: '',
       changed: '[]', tombstone: false, acceptedAt: '',
       batch: JSON.stringify(group.map(({ doc }) => ({
         id: doc.id, seq: doc.seq, tbl: doc.tbl, rowId: doc.rowId, op: doc.op, at: doc.at,
@@ -264,14 +318,18 @@ export async function publishPending(
         changed: doc.changed, tombstone: doc.tombstone, partial: doc.partial === true,
       }))),
     };
-    // Freeze the batch locally before it leaves: a cut after Firestore accepts
-    // retries the identical document and finds it already accepted.
+    // Freeze the COMPLETE wire document locally before it leaves: a cut after
+    // Firestore accepts retries the identical document and finds it accepted.
+    const wireJson = JSON.stringify(outer);
     await txFor(db).run(async () => {
       for (const { e, fullRow, fullBase } of group) {
-        await db.run('UPDATE change_log SET doc_id = ?, row_json = ?, base_json = ? WHERE seq = ?',
-          outer.id, fullRow ? JSON.stringify(fullRow) : null, fullBase, e.seq);
+        await db.run(`UPDATE change_log SET doc_id = ?, row_json = ?, base_json = ?, wire_json = ?,
+                        frozen_at = COALESCE(frozen_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ?`,
+          outer!.id, fullRow ? JSON.stringify(fullRow) : null, fullBase, wireJson, e.seq);
       }
     });
+    }
+    const first = group[0]!.doc;
     try {
       const { acceptedAt } = await ctx.client.publish(outer);
       for (const { e, doc, fullRow } of group) {
@@ -287,7 +345,15 @@ export async function publishPending(
         done.push(e.seq);
       }
     } catch (err) {
-      failed.push({ tbl: first.tbl, rowId: first.rowId, why: err instanceof Error ? err.message : String(err) });
+      const why = err instanceof Error ? err.message : String(err);
+      failed.push({ tbl: first.tbl, rowId: first.rowId, why });
+      if (/already exists with different content/.test(why)) {
+        // Bounded recovery for a frozen head whose document name is held by a
+        // different identity: re-journal the group under fresh sequences
+        // (tries/spacing bounded per row, like resendTrapped) instead of
+        // wedging head-of-line for ever with sent_at still NULL.
+        await recoverFrozenCollision(db, group.map(({ e }) => e)).catch(() => 0);
+      }
       break; // head-of-line: later seqs wait, so no edit is stranded behind the peer cursor
     }
     index += group.length;
@@ -516,16 +582,35 @@ export async function clearAckOutbox(db: ADb, peer: string, throughSeq: number):
  * authorised peer's, acks, advances baselines and prunes. Safe to run as often as the apps like.
  */
 export async function firestoreExchange(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
-  return withSyncOperationLock(() => firestoreExchangeLocked(db, ctx));
+  // Single-flight coalescing scheduler for every caller (auto-run, REST
+  // feed, supervisor, instant nudge, card): one exchange in flight and at
+  // most one shared rerun queued, never an unbounded FIFO of stale ticks.
+  return withCoalescedSyncOperation(`exchange:${ctx.role}:${ctx.deviceUid}`, () => firestoreExchangeLocked(db, ctx));
 }
 
 async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<FirestoreRunSummary> {
   const failed: PublishFailure[] = [];
+  const errors: string[] = [];
   const local = await localBootstrap(db);
   const summary = (partial: Partial<FirestoreRunSummary>): FirestoreRunSummary => ({
-    sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed,
+    sent: 0, received: 0, acknowledged: 0, applied: null, read: 0, failed, errors,
     state: local.state, detail: local.detail, ...partial,
   });
+  // Steady publish/drain/ack is decoupled from every bootstrap/reconcile step:
+  // a step that throws is contained, named in `errors` (local log + backoff)
+  // and marked on the reconcile state, and the exchange still reaches the
+  // queue below. One wedged snapshot step must never again starve the
+  // ordinary changes behind it tick after tick (live 120/0.5.215).
+  const contain = async <T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try { return await fn(); } catch (e) {
+      errors.push(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+      if (/bootstrap|reconcile/.test(label)
+          || (await localBootstrap(db).catch(() => null))?.detail === 'owing-reconcile') {
+        await setReconcileState(db, 'error').catch(() => undefined);
+      }
+      return fallback;
+    }
+  };
 
   // Presence, both ways, change-driven (60s refresh / 30s read): this device is open,
   // and the peer's heartbeat says whether it is. Runs before the bootstrap
@@ -537,23 +622,32 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       || (local.state === 'unpaired' && !!local.device_uid);
   if (presenceEligible) {
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), ['verified','bootstrapping'].includes(local.state)).catch(() => undefined); // verified/reconciling: one fresh fingerprint read
+    // Fresh fingerprint read on a work-triggered tick (idle ticks never
+    // reach here: scheduler + idle gate + backoff bound the frequency).
+    await refreshPeerPresence(db, ctx.client, ctx.role, local.peer_instance, Date.now(), ['verified','bootstrapping'].includes(local.state)).catch(() => undefined);
   }
 
+  // A phone that verified once may always drain/publish steady changes even
+  // while a reconcile snapshot is wedged; a first-transfer phone may not
+  // (steady rows into a half-transferred phone pollute the snapshot count).
+  const verifiedBefore = Number((await db.get<{ value: string }>(
+    "SELECT value FROM settings WHERE key = 'sync_bootstrap_verified_generation'").catch(() => null))?.value ?? 0) > 0;
+  let steadyPublishDone = false;
+  let preSent = 0;
   if (ctx.role === 'android') {
-    await advanceBaselinesFromAck(db, ctx.client, ctx.role).catch(() => 0);
+    // Ack baselines advance once per tick in the steady section below.
     const recovered = await queueDigestRecovery(db).catch(() => 0);
     // Delivered-and-never-confirmed entries are re-journalled here, before any publish: a document the peer could not
     // apply is never re-read behind its cursor, so a fresh sequence is the only way it can land.
     const repaired = await resendTrapped(db).catch(() => 0);
     if (recovered > 0 || repaired > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-    if (local.state === 'verified') await writeBootstrapAckIfVerified(db, ctx.client, ctx.deviceUid);
+    if (local.state === 'verified') await contain('bootstrap-ack', () => writeBootstrapAckIfVerified(db, ctx.client, ctx.deviceUid), undefined);
     if (local.state === 'fenced') return summary({});
     // Stale phone-has-data refusal over an already-replaced (seed-only) phone: heal to
     // unpaired so the authorised-bootstrap adoption below runs in this same tick.
     if (await healStaleReplaceRefusal(db).catch(() => false)) {
       const adopted = (await localBootstrap(db)).device_uid
-        ? await adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid)
+        ? await contain('bootstrap-adopt', () => adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid), false)
         : false;
       if (!adopted) return summary({ state: 'unpaired', detail: 'replaced' });
     }
@@ -564,7 +658,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       // the computer will never show again. A phone that never submitted pairing (no device_uid
       // recorded) does not even read the control record.
       const adopted = local.device_uid
-        ? await adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid)
+        ? await contain('bootstrap-adopt', () => adoptAuthorisedBootstrap(db, ctx.client, ctx.deviceUid), false)
         : false;
       if (!adopted) return summary({});
     }
@@ -581,6 +675,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     // generation's manifest — or refusing phone-has-data against it — while the PC
     // bootstraps a newer generation with its pairing button disabled was the live stall.
     if (['bootstrapping', 'verifying', 'verify-failed'].includes((await localBootstrap(db)).state)) {
+      const parked = await contain('bootstrap-control-reconcile', async (): Promise<FirestoreRunSummary | null> => {
       const control = await readControl(ctx.client).catch((e: unknown) => {
         if (e instanceof Error && /403|PERMISSION_DENIED/.test(e.message)) return null;
         throw e;
@@ -612,37 +707,52 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           peer_uid = ?, peer_instance = ? WHERE id = 1`,
           control.generation, control.pcUid, control.pcInstance);
       }
+      return null;
+      }, null);
+      if (parked) return parked;
     }
     const afterPairing = await localBootstrap(db);
     // Automatic clean recovery: a bounded stall discards the attempt and requests a
     // fresh generation, exactly as manual retry does — no owner press required.
     if (await isBootstrapStalled(db).catch(() => false)) {
-      await requestBootstrapRetry(db, ctx.client, ctx.deviceUid);
-      return summary({ state: 'bootstrapping', detail: 'retry-requested' });
+      const requested = await contain('bootstrap-retry', () => requestBootstrapRetry(db, ctx.client, ctx.deviceUid).then(() => true), false);
+      if (requested) return summary({ state: 'bootstrapping', detail: 'retry-requested' });
+      // retry request itself failed: fall through to download/steady below
     }
     if (afterPairing.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(afterPairing.detail ?? '')) {
-      const sent = await publishPending(db, ctx, afterPairing.generation).catch(() => 0);
+      const sent = await contain('publish', () => publishPending(db, ctx, afterPairing.generation, 8000, failed), 0);
+      steadyPublishDone = true; preSent = sent;
       if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
-      return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
-    }
-    if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
+      // Previously-verified phone: still drain/ack steady changes this tick.
+      if (!verifiedBefore) return summary({ sent, state: afterPairing.state, detail: afterPairing.detail });
+    } else if (afterPairing.state === 'bootstrapping' || afterPairing.state === 'verifying' || afterPairing.state === 'verify-failed') {
       try {
         const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
-        if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+        if (progress.state !== 'verified' && !verifiedBefore) return summary({ state: progress.state, detail: progress.detail });
+        // verifiedBefore + wedged/waiting snapshot: fall through to steady drain/ack
       } catch (e) {
         // The computer cleared this phone's authorisation underneath the transfer (owner pressed
         // «ربط موبايل جديد» on the PC while an adopted bootstrap was still arriving): chunk reads
         // 403. That is not an expired Google session and must not surface as one. If a newer
         // approval already landed, take it and download under the new generation (partial
         // snapshot data restarts cleanly there); otherwise park in pairing awaiting the code.
-        if (!(e instanceof Error) || !/403|PERMISSION_DENIED/.test(e.message)) throw e;
+        if (!(e instanceof Error) || !/403|PERMISSION_DENIED/.test(e.message)) {
+          errors.push(`bootstrap-download: ${e instanceof Error ? e.message : String(e)}`);
+          await setReconcileState(db, 'error').catch(() => undefined);
+          if (!verifiedBefore) {
+            const fresh = await localBootstrap(db).catch(() => afterPairing);
+            return summary({ state: fresh.state, detail: fresh.detail });
+          }
+          // previously verified: steady drain/ack below still runs this tick
+        } else {
         const approved = await pollPairingApproval(db, ctx.client, ctx.deviceUid).catch(() => false);
         if (approved) {
-          const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
-          if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+          const progress = await contain('bootstrap-download', () => downloadBootstrap(db, ctx.client, ctx.deviceUid), null);
+          if (progress && progress.state !== 'verified' && !verifiedBefore) return summary({ state: progress.state, detail: progress.detail });
         } else {
           await noteAuthorisationCleared(db);
           return summary({ state: 'pairing', detail: 'awaiting-approval' });
+        }
         }
       }
     }
@@ -657,7 +767,25 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'not-authorised' WHERE id = 1");
       return summary({ state: 'fenced', detail: 'not-authorised' });
     }
-    throw e;
+    // Any other control-read failure must not block the queue: with pairing
+    // evidence already stored locally, publish/drain under the known
+    // generation and peer journal; the rules still fence a wrong writer and
+    // that denial surfaces in `failed`. No evidence = nothing to publish to.
+    errors.push(`read-control: ${e instanceof Error ? e.message : String(e)}`);
+    const here = await localBootstrap(db).catch(() => local);
+    if (!here.generation || !here.peer_instance
+        || !['verified', 'bootstrapping', 'verifying'].includes(here.state)) {
+      return summary({ state: here.state, detail: here.detail });
+    }
+    control = {
+      protocol: 2, generation: here.generation,
+      pcUid: ctx.role === 'pc' ? ctx.deviceUid : (here.peer_uid ?? ''),
+      pcInstance: ctx.role === 'pc' ? await ensureInstance(db) : here.peer_instance,
+      phoneUid: ctx.role === 'android' ? ctx.deviceUid : (here.peer_uid ?? ''),
+      phoneInstance: ctx.role === 'android' ? await ensureInstance(db) : here.peer_instance,
+      phoneState: here.state === 'verified' ? 'verified' : 'bootstrapping',
+      pairingCodeHash: '', pairingExpiresAt: '', recoveryHash: '', updatedAt: '',
+    };
   }
   if (!control) return summary({ state: 'unpaired', detail: 'no-control' });
 
@@ -680,8 +808,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     if (verifiedGen !== control.generation) {
       await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, peer_uid = ?, peer_instance = ? WHERE id = 1",
         control.generation, control.pcUid, control.pcInstance);
-      const progress = await downloadBootstrap(db, ctx.client, ctx.deviceUid);
-      if (progress.state !== 'verified') return summary({ state: progress.state, detail: progress.detail });
+      const progress = await contain('bootstrap-download', () => downloadBootstrap(db, ctx.client, ctx.deviceUid), null);
+      // Wedged/waiting reconcile snapshot never blocks steady drain/ack below.
+      if (progress && progress.state === 'verified') { /* verified: steady continues */ }
     }
   }
 
@@ -691,7 +820,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
   const myInstance = await ensureInstance(db);
   if (ctx.role === 'pc' && control.pcInstance !== myInstance) {
     const { writeControlEpoch } = await import('./protocol');
-    control = await writeControlEpoch(db, ctx.client, control, myInstance);
+    control = await contain('bootstrap-epoch', () => writeControlEpoch(db, ctx.client, control!, myInstance), control);
   }
   if (ctx.role === 'android' && control.phoneInstance !== myInstance) {
     await db.run("UPDATE sync_bootstrap SET state = 'fenced', detail = 'instance-rotated' WHERE id = 1");
@@ -700,9 +829,9 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
 
   if (ctx.role === 'pc') {
     if (control.phoneState === 'pairing') {
-      const outcome = await approvePairingIfAny(db, ctx.client);
+      const outcome = await contain('bootstrap-approve-pairing', () => approvePairingIfAny(db, ctx.client), 'none' as const);
       if (outcome === 'approved') {
-        const fresh = await readControl(ctx.client);
+        const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
         if (fresh) control = fresh;
       }
     }
@@ -718,15 +847,17 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         'SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending).catch(() => null))?.value ?? 0);
       let reopened = false;
       if (phoneWork > 0) {
-        control = { ...control, phoneState: 'verified' };
-        await writeControl(ctx.client, control);
-        await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
-        await setReconcileState(db, 'waiting');
-        await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
-        reopened = true;
+        reopened = await contain('reconcile-reopen', async () => {
+          control = { ...control!, phoneState: 'verified' };
+          await writeControl(ctx.client, control);
+          await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
+          await setReconcileState(db, 'waiting');
+          await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
+          return true;
+        }, false);
       }
-      if (await handleBootstrapRetryRequest(db, ctx.client)) {
-        const fresh = await readControl(ctx.client);
+      if (await contain('bootstrap-retry-request', () => handleBootstrapRetryRequest(db, ctx.client), false)) {
+        const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
         if (fresh) control = fresh;
       }
       // Reconcile must never overtake phone-origin steady-state work. Drain
@@ -741,7 +872,8 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         const ackRows: AckRow[] = [];
         let throughSeq = 0;
         for (;;) {
-          const one = await applyRemote(db, ctx, 'android', control.phoneInstance, control.generation, control.phoneUid);
+          const one = await contain('drain', () => applyRemote(db, ctx, 'android', control!.phoneInstance, control!.generation, control!.phoneUid), null);
+          if (!one) break;
           drained += one.read; ackRows.push(...one.ackRows);
           throughSeq = Math.max(throughSeq, one.throughSeq);
           const a = one.applied;
@@ -749,22 +881,27 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
           if (one.read === 0 || held) break;
         }
         if (drained > 0 || throughSeq > 0) {
-          await writeAck(ctx.client, 'pc', control.generation, control.phoneInstance, throughSeq, ackRows).catch(() => undefined);
+          await contain('ack', () => writeAck(ctx.client, 'pc', control!.generation, control!.phoneInstance, throughSeq, ackRows), undefined);
         }
       }
-      const manifest = await readManifest(ctx.client, control.generation);
-      if (!manifest) await publishBootstrap(db, ctx.client, control.generation, control.phoneInstance);
-      else await checkBootstrapAck(db, ctx.client);
-      await refreshPhoneProgress(db, ctx.client, control.generation);
-      const fresh = await readControl(ctx.client);
+      const manifest = await contain('bootstrap-manifest', () => readManifest(ctx.client, control!.generation), null);
+      if (!manifest) {
+        await contain('bootstrap-publish', () => publishBootstrap(db, ctx.client, control!.generation, control!.phoneInstance), null);
+      } else {
+        await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client), undefined);
+      }
+      await contain('bootstrap-progress', () => refreshPhoneProgress(db, ctx.client, control!.generation), undefined);
+      const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
       if (fresh) control = fresh;
       if (!reopened && reconciling && drained > 0 && !held) {
         const generation = control.generation + 1;
         control = { ...control, generation, phoneState: 'bootstrapping' };
-        await writeControl(ctx.client, control);
-        await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
-        await setReconcileState(db, 'running');
-        await publishBootstrap(db, ctx.client, generation, control.phoneInstance);
+        await contain('reconcile-republish', async () => {
+          await writeControl(ctx.client, control!);
+          await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
+          await setReconcileState(db, 'running');
+          await publishBootstrap(db, ctx.client, generation, control!.phoneInstance);
+        }, undefined);
       } else if (!reopened && reconciling && held) {
         await setReconcileState(db, 'waiting');
       } else if (!reopened && reconciling && drained === 0) {
@@ -777,11 +914,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         const peerPending = Number((await db.get<{ value: string }>(
           'SELECT value FROM settings WHERE key = ?', PEER_OWING_KEYS.pending).catch(() => null))?.value ?? 0);
         if (peerPending > 0 && control.phoneState === 'bootstrapping') {
-          control = { ...control, phoneState: 'verified' };
-          await writeControl(ctx.client, control);
-          await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
-          await setReconcileState(db, 'waiting');
-          await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
+          await contain('reconcile-reopen', async () => {
+            control = { ...control!, phoneState: 'verified' };
+            await writeControl(ctx.client, control);
+            await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = 'owing-reconcile' WHERE id = 1");
+            await setReconcileState(db, 'waiting');
+            await db.run("DELETE FROM settings WHERE key IN ('sync_owing_reconcile_at','sync_owing_reconcile_pair')").catch(() => undefined);
+          }, undefined);
         }
       }
     }
@@ -799,12 +938,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     if (repairedPc > 0) await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
   }
 
-  let sent = 0;
+  let sent = preSent;
   const budget = Date.now() + 15_000;
-  for (;;) {
-    const n = await publishPending(db, ctx, control.generation, 6000, failed);
+  for (; !steadyPublishDone;) {
+    const before = failed.length;
+    const n = await contain('publish', () => publishPending(db, ctx, control!.generation, 6000, failed), 0);
     sent += n;
-    if (n === 0 || Date.now() > budget) break;
+    if (n === 0 || failed.length > before || Date.now() > budget) break;
   }
 
   let read = 0;
@@ -823,12 +963,17 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       "SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
     const heldNow = Number((await db.get<{ n: number }>(
       'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
+    // Interval-gated REST drain: listener live = 10min safety net (push
+    // carries changes); listener dead = this work-triggered tick drains.
+    // Frequency is bounded by the coalescing scheduler, idle gate and
+    // failure backoff — not by delaying catch-up inside the exchange.
     const drainDue = !ctx.listenerLive || peerPendingNow > 0 || heldNow > 0 || Date.now() - lastDrainAt > 600_000;
     if (drainDue) {
       await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_rest_drain_at', ?)
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
       for (;;) {
-        const one = await applyRemote(db, ctx, peer, peerInstance, control.generation, peerUid);
+        const one = await contain('drain', () => applyRemote(db, ctx, peer, peerInstance, control!.generation, peerUid), null);
+        if (!one) break;
         read += one.read;
         ackRows.push(...one.ackRows);
         throughSeq = Math.max(throughSeq, one.throughSeq);
@@ -838,6 +983,10 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
         }
         if (one.read === 0 || Date.now() > budget) break;
       }
+    }
+    if (drainDue) {
+      await db.run(`INSERT INTO settings (key, value) VALUES ('sync_last_rest_drain_read', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(read)).catch(() => undefined);
     }
     const heldAfter = Number((await db.get<{ n: number }>(
       'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
@@ -875,10 +1024,16 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
     }
     ackedPeer = ackRows.length;
-    if (read > 0 || ackRows.length || outbox.throughSeq > 0) {
-      const acked = await writeAck(ctx.client, ctx.role, control.generation, peerInstance, throughSeq, ackRows)
-        .then(() => true).catch(() => false);
+    if (ctx.role === 'android' && control.phoneState === 'bootstrapping' && (ackRows.length || throughSeq > 0)) {
+      // Rules refuse phone ack writes while bootstrapping (no snapshot ack
+      // yet): queue in the outbox for the verified tick instead of a 403
+      // failure on every drain.
+      await queueAckOutbox(db, peer, throughSeq, ackRows).catch(() => undefined);
+      ackedPeer = 0;
+    } else if (read > 0 || ackRows.length || outbox.throughSeq > 0) {
+      const acked = await contain('ack', () => writeAck(ctx.client, ctx.role, control!.generation, peerInstance, throughSeq, ackRows).then(() => true), false);
       if (acked) await clearAckOutbox(db, peer, outbox.throughSeq);
+      else ackedPeer = 0;
     }
   }
 
@@ -901,8 +1056,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       presence = await refreshPeerPresence(db, ctx.client, ctx.role, control.phoneInstance, Date.now(), true)
         .catch(() => presence);
     }
-    await maybeReconcileOwing(db, ctx.client, control, presence?.peerOnline ?? null)
-      .catch(async () => { await setReconcileState(db, 'error').catch(() => undefined); return false; });
+    await contain('reconcile-owing', () => maybeReconcileOwing(db, ctx.client, control!, presence?.peerOnline ?? null), false);
     await recordHeartbeat(db, ctx.client, ctx.role).catch(() => undefined);
   }
 
@@ -915,7 +1069,7 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     await recordLastExchange(db).catch(() => undefined);
   }
   return {
-    sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed,
+    sent, received, acknowledged: ackAdvanced + ackedPeer, applied, read, failed, errors,
     state: after.state, detail: after.detail,
   };
 }
