@@ -22,6 +22,7 @@ import { useReport } from '../hooks/useReport';
 import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
 import { saveReportPdf } from '../lib/reportPdf';
 import { isAndroidApp } from '@/lib/isAndroid';
+import { FeatureLockedBanner, LockedFeature, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -53,7 +54,10 @@ export function ReportsPage() {
   const to = isDay(params.get('to')) ? params.get('to') : null;
   const set = (changes: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(changes)) (v ? n.set(k, v) : n.delete(k)); return n; }, { replace: true });
 
-  const q = useReport(period, from, to);
+  const reportsLocked = useFeatureLocked('reports');
+  const exportLocked = useFeatureLocked('export');
+  const whatsappLocked = useFeatureLocked('whatsapp');
+  const q = useReport(period, from, to, !reportsLocked);
   const s = q.data;
   const customIncomplete = period === 'custom' && (!from || !to || to < from);
   const settings = useSettings();
@@ -70,7 +74,7 @@ export function ReportsPage() {
     finally { setExporting(false); }
   };
 
-  const view: View = params.get('view') === 'forecast' ? 'forecast' : 'report';
+  const view: View = !reportsLocked && params.get('view') === 'forecast' ? 'forecast' : 'report';
   const setView = (v: View) => set({ view: v === 'forecast' ? 'forecast' : null });
   if (view === 'forecast') {
     return (
@@ -83,17 +87,19 @@ export function ReportsPage() {
   }
 
   return (
+    <LockedFeature locked={reportsLocked}>
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">التقارير</h1>
         <div className="flex flex-wrap gap-2 print:hidden">
-          <Button disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : isAndroidApp()?'حفظ PDF في الملفات':'تصدير PDF'}</Button>
-          <Button variant="outline" disabled={!s || q.isFetching || customIncomplete} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
-          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>)}
-          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => { if (isAndroidApp()) { void exportPdf(); } else window.print(); }}><Printer size={16} />طباعة</Button>)}
+          <Button disabled={!s || exporting || q.isFetching || customIncomplete || exportLocked} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : isAndroidApp()?'حفظ PDF في الملفات':'تصدير PDF'}</Button>
+          <Button variant="outline" disabled={!s || q.isFetching || customIncomplete || whatsappLocked || exportLocked} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exportLocked} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>)}
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exporting || q.isFetching || customIncomplete || exportLocked} onClick={() => { if (isAndroidApp()) { void exportPdf(); } else window.print(); }}><Printer size={16} />طباعة</Button>)}
         </div>
       </div>
 
+      {(exportLocked || whatsappLocked) && <div className="flex justify-center"><FeatureLockedBanner /></div>}
       {PERSONAL_ANDROID&&!shop.name.trim()&&<p role="alert" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">اكتب اسم محلك في <Link to="/settings" className="underline">الإعدادات</Link> أولًا ليظهر على التقرير</p>}
       <div className="print:hidden"><ViewSwitch view={view} onChange={setView} /></div>
 
@@ -184,5 +190,6 @@ export function ReportsPage() {
         )}
       {s && <SendReportDialog open={sending} onOpenChange={setSending} report={s} shop={shop} />}
     </div>
+    </LockedFeature>
   );
 }

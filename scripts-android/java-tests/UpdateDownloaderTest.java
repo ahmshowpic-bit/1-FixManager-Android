@@ -86,6 +86,11 @@ public class UpdateDownloaderTest {
   // 7 wrong size manifest
   out.delete(); part.delete();
   try { UpdateDownloader.run(url, part, out, sha, data.length + 5, 2, 10, 3000, 3000, p, nc); ck("size mismatch rejected", false); } catch (UpdateDownloader.Fail f) { ck("size mismatch rejected (" + f.code + ")", !out.exists()); }
+  // 8 tampered update: same size, one byte flipped in the served file -> HASH rejection, nothing kept
+  out.delete(); part.delete(); data[12345] ^= 0xFF;
+  try { UpdateDownloader.run(url, part, out, sha, data.length, 6, 50, 3000, 3000, p, nc); ck("tampered update rejected", false); }
+  catch (UpdateDownloader.Fail f) { ck("tampered update rejected (HASH), part and out removed", f.code.equals("HASH") && !part.exists() && !out.exists()); }
+  data[12345] ^= 0xFF;
   s.stop(0);
   System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED"); System.exit(fails);
  }

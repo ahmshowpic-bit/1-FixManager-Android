@@ -8,6 +8,7 @@ const base = (side: LedgerSide) => (side === 'capital' ? '/treasury/capital' : '
 
 export const treasuryApi = {
   summary: async () => (await request<TreasurySummary>({ method: 'GET', url: '/treasury/summary' })).data,
+  profitEarned: async (from: string, to: string) => (await request<{ earned: number }>({ method: 'GET', url: '/treasury/profits/earned', params: { from, to } })).data.earned,
   async ledger(side: LedgerSide, q: LedgerQuery) {
     const r = await request<Array<CapitalEntry | ProfitEntry>>({ method: 'GET', url: `${base(side)}/transactions`, params: q });
     return { rows: r.data, total: r.meta.total ?? 0 };

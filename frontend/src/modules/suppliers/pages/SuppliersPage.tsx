@@ -18,6 +18,7 @@ import { PaymentDialog } from '../components/PaymentDialog';
 import { StatementDialog } from '../components/StatementDialog';
 import { SupplierFormDialog } from '../components/SupplierFormDialog';
 import { useSupplierList, useSupplierSummary } from '../hooks/useSuppliers';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-3 align-middle';
@@ -45,8 +46,9 @@ export function SuppliersPage() {
   const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
-  const summary = useSupplierSummary();
-  const list = useSupplierList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}) });
+  const suppliersLocked = useFeatureLocked('suppliers');
+  const summary = useSupplierSummary(!suppliersLocked);
+  const list = useSupplierList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}) }, !suppliersLocked);
   // الأكبر مبلغًا (المتبقي) في الأعلى، ثم الأقل؛ وعند التساوي الأكبر مشتريات ثم الاسم
   const rows = useMemo(
     () => [...(list.data ?? [])].sort((a, b) => b.outstanding - a.outstanding || b.totalPurchases - a.totalPurchases || a.name.localeCompare(b.name, 'ar')),
@@ -60,6 +62,7 @@ export function SuppliersPage() {
   // the dialogs hold a snapshot of the row: refresh it from the list after a write so the debt shown is current
   const fresh = (r: SupplierRow | null) => (r ? rows.find((x) => x.id === r.id) ?? r : null);
 
+  if (suppliersLocked) return <LockedSection title="الموردين" hint="فواتير الشراء ودفعات الموردين وكشوف حساباتهم." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

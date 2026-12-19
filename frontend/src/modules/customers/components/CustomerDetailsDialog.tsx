@@ -11,6 +11,7 @@ import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { canRepeatFor } from '@/modules/devices/lib/sameCustomer';
 import { useCustomerRepairs } from '../hooks/useCustomers';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 // the header stays pinned while the repairs scroll underneath it
 const th = 'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-background px-3 py-2 text-start text-xs font-bold text-muted';
@@ -18,7 +19,8 @@ const th = 'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-backgr
 /** The customer's file: contact data, money, and every repair (click one to open it in the repairs page). */
 export function CustomerDetailsDialog({ customer, onClose, onEdit, onNewDevice }: { customer: CustomerRow | null; onClose: () => void; onEdit: (c: CustomerRow) => void; onNewDevice: (c: CustomerRow) => void }) {
   const navigate = useNavigate();
-  const repairs = useCustomerRepairs(customer?.id ?? null);
+  const repairsLocked = useFeatureLocked('repairs');
+  const repairs = useCustomerRepairs(customer?.id ?? null, !repairsLocked);
   const rows = repairs.data?.rows ?? [];
 
   return (
@@ -41,7 +43,8 @@ export function CustomerDetailsDialog({ customer, onClose, onEdit, onNewDevice }
           {customer.notes && <p className="rounded-lg bg-background p-3 text-sm text-muted">{customer.notes}</p>}
 
           <h3 className="font-bold">عمليات الصيانة ({customer.repairsCount})</h3>
-          {repairs.isPending ? <p className="p-6 text-center text-muted">جارٍ التحميل…</p>
+          {repairsLocked ? <div className="flex justify-center p-4"><FeatureLockedBanner /></div>
+            : repairs.isPending ? <p className="p-6 text-center text-muted">جارٍ التحميل…</p>
             : repairs.isError ? <p role="alert" className="p-6 text-center text-danger">{repairs.error.message}</p>
             : rows.length === 0 ? <p className="p-6 text-center text-muted">لا توجد عمليات صيانة لهذا العميل</p>
             : (

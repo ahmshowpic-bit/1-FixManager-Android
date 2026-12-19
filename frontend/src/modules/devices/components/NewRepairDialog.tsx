@@ -73,7 +73,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
   const debouncedDigits = useDebounced(digits, 250);
   const lookup = useQuery({
     queryKey: ['customers', 'phone-lookup', debouncedDigits],
-    queryFn: () => customersApi.list({ q: debouncedDigits, pageSize: 10 }),
+    queryFn: () => customersApi.search(debouncedDigits),
     enabled: open && debouncedDigits.length >= MIN_LOOKUP_DIGITS,
   });
   // only a customer whose WHOLE number equals the typed one counts (a partial number must never link anybody)

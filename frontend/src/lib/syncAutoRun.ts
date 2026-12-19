@@ -4,6 +4,7 @@ import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreCon
 import { restoreQueueSession } from './firebaseAuth';
 import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
 import { shouldShowSyncNotification } from './syncActivity';
+import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 
 /**
  * The one moment the phone talks to the computer: when the app opens. He chose that, so there is no button and no run
@@ -27,16 +28,19 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   if (ran) return Promise.resolve(last);
   ran = true;
   inFlight = (async (): Promise<SyncRunResult | null> => {
+    if (!(await featureEntitledNow('sync', true))) return null; // locked: no session restore, no watch, no run
     // the session comes back before anything asks for it: no tap from him after a restart
     const cfg = loadFirestoreConfig();
     if (cfg) await restoreQueueSession(cfg).catch(() => null);
     watchWithTheApp();
     return null;
-  })().then(() => syncApi
-    .run()
+  })().then(async (early) => {
+    if (early === null && !(await featureEntitledNow('sync', true))) return null;
+    return syncApi.run()
     .then((r) => { last = r; lastError = null; return r; }) // lastAt is never an attempt: card reads persisted lastExchangeAt
-    .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
-    .finally(() => { inFlight = null; }));
+      .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
+      .finally(() => { inFlight = null; });
+  });
   return inFlight;
 }
 
@@ -75,6 +79,7 @@ export function watchWithTheApp(): void {
 
 async function updateBackgroundService(): Promise<void> {
   if (document.visibilityState !== 'hidden') { await hideSyncNotification(); return; }
+  if (!(await featureEntitledNow('sync', true))) { await hideSyncNotification(); return; }
   try {
     const status = await syncApi.status();
     if (!shouldShowSyncNotification(status, document.visibilityState)) {

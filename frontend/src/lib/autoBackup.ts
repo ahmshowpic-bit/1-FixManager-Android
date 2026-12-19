@@ -8,6 +8,7 @@ import { loadNudge, saveNudge, shouldRunDailyDriveBackup } from './driveNudge';
 import { syncApi } from '@/api/sync';
 import { backupDayOf, decideDailyBackup, emptyBackupCoordination } from '../../../shared/backupCoordination';
 import { SecretStore } from './secretStore';
+import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 
 /**
  * Daily automatic Drive backup, only when data changed. It runs while the app is open OR in the background (not killed):
@@ -69,6 +70,7 @@ let running = false;
 /** Called from the timer, from resume and from going to the background. Never throws. */
 export async function maybeAutoBackup(onDone: () => void = () => undefined): Promise<void> {
   if (running || driveJobBusy()) return;
+  if (!(await featureEntitledNow('backup'))) return; // locked: no copy, no PIN prompt, no sync backup claim
   running = true;
   try {
     // Daily Drive backup is on by default once Drive is linked: linking is the consent, and there is
@@ -149,6 +151,7 @@ let localRunning = false;
 /** Never throws. Says nothing to him: the card states the rule, and a failure simply retries on the backoff. */
 export async function maybeLocalCopy(now = Date.now()): Promise<LocalCopyOutcome | 'busy'> {
   if (localRunning) return 'busy';
+  if (!(await featureEntitledNow('backup'))) return 'not-due';
   if (await bootstrapPending()) return 'not-due';   // seed/half-arrived data must not replace the previous copy
   localRunning = true;
   try {

@@ -22,7 +22,9 @@ import { bootstrapGuardAsync, resetBootstrapAfterRestore } from '../../../backen
 import { isStartupPath } from '../../../backend/src/bridge/startupPaths';
 import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/src/core/license/licenseService.web';
 import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
-import type { ADb } from '../../../backend/src/core/database/adb';
+import { txFor, type ADb } from '../../../backend/src/core/database/adb';
+import { MARKER_KEYS } from '../../../backend/src/core/license/license';
+import { forgetDeviceToken } from '../../../backend/src/core/sync/deviceAuth';
 import { AndroidBackupService } from './backupAndroid';
 import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/database/idRange';
 import { PREFIX_ANDROID } from '../../../shared/deviceCode';
@@ -150,7 +152,8 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
     const d = await container.services.reports.dashboard(new Date(), month);
     return { profit: d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
   };
-  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }, compareMoney) as never);
+  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }, compareMoney,
+    () => (licenseService as unknown as AsyncLicenseService).entitled('sync')) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);
@@ -234,25 +237,51 @@ export async function handleApiUpload(path: string, bytes: Uint8Array, headers: 
   return handleApi('POST', path, { fileBase64: btoa(bin) }, headers);
 }
 
-/** License state lives in the (encrypted) settings table: survives restarts, rides along with backups. */
+/** License state lives in the (encrypted) settings table: survives restarts, rides along with backups.
+ *  The last-use marker is sealed in three slots (legacy plain value + two checksummed JSON slots);
+ *  all three are written in one transaction so an interrupted write cannot split them. */
 const LICENSE_KEY = 'license_text';
-const LAST_SEEN_KEY = 'license_last_seen_ms';
 
 function licenseStorage(db: ADb): AsyncLicenseStorage {
+  const get = async (key: string): Promise<string | null> =>
+    ((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value) ?? null;
+  const put = async (key: string, value: string): Promise<void> => {
+    await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      key, value, new Date().toISOString());
+  };
   return {
-    readLicense: async () => ((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LICENSE_KEY))?.value) ?? null,
-    writeLicense: async (text) => {
-      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LICENSE_KEY, text, new Date().toISOString());
+    readLicense: () => get(LICENSE_KEY),
+    writeLicense: (text) => put(LICENSE_KEY, text),
+    readMarkers: async () => ({
+      legacy: await get(MARKER_KEYS.legacy),
+      a: await get(MARKER_KEYS.a),
+      b: await get(MARKER_KEYS.b),
+    }),
+    // Fail-closed wipe on tamper: licence + sync session identity only. Shop data, the sealed
+    // markers (evidence), the app PIN and backup settings are deliberately left untouched, so
+    // the owner keeps view-only access and can take a backup, then re-activate and re-pair.
+    wipeLicenceAndSession: async () => {
+      await txFor(db).run(async () => {
+        await db.run(`DELETE FROM settings WHERE key IN (
+          'license_text', 'sync_shop_id', 'sync_device_uid', 'sync_device_refresh',
+          'sync_pairing_code', 'sync_pairing_expires', 'sync_pairing_attempts',
+          'sync_bootstrap_chunks_total', 'sync_recovery_once')`);
+        await db.run(`UPDATE sync_bootstrap
+                      SET state = 'unpaired', generation = 0, shop_id = NULL, device_uid = NULL,
+                          peer_uid = NULL, peer_instance = NULL, cutoff_seq = NULL,
+                          manifest_digest = NULL, detail = 'tamper-lock',
+                          at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                      WHERE id = 1`).catch(() => undefined);
+      });
+      forgetDeviceToken();
     },
-    readLastSeen: async () => {
-      const v = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LAST_SEEN_KEY))?.value;
-      const n = v ? Number(v) : NaN;
-      return Number.isFinite(n) ? n : null;
-    },
-    writeLastSeen: async (ms) => {
-      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LAST_SEEN_KEY, String(ms), new Date().toISOString());
+    writeMarkers: async (values) => {
+      await txFor(db).run(async () => {
+        await put(MARKER_KEYS.legacy, values.legacy);
+        await put(MARKER_KEYS.a, values.a);
+        await put(MARKER_KEYS.b, values.b);
+      });
     },
   };
 }

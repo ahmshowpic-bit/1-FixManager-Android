@@ -22,8 +22,8 @@ export const useItemCards = (q: Omit<ItemListQuery, 'page' | 'pageSize'>, enable
     queryFn: ({ pageParam }) => inventoryApi.list({ ...q, page: pageParam, pageSize: 10 }),
     getNextPageParam: (last) => last.rows.length > 0 && last.page * last.pageSize < last.total ? last.page + 1 : undefined,
   });
-export const useStockStats = () => useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats });
-export const useStockAlerts = () => useQuery({ queryKey: invKeys.alerts, queryFn: inventoryApi.alerts });
+export const useStockStats = (enabled = true) => useQuery({ enabled, queryKey: invKeys.stats, queryFn: inventoryApi.stats });
+export const useStockAlerts = (enabled = true) => useQuery({ enabled, queryKey: invKeys.alerts, queryFn: inventoryApi.alerts });
 export const useBrands = () => useQuery({ queryKey: invKeys.brands, queryFn: inventoryApi.brands, staleTime: 60_000 });
 export const useCategories = () => useQuery({ queryKey: invKeys.categories, queryFn: inventoryApi.categories });
 export const useMovements = (id: number | null, page: number) =>

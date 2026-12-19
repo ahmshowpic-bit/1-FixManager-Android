@@ -9,9 +9,11 @@ import { MoneyActionDialog, type MoneyAction } from '../components/MoneyActionDi
 import { ShopCapitalDialog } from '../components/ShopCapitalDialog';
 import { useTreasurySummary } from '../hooks/useTreasury';
 import { capitalOverview } from '../lib/capitalOverview';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 export function CapitalPage() {
-  const sum = useTreasurySummary();
+  const treasuryLocked = useFeatureLocked('treasury');
+  const sum = useTreasurySummary(!treasuryLocked);
   const [action, setAction] = useState<MoneyAction | null>(null);
   const [prefill, setPrefill] = useState<number | null>(null);
   const [setting, setSetting] = useState(false);
@@ -20,6 +22,7 @@ export function CapitalPage() {
   const dash = useDashboard().data;
   const ov = c && dash ? capitalOverview(c.balance, dash.stock.inventoryValue, dash.suppliers.outstanding) : null;
 
+  if (treasuryLocked) return <LockedSection title="الدرج" hint="رصيد الدرج وحركته وإيداعاته وسحوباته." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

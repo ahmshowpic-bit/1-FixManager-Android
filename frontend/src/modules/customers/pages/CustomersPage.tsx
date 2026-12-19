@@ -19,6 +19,7 @@ import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
 import { useCustomerList, useCustomerSummary, useCustomerWrite } from '../hooks/useCustomers';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const PAGE_SIZE = 24;      // divides evenly into 2 and 3 columns
 
@@ -46,9 +47,10 @@ export function CustomersPage() {
   const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
+  const customersLocked = useFeatureLocked('customers');
   const pinMut = useCustomerWrite((v: { id: number; pinned: boolean }) => customersApi.pin(v.id, v.pinned), (r) => toast.success(r.pinnedAt ? `تم تثبيت ${r.name}` : `تم إلغاء تثبيت ${r.name}`));
-  const summary = useCustomerSummary();
-  const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE });
+  const summary = useCustomerSummary(!customersLocked);
+  const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE }, !customersLocked);
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -62,6 +64,7 @@ export function CustomersPage() {
     : [{ title: '', pinned: false, rows }];
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
 
+  if (customersLocked) return <LockedSection title="العملاء" hint="بيانات عملائك وأرصدتهم وعملياتهم في مكان واحد." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

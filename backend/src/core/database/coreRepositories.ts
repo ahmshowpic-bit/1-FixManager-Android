@@ -33,9 +33,9 @@ export class SettingsRepository extends ABaseRepository {
     await this.requireTx('settings.setMany');
     for (const [k, v] of Object.entries(values)) await this.set(k, v);
   }
-  /** Everything except secrets (pin_*), safe to send to the UI. The shop's details come from their synced row. */
+  /** Everything except secrets (pin_*) and activation state (license_*), safe to send to the UI. The shop's details come from their synced row. */
   async allPublic(): Promise<Record<string, string>> {
-    const rows = (await this.db.all(`SELECT key, value FROM settings WHERE key NOT LIKE 'pin\\_%' ESCAPE '\\'`)) as Array<{ key: string; value: string }>;
+    const rows = (await this.db.all(`SELECT key, value FROM settings WHERE key NOT LIKE 'pin\\_%' ESCAPE '\\' AND key NOT LIKE 'license\\_%' ESCAPE '\\'`)) as Array<{ key: string; value: string }>;
     const out = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     const profile = (await this.db.get('SELECT name, phone, address FROM shop_profile WHERE id = 1')) as { name: string; phone: string; address: string } | undefined;
     if (profile) for (const [key, col] of Object.entries(PROFILE_COLUMNS)) out[key] = profile[col];

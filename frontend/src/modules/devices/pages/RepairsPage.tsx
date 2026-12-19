@@ -16,6 +16,7 @@ import { RepairsBoard } from '../components/RepairsBoard';
 import { OwingFilter } from '../components/OwingFilter';
 import { useDebounced } from '../hooks/useDebounced';
 import { parseHighlight } from '../lib/highlight';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** Filters and the open repair live in the URL (?q=&status=&owing=1&quick=1&open=), so Back works and a state can be bookmarked. */
 export function RepairsPage() {
@@ -26,6 +27,7 @@ export function RepairsPage() {
   const q = params.get('q') ?? '';
   const open = Number(params.get('open')) || null;
   const { openQuick, openNew, openFind } = useQuickActions();
+  const repairsLocked = useFeatureLocked('repairs');
   const searchRef = useRef<HTMLInputElement>(null);
 
   const patch = (changes: Record<string, string | null>) =>
@@ -49,6 +51,7 @@ export function RepairsPage() {
   useHotkey(KEYS.search, focusSearch);
   useHotkey(KEYS.searchAlt, focusSearch);
 
+  if (repairsLocked) return <LockedSection title="الصيانة" hint="استلام الأجهزة ومتابعة حالاتها وتحصيل حساباتها." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

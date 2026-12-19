@@ -4,7 +4,7 @@ export const EXPIRY_WARNING_DAYS = 7;
 
 /** Final week before expiry: a renewal warning, shown at the top of the page like the other license notices. */
 export function licenseExpiringSoon(s: LicenseStatus | undefined): boolean {
-  return !!s && s.state === 'active' && s.daysLeft !== null && s.daysLeft <= EXPIRY_WARNING_DAYS;
+  return !!s && s.state === 'active' && s.plan !== 'lifetime' && s.daysLeft !== null && s.daysLeft <= EXPIRY_WARNING_DAYS;
 }
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const arNum = (n: number) => String(n).replace(/\d/g, (d) => AR_DIGITS.charAt(Number(d)));

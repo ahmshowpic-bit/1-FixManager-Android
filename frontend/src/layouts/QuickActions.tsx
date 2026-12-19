@@ -9,6 +9,7 @@ import { ItemFormDialog } from '@/modules/inventory/components/ItemFormDialog';
 import { QuickRepairDialog } from '@/modules/devices/components/QuickRepairDialog';
 import { FindDeviceDialog } from '@/modules/devices/components/FindDeviceDialog';
 import { DeviceReceivedDialog } from '@/modules/devices/components/DeviceReceivedDialog';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 interface QuickActions { openQuick: () => void; openNew: () => void; openNewFor: (customer: CustomerBrief) => void; openNewItem: () => void; openNewCustomer: () => void; openFind: () => void }
 const Ctx = createContext<QuickActions>({ openQuick: () => undefined, openNew: () => undefined, openNewFor: () => undefined, openNewItem: () => undefined, openNewCustomer: () => undefined, openFind: () => undefined });
@@ -31,12 +32,15 @@ export function QuickActionsProvider({ children }: { children: ReactNode }) {
   const [findOpen, setFindOpen] = useState(false);
   /** A device was just received: show its number, then back to the repairs list (details do not open by themselves). */
   const [received, setReceived] = useState<{ id: number; code: string } | null>(null);
-  const openQuick = () => setQuickOpen(true);
-  const openNew = () => { setNewFor(null); setNewOpen(true); };
-  const openNewFor = (customer: CustomerBrief) => { setNewFor(customer); setNewOpen(true); };
-  const openNewItem = () => setItemOpen(true);
-  const openNewCustomer = () => setCustomerOpen(true);
-  const openFind = () => setFindOpen(true);
+  const repairsLocked = useFeatureLocked('repairs');
+  const inventoryLocked = useFeatureLocked('inventory');
+  const customersLocked = useFeatureLocked('customers');
+  const openQuick = () => (repairsLocked ? navigate('/repairs') : setQuickOpen(true));
+  const openNew = () => { if (repairsLocked) { navigate('/repairs'); return; } setNewFor(null); setNewOpen(true); };
+  const openNewFor = (customer: CustomerBrief) => { if (repairsLocked) { navigate('/repairs'); return; } setNewFor(customer); setNewOpen(true); };
+  const openNewItem = () => (inventoryLocked ? navigate('/inventory') : setItemOpen(true));
+  const openNewCustomer = () => (customersLocked ? navigate('/customers') : setCustomerOpen(true));
+  const openFind = () => (repairsLocked ? navigate('/repairs') : setFindOpen(true));
   useHotkey(KEYS.quick, openQuick);
   useHotkey(KEYS.newRepair, openNew);
   useHotkey(KEYS.newItem, openNewItem);

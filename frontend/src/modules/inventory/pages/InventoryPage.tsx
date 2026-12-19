@@ -19,6 +19,7 @@ import { MovementsDialog } from '../components/MovementsDialog';
 import { StockActionDialog, type StockMode } from '../components/StockActionDialog';
 import { StockSummary } from '../components/StockSummary';
 import { useCategories, useItemCards, useItemList } from '../hooks/useInventory';
+import { LockedFeature, LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const PAGE_SIZE = 25;
 const ANDROID = import.meta.env.VITE_ANDROID_PERSONAL === 'true';
@@ -39,6 +40,9 @@ export function InventoryPage() {
   const [deleting, setDeleting] = useState<InventoryItem | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
   const [shortagesOpen, setShortagesOpen] = useState(false);
+  const shortagesLocked = useFeatureLocked('shortages');
+  const inventoryLocked = useFeatureLocked('inventory');
+  const shortagesFilterLocked = shortagesLocked && (status === 'low' || status === 'out');
 
   const patch = (changes: Record<string, string | null>, resetPage = true) =>
     setParams((p) => {
@@ -54,8 +58,8 @@ export function InventoryPage() {
 
   const cats = useCategories();
   const filters = { ...(q ? { q } : {}), ...(categoryId ? { categoryId } : {}), ...(status ? { status } : {}) };
-  const paged = useItemList({ ...filters, page, pageSize: PAGE_SIZE }, !ANDROID);
-  const cards = useItemCards(filters, ANDROID);
+  const paged = useItemList({ ...filters, page, pageSize: PAGE_SIZE }, !ANDROID && !inventoryLocked && !shortagesFilterLocked);
+  const cards = useItemCards(filters, ANDROID && !inventoryLocked && !shortagesFilterLocked);
   const list = ANDROID ? cards : paged;
   const rows = ANDROID ? cards.data?.pages.flatMap(p => p.rows) ?? [] : paged.data?.rows ?? [];
   const total = ANDROID ? cards.data?.pages[0]?.total ?? 0 : paged.data?.total ?? 0;
@@ -63,6 +67,22 @@ export function InventoryPage() {
   const filtered = !!(q || categoryId || status);
   const searching = text.trim().length > 0;
 
+  // Inventory and shortages are independent: either one alone still opens its part.
+  if (inventoryLocked && shortagesLocked) return <LockedSection title="المخزون" hint="أصنافك وكمياتها وقيمتها ونواقصها." />;
+  if (inventoryLocked) return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-extrabold">المخزون</h1>
+      <LockedFeature locked>
+        <Card className="space-y-2 p-4" aria-label="المخزون">
+          <h2 className="text-base font-bold">المخزون</h2>
+          <p className="text-sm text-muted">أصنافك وكمياتها وقيمتها في مكان واحد.</p>
+          <div className="space-y-1.5" aria-hidden="true"><div className="h-3 w-2/3 rounded bg-muted/20" /><div className="h-3 w-1/2 rounded bg-muted/20" /></div>
+        </Card>
+      </LockedFeature>
+      <Button variant="outline" onClick={() => setShortagesOpen(true)}><MessageCircle size={18} />تقرير النواقص</Button>
+      <SendShortagesDialog open={shortagesOpen} onOpenChange={setShortagesOpen} />
+    </div>
+  );
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-extrabold">المخزون</h1>
@@ -91,7 +111,9 @@ export function InventoryPage() {
           {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
         </div>}
 
-        {list.isError && rows.length === 0 ? (
+        {shortagesFilterLocked ? (
+          <div className="p-4"><LockedFeature locked><Card className="space-y-2 p-4" aria-label="تقرير النواقص"><h2 className="text-base font-bold">النواقص</h2><p className="text-sm text-muted">الأصناف النافدة والمنخفضة مجمّعة حسب التصنيف.</p></Card></LockedFeature></div>
+        ) : list.isError && rows.length === 0 ? (
           <ErrorState title="تعذّر تحميل المخزون." error={list.error} onRetry={() => void list.refetch()} />
         ) : list.isPending ? (
           <PageLoader />
@@ -128,7 +150,20 @@ export function InventoryPage() {
       <StockActionDialog mode={stock?.mode ?? null} item={stock?.item ?? null} onClose={() => setStock(null)} />
       <MovementsDialog item={history} onClose={() => setHistory(null)} />
       <DeleteItemDialog item={deleting} onClose={() => setDeleting(null)} />
-      <SendShortagesDialog open={shortagesOpen} onOpenChange={setShortagesOpen} />
+      {shortagesLocked && shortagesOpen && (
+        <LockedFeature locked>
+          <Card className="space-y-2 p-4" aria-label="تقرير النواقص">
+            <h2 className="text-base font-bold">تقرير النواقص</h2>
+            <p className="text-sm text-muted">الأصناف النافدة والمنخفضة مجمّعة حسب التصنيف، جاهزة للإرسال والمشاركة.</p>
+            <div className="space-y-1.5" aria-hidden="true">
+              <div className="h-3 w-2/3 rounded bg-muted/20" />
+              <div className="h-3 w-1/2 rounded bg-muted/20" />
+              <div className="h-3 w-3/5 rounded bg-muted/20" />
+            </div>
+          </Card>
+        </LockedFeature>
+      )}
+      {!shortagesLocked && <SendShortagesDialog open={shortagesOpen} onOpenChange={setShortagesOpen} />}
       <CategoriesDialog open={catsOpen} onOpenChange={setCatsOpen} />
     </div>
   );

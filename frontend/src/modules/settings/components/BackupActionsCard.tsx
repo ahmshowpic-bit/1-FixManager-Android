@@ -13,6 +13,7 @@ import { runPending } from '@/lib/pendingAction';
 import { DriveBackup, readDownloaded, type DriveFile } from '@/lib/driveBackup';
 import { startDriveBackup } from '@/lib/driveJob';
 import { formatDateTime } from '@/lib/dates';
+import { LockedFeature, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /**
  * Two buttons, nothing else.
@@ -24,6 +25,7 @@ import { formatDateTime } from '@/lib/dates';
  * asks for if the data ever has to be restored without him opening this card.
  */
 export function BackupActionsCard() {
+  const backupLocked = useFeatureLocked('backup');
   const [busy, setBusy] = useState<'backup' | 'restore' | 'drive' | null>(null);
   const [asking, setAsking] = useState<'backup' | 'restore' | 'drive-restore' | null>(null);
   /** Drive linked on this phone: then the daily copy runs by itself, and a manual one is one press. */
@@ -156,6 +158,7 @@ export function BackupActionsCard() {
   };
 
   return (
+    <LockedFeature locked={backupLocked}>
     <Card className="p-4">
       <h2 className="text-lg font-bold">النسخة الاحتياطية</h2>
       <p className="mt-1 text-xs leading-6 text-muted">
@@ -222,5 +225,6 @@ export function BackupActionsCard() {
         </div>
       ) : null}
     </Card>
+    </LockedFeature>
   );
 }

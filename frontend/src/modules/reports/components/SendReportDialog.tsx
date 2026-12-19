@@ -12,6 +12,8 @@ import { DialogShell } from '@/components/ui/dialog';
 import { Field, Input } from '@/components/ui/input';
 import { waNumber } from '@/lib/whatsapp';
 import { buildReportHtml, reportFileName, reportWhatsAppText, type ReportShop } from '../lib/reportHtml';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
+import { requireFeature } from '@/modules/license/lib/entitlement';
 
 const PHONE_KEY = 'ms.reportWhatsAppPhone';
 const remembered = (): string => { try { return window.localStorage.getItem(PHONE_KEY) ?? ''; } catch { return ''; } };
@@ -25,6 +27,7 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
   const [phone, setPhone] = useState(remembered);
   const [busy, setBusy] = useState(false);
   const [showError, setShowError] = useState(false);
+  const sendLocked = useFeatureLocked('whatsapp') || useFeatureLocked('export');
   const typed = phone.trim() !== '';
   const number = waNumber(phone);
   const invalid = typed && number === null;
@@ -36,6 +39,7 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
     if (!window.shopShell && !isAndroidApp()) { toast.error('المشاركة غير متاحة في وضع التشغيل الحالي'); return; }
     setBusy(true);
     try {
+      await requireFeature('whatsapp'); await requireFeature('export');
       if (isAndroidApp()) {
         toast('ستفتح قائمة المشاركة. اختر واتساب ثم المحادثة المطلوبة.', { duration: 6000 });
         await outputPerformancePdf(report,shop,'share');
@@ -57,10 +61,11 @@ export function SendReportDialog({ open, onOpenChange, report, shop }: { open: b
       title={<span className="flex items-center gap-2"><MessageCircle size={18} aria-hidden="true" />إرسال التقرير على واتساب</span>}
       description={isAndroidApp() ? "هيتجهّز ملف PDF وتفتح قائمة المشاركة لاختيار التطبيق والمحادثة" : "هيتجهّز ملف PDF ويتفتح واتساب والرسالة مكتوبة"}
       footer={<>
-        <Button onClick={() => void send()} disabled={busy}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
+        <Button onClick={() => void send()} disabled={busy || sendLocked}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
       </>}
     >
+      {sendLocked && <div className="mb-3 flex justify-center"><FeatureLockedBanner /></div>}
       <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
         {!isAndroidApp() && <Field label="رقم واتساب (اختياري)" htmlFor="rp-phone" error={showError && invalid ? 'الرقم غير صالح' : undefined} hint="اتركه فارغًا إذا أردت اختيار المحادثة بنفسك.">
           <Input id="rp-phone" autoFocus dir="ltr" inputMode="tel" className="text-right" placeholder="01xxxxxxxxx" aria-invalid={showError && invalid} value={phone} onChange={(e) => setPhone(e.target.value)} />

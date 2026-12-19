@@ -24,6 +24,7 @@ import { DuplicateBanner } from '@/modules/sync/components/DuplicateBanner';
 import { ConflictChoicePopup } from '@/modules/sync/components/ConflictChoicePopup';
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** How far back the month picker goes. */
 const MAX_MONTHS_BACK = 36;
@@ -58,7 +59,9 @@ function Section({ title, to, linkLabel, badge, children }: { title: string; to?
 }
 
 export function HomePage() {
-  const mobileBackups = useBackups(PERSONAL_ANDROID);
+  const backupLocked = useFeatureLocked('backup');
+  const syncLocked = useFeatureLocked('sync');
+  const mobileBackups = useBackups(PERSONAL_ANDROID && !backupLocked);
   const isManager = useIsManager();
   const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
   const q = useDashboard(month);
@@ -73,7 +76,7 @@ export function HomePage() {
   // Hooks stay above every conditional return: below the loading returns this pair
   // changed the hook count when data arrived and crashed startup (v89 white screen).
   const [peerBackupAt, setPeerBackupAt] = useState<string | null>(null);
-  useEffect(() => { void syncApi.status().then((st) => setPeerBackupAt(st.bootstrap?.backup?.peerDoneAt ?? null)).catch(() => undefined); }, []);
+  useEffect(() => { if (!syncLocked) void syncApi.status().then((st) => setPeerBackupAt(st.bootstrap?.backup?.peerDoneAt ?? null)).catch(() => undefined); }, [syncLocked]);
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
   // A raw message must never be able to blank the screen again: an unbroken server string (a JWT, a JSON body) overflowed
@@ -90,7 +93,7 @@ export function HomePage() {
   // The backup warning sits ABOVE the tiles and its height depends on whether it shows. On the phone build that answer
   // arrives with a second query, so the page used to paint, then grow by 66px when the warning appeared and push every
   // tile down (measured: one 66px shift, 0.0688). Waiting for it here means the page paints once, fully laid out.
-  if (PERSONAL_ANDROID && mobileBackups.isPending) return <PageLoader />;
+  if (PERSONAL_ANDROID && !backupLocked && mobileBackups.isPending) return <PageLoader />;
 
   const r = d.repairs;
   const viewing = d.month;

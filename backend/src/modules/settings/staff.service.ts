@@ -5,14 +5,13 @@ import type { ADb } from '../../core/database/adb';
 import type { SettingsRepository } from '../../core/database/coreRepositories';
 import { AppError } from '../../core/errors';
 import { localDateKey, nowIso } from '../../core/utils/dates';
-import { matches, seal, type PinService } from './pin.service';
+import { lockoutMiss, lockoutPass, lockoutWaitMs, matches, seal, type PinService } from './pin.service';
 
 export interface Actor { role: 'manager' | 'technician'; id: number | null; name: string }
 export const MANAGER_NAME = 'المدير';
 const MANAGER: Actor = { role: 'manager', id: null, name: MANAGER_NAME };
 
-const MAX_FAILS = 5;                 // same rule as the manager PIN: 5 misses pause that person for 30 s
-const LOCKOUT_MS = 30_000;
+// Same persisted escalating lockout as the manager PIN (pin.service): 5 misses -> 30 s, then 2 min, then 10 min.
 const LAST_LOGIN_KEY = 'last_manager_login_at';
 const STUCK_AFTER_DAYS = 3;          // keep equal to the sidebar alerts (frontend/src/modules/notifications/lib/alerts.ts)
 const DAY_MS = 86_400_000;
@@ -125,7 +124,6 @@ interface TechRow { id: number; name: string; pin_hash: string; active: number; 
  */
 export class StaffService {
   private readonly sessions = new Map<string, Actor>();
-  private readonly tries = new Map<number, { fails: number; until: number }>();
 
   constructor(private readonly db: ADb, private readonly settings: SettingsRepository, private readonly pin: PinService) {}
 
@@ -206,20 +204,18 @@ export class StaffService {
   async clearSessions(): Promise<void>{ await this.sessions.clear(); }
 
   private async checkTechnicianPin(row: TechRow, pin: string): Promise<void>{
-    const t = await this.tries.get(row.id) ?? { fails: 0, until: 0 };
-    const wait = t.until - Date.now();
+    const who = `tech:${row.id}`;
+    const wait = await lockoutWaitMs(this.settings, who);
     if (wait > 0) {
       await this.event('locked', row.name);
       throw new AppError('UNAUTHORIZED', `محاولات كثيرة خاطئة. انتظر ${Math.ceil(wait / 1000)} ثانية ثم حاول مرة أخرى`, 429);
     }
     if (!matches(pin, row.pin_hash)) {
-      t.fails += 1;
-      if (t.fails >= MAX_FAILS) { t.fails = 0; t.until = Date.now() + LOCKOUT_MS; }
-      await this.tries.set(row.id, t);
+      await lockoutMiss(this.settings, who);
       await this.event('bad_pin', row.name);
       throw new AppError('UNAUTHORIZED', 'الرمز غير صحيح', 401);
     }
-    await this.tries.delete(row.id);
+    await lockoutPass(this.settings, who);
   }
 
   private async noteFailure(e: unknown, name: string): Promise<void>{
@@ -277,7 +273,7 @@ export class StaffService {
     catch (e) { throw await this.nameTaken(e); }
     if (patch.active === false || patch.pin !== undefined) {
       for (const [tok, a] of this.sessions) if (a.id === id) await this.sessions.delete(tok);       // switched off / new PIN: his open sessions end now
-      await this.tries.delete(id);
+      await lockoutPass(this.settings, `tech:${id}`);
     }
     return (await this.list()).find((t) => t.id === id)!;
   }

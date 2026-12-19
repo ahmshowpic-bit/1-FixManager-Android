@@ -12,27 +12,30 @@ import { useFirstProfitDay, useProfitEarned, useTreasurySummary } from '../hooks
 import { compareWithMonth } from '../lib/compare';
 import { monthEnd, previousMonths, sameSpan } from '../lib/months';
 import { cairoDay } from '../lib/range';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** Short on purpose: what is in the drawer, what came in this month (and how that compares), then the list of movements. */
 export function ProfitsPage() {
-  const sum = useTreasurySummary();
+  const treasuryLocked = useFeatureLocked('treasury');
+  const sum = useTreasurySummary(!treasuryLocked);
   const [action, setAction] = useState<MoneyAction | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const p = sum.data?.profit;
   const negative = !!p && p.balance < 0;
 
   const today = cairoDay(Date.now());
-  const months = previousMonths(useFirstProfitDay(), today);
+  const months = previousMonths(useFirstProfitDay(!treasuryLocked), today);
   const chosen = months.find((m) => m.key === pick) ?? months[0] ?? null;
   const span = chosen ? sameSpan(chosen.key, today) : null;
-  const prev = useProfitEarned(span?.from ?? today, span?.to ?? today, span !== null);
+  const prev = useProfitEarned(span?.from ?? today, span?.to ?? today, !treasuryLocked && span !== null);
   // whole chosen month: only asked for when the same days had no earnings, to tell "nothing at all" from "it came later in the month"
   const needWhole = span !== null && prev.data !== undefined && prev.data <= 0;
-  const whole = useProfitEarned(chosen ? `${chosen.key}-01` : today, chosen ? monthEnd(chosen.key) : today, needWhole);
+  const whole = useProfitEarned(chosen ? `${chosen.key}-01` : today, chosen ? monthEnd(chosen.key) : today, !treasuryLocked && needWhole);
   const waitingWhole = needWhole && whole.data === undefined;
   const result = p && chosen && prev.data !== undefined && !waitingWhole
     ? compareWithMonth(p.monthEarned, prev.data, chosen.name, whole.data ?? 0, Number(today.slice(8, 10))) : null;
 
+  if (treasuryLocked) return <LockedSection title="الأرباح" hint="رصيد أرباحك وحركتها وسحوباتها وتحويلاتها للدرج." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">

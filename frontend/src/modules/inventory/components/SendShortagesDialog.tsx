@@ -16,6 +16,8 @@ import { waNumber } from '@/lib/whatsapp';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { useCategories } from '../hooks/useInventory';
 import { buildShortagesHtml, groupShortages, shortagesFileName, shortagesPlainText, shortagesWhatsAppText } from '../lib/shortagesReport';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
+import { requireFeature } from '@/modules/license/lib/entitlement';
 
 const PHONE_KEY = 'ms.reportWhatsAppPhone';   // the same remembered number as the monthly report
 const remembered = (): string => { try { return window.localStorage.getItem(PHONE_KEY) ?? ''; } catch { return ''; } };
@@ -27,6 +29,8 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
   const [showError, setShowError] = useState(false);
   const settings = useSettings();
   const cats = useCategories();
+  const exportLocked = useFeatureLocked('export');
+  const whatsappLocked = useFeatureLocked('whatsapp');
   const typed = phone.trim() !== '';
   const number = waNumber(phone);
   const invalid = typed && number === null;
@@ -43,12 +47,12 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
     return () => { live = false; };
   }, [open, cats.data, settings.data?.shopName]);
   const copyText = async () => {
-    if (!text) return;
+    if (!text || exportLocked) return;
     try { await navigator.clipboard.writeText(text); toast.success('تم نسخ التقرير'); }
     catch { toast.error('تعذّر النسخ'); }
   };
   const shareText = async () => {
-    if (!text) return;
+    if (!text || exportLocked) return;
     try { await Share.share({ text }); } catch (e) { if (!isShareCancel(e)) toast.error('تعذّرت المشاركة'); }
   };
 
@@ -59,6 +63,7 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
     if (!window.shopShell && !isAndroidApp()) { toast.error('المشاركة غير متاحة في وضع التشغيل الحالي'); return; }
     setBusy(true);
     try {
+      await requireFeature('export'); if (!isAndroidApp()) await requireFeature('whatsapp');
       const shop = { name: settings.data?.shopName ?? '', phone: settings.data?.shopPhone ?? '', address: settings.data?.shopAddress ?? '' };
       const groups = groupShortages(await fetchAllShortages(), cats.data ?? []);
       if (groups.length === 0) { toast.success('لا توجد نواقص في المخزون الآن.'); onOpenChange(false); return; }
@@ -84,14 +89,15 @@ export function SendShortagesDialog({ open, onOpenChange }: { open: boolean; onO
       title={<span className="flex items-center gap-2"><MessageCircle size={18} aria-hidden="true" />{isAndroidApp() ? 'تقرير النواقص' : 'إرسال تقرير النواقص على واتساب'}</span>}
       description="النافد والمنخفض مقسّم حسب التصنيف (شاشات، فلاتات، بطاريات…)"
       footer={isAndroidApp() ? <>
-        <Button onClick={() => void shareText()} disabled={!text}>مشاركة كنص</Button>
-        <Button variant="outline" onClick={() => void copyText()} disabled={!text}>نسخ</Button>
+        <Button onClick={() => void shareText()} disabled={!text || exportLocked}>مشاركة كنص</Button>
+        <Button variant="outline" onClick={() => void copyText()} disabled={!text || exportLocked}>نسخ</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إغلاق</Button>
       </> : <>
-        <Button onClick={() => void send()} disabled={busy}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
+        <Button onClick={() => void send()} disabled={busy || exportLocked || whatsappLocked}>{busy ? 'جارٍ تجهيز التقرير…' : 'تجهيز وإرسال'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
       </>}
     >
+      {(exportLocked || whatsappLocked) && <div className="mb-3 flex justify-center"><FeatureLockedBanner /></div>}
       {isAndroidApp() ? (
         <div className="space-y-3">
           {text === null ? <p className="text-sm text-muted">جارٍ تجهيز التقرير…</p>

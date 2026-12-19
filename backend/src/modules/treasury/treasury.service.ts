@@ -3,7 +3,7 @@ import type { SettingsRepository } from '../../core/database/coreRepositories';
 import type { AsyncTxManager } from '../../core/database/adb';
 import type { Piastres } from '../../core/utils/money';
 import type { CapitalEntry, DrawerShortDetails, FundSource, ProfitEntry, TreasurySummary } from '../../../../shared/types/treasury';
-import { cairoMonthRange } from './monthRange';
+import { cairoDayStart, cairoMonthRange } from './monthRange';
 import type { CapitalRepository, ProfitRepository } from './treasury.repository';
 import type { LedgerListParams } from './types';
 
@@ -63,6 +63,20 @@ export class TreasuryService {
     if (a.profit !== 0) {
       await this.profit.append({ amount: a.profit, kind: kind(a.profit, await this.profit.sumByRef('repair', a.repairId)), note: a.note ?? null, refType: 'repair', refId: a.repairId });
     }
+  }
+
+  /** Profit earned from repairs over inclusive Cairo days — the same kinds and day
+   *  boundaries the reports summary uses, served by treasury so the Profits screen
+   *  keeps working when the reports feature is locked. */
+  async profitEarned(fromDay: string, toDay: string): Promise<Piastres> {
+    const from = cairoDayStart(fromDay);
+    const next = new Date(Date.parse(`${toDay}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const to = cairoDayStart(next);
+    let total = 0;
+    for (const kind of ['repair_collection', 'repair_adjustment', 'repair_reversal'] as const) {
+      total += await this.profit.sumByKind(kind, from, to);
+    }
+    return total;
   }
 
   async balances(): Promise<{ capital: Piastres; profit: Piastres }>{

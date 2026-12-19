@@ -12,6 +12,7 @@ import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { monthLabel } from '@/modules/home/lib/months';
 import { useForecast } from '../hooks/useReport';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const CONFIDENCE = { low: { text: 'تقريبي جداً', cls: 'bg-danger-soft text-danger' }, medium: { text: 'متوسطة الدقة', cls: 'bg-warning-soft text-warning' }, high: { text: 'دقة جيدة', cls: 'bg-success-soft text-success' } } as const;
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -79,6 +80,7 @@ function ProfitChart({ months, next, projected, low, high }: { months: MonthStat
 }
 
 export function ForecastView() {
+  const exportLocked = useFeatureLocked('export');
   const q = useForecast(12);const settings=useSettings();const [exporting,setExporting]=useState(false);const exportPdf=async()=>{if(!q.data||exporting)return;setExporting(true);try{const saved=await outputForecastPdf(q.data,{name:settings.data?.shopName??'',phone:settings.data?.shopPhone??'',address:settings.data?.shopAddress??''});toast(saved?'تم حفظ تقرير التوقعات والتحقق منه':'تم إلغاء الحفظ');}catch(e){toast.error(customerError(e,'تعذّر إنشاء PDF'));}finally{setExporting(false);}};
   const d: ForecastData | undefined = q.data;
   if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التوقعات: {q.error.message}</p>;
@@ -92,7 +94,8 @@ export function ForecastView() {
 
   return (
     <div className="space-y-5">
-      {isAndroidApp()&&<Button disabled={exporting} onClick={()=>void exportPdf()}>{exporting?'جارٍ التجهيز…':'حفظ التوقعات PDF في الملفات'}</Button>}
+      {exportLocked&&<div className="flex justify-center"><FeatureLockedBanner /></div>}
+      {isAndroidApp()&&<Button disabled={exporting||exportLocked} onClick={()=>void exportPdf()}>{exporting?'جارٍ التجهيز…':'حفظ التوقعات PDF في الملفات'}</Button>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat title={`متوقع نهاية ${monthLabel(c.key)}`} value={formatEgp(c.projected)} tone="text-success" badge={<span className={cn('rounded px-1.5 py-0.5 text-[10px] font-bold', conf.cls)}>{conf.text}</span>}
           hint={`المدى المحتمل من ${formatEgp(c.projectedLow)} إلى ${formatEgp(c.projectedHigh)}`} />

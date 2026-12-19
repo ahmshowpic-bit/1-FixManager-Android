@@ -13,13 +13,14 @@ import { DialogShell } from '@/components/ui/dialog';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useStatement, useSupplierWrite } from '../hooks/useSuppliers';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-2.5';
 
 /** Account statement: every invoice and every payment. An UNPAID invoice can be deleted (its stock goes back out of the inventory). */
 export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow | null; onClose: () => void }) {
-  const settings=useSettings();const [exporting,setExporting]=useState(false);
+  const settings=useSettings();const [exporting,setExporting]=useState(false);const exportLocked=useFeatureLocked('export');
   const q = useStatement(supplier?.id ?? null);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
@@ -31,7 +32,8 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
     <DialogShell open={supplier !== null} onOpenChange={(o) => { if (!o) { setConfirm(null); onClose(); } }} size="xl" title={supplier ? `كشف حساب: ${supplier.name}` : ''} description={supplier?.phone ?? undefined}>
       {s && (
         <div className="space-y-5">
-          {isAndroidApp()&&<div className="flex flex-wrap gap-2"><Button disabled={!q.data||exporting} onClick={()=>void exportPdf('save')}>حفظ كشف PDF في الملفات</Button><Button variant="outline" disabled={!q.data||exporting} onClick={()=>void exportPdf('share')}>مشاركة PDF</Button></div>}
+          {exportLocked&&<div className="flex justify-center"><FeatureLockedBanner /></div>}
+          {isAndroidApp()&&<div className="flex flex-wrap gap-2"><Button disabled={!q.data||exporting||exportLocked} onClick={()=>void exportPdf('save')}>حفظ كشف PDF في الملفات</Button><Button variant="outline" disabled={!q.data||exporting||exportLocked} onClick={()=>void exportPdf('share')}>مشاركة PDF</Button></div>}
           <div data-statement-summary className="rounded-2xl border border-border bg-card p-3 md:hidden">
             <div className="flex items-baseline justify-between"><span className="text-xs text-muted">إجمالي المشتريات</span><b className="text-xl">{formatEgp(s.totalPurchases)}</b></div>
             <div className="my-2 h-1.5 overflow-hidden rounded-full bg-border"><i className="block h-full bg-success" style={{ width: `${s.totalPurchases > 0 ? Math.max(0, Math.min(100, Math.round((s.totalPaid / s.totalPurchases) * 100))) : 0}%` }} /></div>

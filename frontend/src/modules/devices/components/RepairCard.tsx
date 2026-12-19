@@ -1,7 +1,8 @@
 import { CallButton } from '@/components/CallButton';
 import { customerError } from '@/lib/customerMessage';
 import type { RepairListRow } from '@shared/types/repairs';
-import { Bell, MessageCircle, RotateCcw, UserPlus, Zap } from 'lucide-react';
+import { Bell, Lock, MessageCircle, RotateCcw, UserPlus, Zap } from 'lucide-react';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
@@ -30,6 +31,7 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
   r: RepairListRow; /** blink: the owner came here from a notification about this device */ flash?: boolean; shopName: string; shopPhone: string; onOpen: (id: number) => void; onReady: (id: number) => void; onFailed: (id: number) => void;
 }) {
   const { openNewFor } = useQuickActions();
+  const whatsappLocked = useFeatureLocked('whatsapp');
   const days = ageInDays(r.receivedAt);
   const month = monthTag(r.receivedAt);
   const waiting = r.status !== 'delivered';
@@ -92,9 +94,9 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
       {r.status === 'delivered' && (() => { const b = warrantyBadge(warrantyState(r)); return b ? <div className={cn('w-fit rounded-full px-2 py-0.5 text-xs font-bold', b.tone === 'success' ? 'bg-success-soft text-success' : b.tone === 'warning' ? 'bg-warning-soft text-warning' : 'bg-border/50 text-muted')}>{b.text}</div> : null; })()}
       {r.remaining > 0 && <div className="rounded-md bg-warning-soft px-2 py-1 text-xs font-bold text-warning">المتبقي {formatEgp(r.remaining)}</div>}
 
-      {canRemind && (
-        <Button size="sm" variant="outline" className="w-full border-success/40 text-success hover:bg-success/10" title={`تذكير على واتساب: ${who}`} onClick={(e) => { e.stopPropagation(); remind(); }}><Bell size={14} />ذكّر العميل بالمتبقي</Button>
-      )}
+      {canRemind && (whatsappLocked
+        ? <Button size="sm" variant="outline" disabled className="w-full" title="هذه الميزة غير متاحة في خطتك الحالية"><Lock size={14} />تذكير واتساب — رقّي الاشتراك</Button>
+        : <Button size="sm" variant="outline" className="w-full border-success/40 text-success hover:bg-success/10" title={`تذكير على واتساب: ${who}`} onClick={(e) => { e.stopPropagation(); remind(); }}><Bell size={14} />ذكّر العميل بالمتبقي</Button>)}
 
       {r.status === 'in_repair' && (
         <div className="flex gap-2">
@@ -105,9 +107,9 @@ export function RepairCard({ r, shopName, shopPhone, onOpen, onReady, onFailed, 
       {r.status === 'ready' && (
         <div className="flex gap-2">
           <Button size="sm" variant="success" className="flex-1" onClick={(e) => { e.stopPropagation(); onOpen(r.id); }}>تسليم</Button>
-          <Button size="sm" variant="outline" disabled={!canWhatsApp} aria-label="إبلاغ العميل بأن جهازه جاهز عبر واتساب" className="shrink-0 border-success/40 text-success hover:bg-success/10"
-            title={canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
-            onClick={(e) => { e.stopPropagation(); send(); }}><MessageCircle size={15} />ابلغ العميل واتساب</Button>
+          <Button size="sm" variant="outline" disabled={!canWhatsApp || whatsappLocked} aria-label="إبلاغ العميل بأن جهازه جاهز عبر واتساب" className="shrink-0 border-success/40 text-success hover:bg-success/10"
+            title={whatsappLocked ? 'هذه الميزة غير متاحة في خطتك الحالية — رقّي الاشتراك' : canWhatsApp ? `سيُرسل إلى: ${who}` : 'لا يوجد رقم هاتف صالح لهذا العميل'}
+            onClick={(e) => { e.stopPropagation(); send(); }}>{whatsappLocked ? <Lock size={15} /> : <MessageCircle size={15} />}{whatsappLocked ? 'واتساب — رقّي الاشتراك' : 'ابلغ العميل واتساب'}</Button>
         </div>
       )}
     </Card>

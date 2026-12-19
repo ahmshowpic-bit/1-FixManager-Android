@@ -1,4 +1,8 @@
 export type LicenseStateName = 'none' | 'invalid' | 'mismatch' | 'active' | 'expired' | 'clock';
+/** Signed feature entitlements (payload f). Extensible: unknown names are carried, known ones gate. */
+export type LicenseFeature =
+  | 'sync' | 'reports' | 'shortages' | 'inventory' | 'customers' | 'suppliers'
+  | 'repairs' | 'treasury' | 'backup' | 'whatsapp' | 'export';
 
 /** What the UI shows. `message` is Arabic and ready to display. */
 export interface LicenseStatus {
@@ -11,5 +15,9 @@ export interface LicenseStatus {
   daysLeft: number | null;
   /** how many licenses were issued to this device so far (1 = first activation) */
   activations: number | null;
+  /** 'lifetime' = مدى الحياة (no expiry countdown); 'term' = dated licence; null = no usable licence */
+  plan?: 'lifetime' | 'term' | null;
+  /** entitled features from the signed payload; null = legacy licence, every feature included */
+  features?: string[] | null;
 }
 export interface ActivateBody { code: string }

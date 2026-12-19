@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { customerError } from '@/lib/customerMessage';
 import { CopyX, Layers } from 'lucide-react';
 import { useState } from 'react';
@@ -34,7 +35,8 @@ function MergeConfirm({ busy, onYes, onNo }: { busy: boolean; onYes: () => void;
 
 export function DuplicateBanner() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates });
+  const syncLocked = useFeatureLocked('sync');
+  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates, enabled: !syncLocked });
   const [confirming, setConfirming] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
 
@@ -103,7 +105,8 @@ export function DuplicateBanner() {
 /** A compact one-line version for the sync card: the same pairs, the same two answers. */
 export function DuplicateNotice() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates });
+  const syncLocked = useFeatureLocked('sync');
+  const q = useQuery({ queryKey: ['sync', 'duplicates'] as const, queryFn: syncApi.duplicates, enabled: !syncLocked });
   const [busy, setBusy] = useState<number | null>(null);
   const [confirming, setConfirming] = useState<number | null>(null);
   const pairs = q.data ?? [];

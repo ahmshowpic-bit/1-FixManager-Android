@@ -10,8 +10,8 @@ export const supKeys = {
   statement: (id: number) => ['suppliers', 'statement', id] as const,
 };
 
-export const useSupplierList = (q: SupplierListQuery) => useQuery({ queryKey: supKeys.list(q), queryFn: () => suppliersApi.list(q) });
-export const useSupplierSummary = () => useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary });
+export const useSupplierList = (q: SupplierListQuery, enabled = true) => useQuery({ enabled, queryKey: supKeys.list(q), queryFn: () => suppliersApi.list(q) });
+export const useSupplierSummary = (enabled = true) => useQuery({ enabled, queryKey: supKeys.summary, queryFn: suppliersApi.summary });
 export const useStatement = (id: number | null) =>
   useQuery({ queryKey: supKeys.statement(id ?? 0), queryFn: () => suppliersApi.statement(id as number), enabled: id !== null });
 

@@ -21,6 +21,7 @@ import { ActorContext, isBlockedFor, MANAGER_ACTOR, ROLE_LABEL, RoleContext, TEC
 import { AlertsBell } from '@/modules/notifications/components/AlertsBell';
 import { SmartAlertsPanel } from '@/modules/notifications/components/SmartAlertsPanel';
 import { LicenseBanner } from '@/modules/license/components/LicenseBanner';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { DriveNudge } from '@/modules/settings/components/DriveNudge';
 import { DriveJobBar } from '@/components/DriveJobBar';
 import { BackupPinPrompt } from '@/modules/settings/components/BackupPinPrompt';
@@ -92,9 +93,10 @@ function StartupBlocked({ error, onRetry, retrying }: { error: unknown; onRetry:
 /** An actively progressing incomplete transfer gets a clear banner; waiting for an
  *  offline computer is silent (no banner) and resumes by itself when it returns. */
 function BootstrapPendingBanner() {
+  const syncLocked = useFeatureLocked('sync');
   const status = useQuery({
     queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
-    enabled: isPhoneBuild(), refetchInterval: 2_000,
+    enabled: isPhoneBuild() && !syncLocked, refetchInterval: 2_000,
   });
   const b = status.data?.bootstrap;
   if (!b || !shouldShowBootstrapBanner(b)) return null;

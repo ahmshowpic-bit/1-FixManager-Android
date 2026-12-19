@@ -89,7 +89,9 @@ export function LicenseCard({ standalone = false, embedded = false }: { standalo
               </div>
             </Field>
 
-            {s.state !== 'active' && <p className="text-[11px] text-muted" data-license-message>{s.message}</p>}
+            {s.state === 'active' && s.plan === 'lifetime'
+              ? <p className="text-[11px] text-muted" data-license-message>الترخيص ساري مدى الحياة على هذا الجهاز.</p>
+              : s.state !== 'active' && <p className="text-[11px] text-muted" data-license-message>{s.message}</p>}
             <Field label="كود التفعيل / التجديد" htmlFor="lic-code" error={error || undefined}>
               <div className="flex flex-wrap gap-2">
                 <Textarea id="lic-code" dir="ltr" rows={2} className="h-11 min-h-11 min-w-0 flex-1 resize-none font-mono text-xs" value={code} onChange={(e) => setCode(e.target.value)} placeholder="LIC1...." />

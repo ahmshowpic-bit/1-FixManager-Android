@@ -6,6 +6,7 @@ import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, lo
 import { selectToDelete } from './backupRetention';
 import { syncApi } from '@/api/sync';
 import { backupDayOf } from '../../../shared/backupCoordination';
+import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 
 /**
  * A Drive backup runs as a background job: the dialog closes at once, a small bar shows the progress, and the result
@@ -75,6 +76,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
   set({ phase: 'creating', auto: !!opts.auto });
   void (async () => {
     const startedAt = Date.now();
+    if (!(await featureEntitledNow('backup'))) { set({ phase: 'idle' }); return; }
     await DriveBackup.keepAlive?.().catch(() => undefined);
     try {
       await DriveBackup.ensureNotifications?.().catch(() => undefined);   // system notification for progress/result when the app is closed
@@ -96,6 +98,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
 /** On app open: first check Drive. If the cut-off upload actually landed (native side finished while the app was gone) it is finished here: success toast, retention, notification cleared.
  *  Only when the file is not on Drive is it uploaded again from the copy kept on the phone (once per interruption). A stale progress notification is always cleared. */
 export async function resumeDriveBackup(onDone: () => void): Promise<void> {
+  if (!(await featureEntitledNow('backup'))) return;
   const name = readPending();
   if (!name || driveJobBusy()) { if (!driveJobBusy()) await DriveBackup.clearNotification?.().catch(() => undefined); return; }
   // the pending marker stays until the upload really ends (upload() clears it), so a second interruption still resumes

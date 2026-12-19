@@ -10,11 +10,11 @@ export const custKeys = {
   repairs: (id: number) => ['customers', 'repairs', id] as const,
 };
 
-export const useCustomerList = (q: CustomerListQuery) =>
-  useQuery({ queryKey: custKeys.list(q), queryFn: () => customersApi.list(q), placeholderData: keepPreviousData });
-export const useCustomerSummary = () => useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary });
-export const useCustomerRepairs = (id: number | null) =>
-  useQuery({ queryKey: custKeys.repairs(id ?? 0), queryFn: () => repairsApi.list({ customerId: id as number, pageSize: 100 }), enabled: id !== null });
+export const useCustomerList = (q: CustomerListQuery, enabled = true) =>
+  useQuery({ enabled, queryKey: custKeys.list(q), queryFn: () => customersApi.list(q), placeholderData: keepPreviousData });
+export const useCustomerSummary = (enabled = true) => useQuery({ enabled, queryKey: custKeys.summary, queryFn: customersApi.summary });
+export const useCustomerRepairs = (id: number | null, enabled = true) =>
+  useQuery({ queryKey: custKeys.repairs(id ?? 0), queryFn: () => repairsApi.list({ customerId: id as number, pageSize: 100 }), enabled: enabled && id !== null });
 
 /** Writes refresh the customers cache and the repairs lists (they show the customer's name/phone). */
 export function useCustomerWrite<V, R>(fn: (v: V) => Promise<R>, onSuccess?: (r: R, v: V) => void) {

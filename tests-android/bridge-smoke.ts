@@ -91,7 +91,7 @@ const api = (app: MiniRouter, method: string, p: string, body?: unknown) => disp
   const { api: apiRouter } = boot(path.join(os.tmpdir(), 'bridge-smoke-license'), true);
   const storage: AsyncLicenseStorage = {
     readLicense: async () => null, writeLicense: async () => {},
-    readLastSeen: async () => null, writeLastSeen: async () => {},
+    readMarkers: async () => ({ legacy: null, a: null, b: null }), writeMarkers: async () => {},
   };
   const service = await AsyncLicenseService.open({ deviceId: await makeDeviceIdAsync('bridge-smoke-device'), storage, pub: LICENSE_PUBLIC_KEY });
   const guarded = new MiniRouter();

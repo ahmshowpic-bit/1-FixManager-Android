@@ -59,8 +59,15 @@ export interface CompareMoneySource {
   (month?: string): Promise<{ profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number }>;
 }
 
-export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, moneySource?: CompareMoneySource): MiniRouter {
+export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, moneySource?: CompareMoneySource,
+  syncEntitled: () => Promise<boolean> = async () => true): MiniRouter {
   const r = new MiniRouter();
+  // Signed feature gating: without the sync entitlement the router, supervisor and instant
+  // publish all stay off (the licence guard also blocks /sync; this is the second layer).
+  r.use((async (_req: MiniRequest, _res: MiniResponse, next: (e?: unknown) => void) => {
+    if (await syncEntitled().catch(() => false)) return next();
+    next(new AppError('FEATURE_LOCKED', 'هذه الميزة غير متاحة في خطتك الحالية. تواصل معنا لترقية خطتك وتفعيلها على هذا الجهاز.', 403));
+  }) as never);
   /**
    * The queue watched while the app is open. Not in the background: the screen tells this router when the app comes and
    * goes, and a resumed watch catches up from the cursor in one read.
@@ -70,6 +77,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   // Instant publish: a local save nudges the exchange within ~200ms (burst-coalesced),
   // and a listener-applied change nudges it too so the ack leaves at once.
   const instant = createInstantSync({ run: async () => {
+    if (!(await syncEntitled().catch(() => false))) return;
     // a commit from any page (e.g. quick repair) publishes at once; if the watch
     // never started (no Settings visit), starting it is part of publishing
     if (!watch?.running()) await startWatch().catch(() => false);
@@ -84,6 +92,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
+    if (!(await syncEntitled().catch(() => false))) { stopWatch(); return false; }
     if (watch?.running()) return true;
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
@@ -147,7 +156,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       const boot = await bootstrapStatus(db, 'android').catch(() => null);
       return {
         watchRunning: !!watch?.running(), sessionAlive: hasQueueSession(),
-        explicitlyDisconnected: isExplicitlyDisconnected(), pending,
+        explicitlyDisconnected: isExplicitlyDisconnected() || !(await syncEntitled().catch(() => false)), pending,
         pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
         peerOnline: boot?.peerOnline ?? null,
         conflicts: await openConflictCount(db).catch(() => 0),

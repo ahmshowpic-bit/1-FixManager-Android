@@ -16,6 +16,7 @@ import { linkGoogleAccount } from '@/lib/linkAccount';
 import { signOutQueue } from '@/lib/firebaseAuth';
 import { runPending } from '@/lib/pendingAction';
 import { effectiveLinked, needsPairingCode } from '@/lib/syncLinkState';
+import { LockedFeature, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const key = ['sync', 'conflicts'] as const;
 
@@ -77,7 +78,8 @@ const subject = (c: SyncConflict): string => {
  */
 export function SyncCard() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts });
+  const syncLocked = useFeatureLocked('sync');
+  const q = useQuery({ queryKey: key, queryFn: syncApi.conflicts, enabled: !syncLocked });
   // A question is only drawn when the two sides really disagree on something he would see. The server closes equal ones on
   // read, but a card already on screen (or a cached page) must not show one even for a moment, so the rule is applied here
   // too: a refused row keeps its sentence, anything else needs at least one differing field.
@@ -87,7 +89,7 @@ export function SyncCard() {
   // is enough: the card only needs to notice new questions, and polling faster was
   // re-reading the whole status (counts, bootstrap, review) for no visible change.
   const status = useQuery({
-    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status,
+    queryKey: ['sync', 'status'] as const, queryFn: syncApi.status, enabled: !syncLocked,
     refetchInterval: (query) => {
       const state = query.state.data?.bootstrap?.state;
       return query.state.data?.bootstrap?.reconciling || (state && ['pairing', 'bootstrapping', 'verifying'].includes(state)) ? 2_000 : 10_000;
@@ -120,8 +122,8 @@ export function SyncCard() {
     void qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
     void qc.invalidateQueries({ queryKey: ['sync', 'duplicates'] });
   }, [status.data, qc]);
-  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices });
-  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped });
+  const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices, enabled: !syncLocked });
+  const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped, enabled: !syncLocked });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [pairCode, setPairCode] = useState('');
@@ -382,6 +384,7 @@ export function SyncCard() {
   const needsCode = needsPairingCode(boot, linked);
 
   return (
+    <LockedFeature locked={syncLocked}>
     <Card className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكمبيوتر</h2>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
@@ -615,5 +618,6 @@ export function SyncCard() {
       <DuplicateNotice />
 
     </Card>
+    </LockedFeature>
   );
 }
