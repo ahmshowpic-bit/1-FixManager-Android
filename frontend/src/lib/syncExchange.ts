@@ -68,7 +68,11 @@ export async function ensureLinked(db: ADb): Promise<string | null> {
     if ((await linkedShopId(db).catch(() => null)) !== live) await linkShop(db, live).catch(() => undefined);
     return live;
   }
-  return await linkedShopId(db).catch(() => null);
+  const stored = await linkedShopId(db).catch(() => null);
+  if (stored) return stored;
+  const local = await localBootstrap(db).catch(() => null);
+  if (local?.shop_id) { await linkShop(db, local.shop_id).catch(() => undefined); return local.shop_id; }
+  return null;
 }
 
 export interface QueueExchangeResult {

@@ -37,7 +37,7 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   })().then(async (early) => {
     if (early === null && !(await featureEntitledNow('sync', true))) return null;
     return syncApi.run()
-    .then((r) => { last = r; lastError = null; clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
+    .then((r) => { last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
       .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
       .finally(() => { inFlight = null; });
   });
