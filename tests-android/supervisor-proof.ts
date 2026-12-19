@@ -22,6 +22,7 @@ check('stalled queue/session/watch detected', ['restore-session', 'start-watch',
 check('heal ran automatically', healed.length === 3, healed.join(','));
 const v2 = await sup.tick();
 check('recovered: healthy next tick', v2.healthy);
+check('dead listener object rebuilds + catch-up exchange', ['start-watch','run-exchange'].every((a) => supervise({ ...base, listenerHealthy: false }).actions.includes(a as never)));
 check('conflict/duplicate surfaced for owner only', supervise({ ...base, conflicts: 1, duplicates: 1 }).actions.join() === 'show-conflict,show-duplicate');
 check('reconcile triggered when peer online and queue empty', supervise({ ...base, reconcileNeeded: true }).actions.includes('trigger-reconcile'));
 const idle = { verified: true, listenerLive: true, pending: 0, conflicts: 0, duplicates: 0, reconcileNeeded: false, backupDue: false, pairingOrTransfer: false };

@@ -93,7 +93,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
   const startWatch = async (): Promise<boolean> => {
     if (!(await syncEntitled().catch(() => false))) { stopWatch(); return false; }
-    if (watch?.running()) return true;
+    if (watch?.running() && listener?.health().state !== 'error') return true;
+    if (listener?.health().state === 'error') { const dead = listener; listener = null; watch?.stop(); watch = null; setSyncListenerLive(false); await dead.stop().catch(() => undefined); }
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
     if (isExplicitlyDisconnected()) { stopWatch(); watchWhy = 'no-session'; return false; } // explicit disconnect only; expired Google session must not strand authorised transfer
@@ -155,7 +156,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
       const boot = await bootstrapStatus(db, 'android').catch(() => null);
       return {
-        watchRunning: !!watch?.running(), sessionAlive: hasQueueSession(),
+        watchRunning: !!watch?.running(), listenerHealthy: listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession(),
         explicitlyDisconnected: isExplicitlyDisconnected() || !(await syncEntitled().catch(() => false)), pending,
         pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
         peerOnline: boot?.peerOnline ?? null,
@@ -204,7 +205,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       waiting: await waitingCount(db),
       dropped: await droppedCount(db) + await suspectCount(db),
       // the listener, so a dead feed can never look alive: state, how many changes it delivered, and why it stopped
-      listener: listener?.health() ?? watch?.health() ?? null,
+      listener: (listener?.health().state === 'live' ? listener.health() : watch?.health().state === 'live' ? watch.health() : listener?.health() ?? watch?.health() ?? null),
       listenerWhy: whyNoListener(),
       listenerError: lastWatchError,
       signedIn: signed,

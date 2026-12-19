@@ -21,6 +21,9 @@ describe('the last exchange, on the phone', () => {
     expect(line).toEqual({ tone: 'warning', text: 'لم تكتمل آخر مزامنة: الجهاز غير مرتبط بحساب Google.' });
   });
 
+  it('later successful exchange beats stale launch error', () => {
+    expect(syncRunLine({ last: null, at: '2026-12-19T19:20:00.000Z', error: 'x', errorAt: '2026-12-19T19:10:00.000Z' }, when)?.tone).toBe('muted');
+  });
   it('offline attempt never advances last sync: no actual exchange, no line', () => {
     expect(syncRunLine({ last: { sent: 0, received: 0 }, at: null, error: null }, when)).toBeNull();
   });

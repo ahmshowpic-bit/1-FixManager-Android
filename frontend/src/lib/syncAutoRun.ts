@@ -13,6 +13,7 @@ import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 let ran = false;
 let last: SyncRunResult | null = null;
 let lastError: string | null = null;
+let lastErrorAt: string | null = null;
 let lastAt: string | null = null;
 let inFlight: Promise<SyncRunResult | null> | null = null;
 
@@ -21,6 +22,7 @@ export const lastSyncResult = (): SyncRunResult | null => last;
 export const lastSyncAt = (): string | null => lastAt;
 /** Why the exchange at launch failed, in his words, or null. A silent failure is not acceptable: the card says it. */
 export const lastSyncError = (): string | null => lastError;
+export const lastSyncErrorAt = (): string | null => lastErrorAt;
 
 /** Runs once per launch; later calls return the same promise. Never throws: a failed exchange must not break startup. */
 export function runSyncOnOpen(): Promise<SyncRunResult | null> {
@@ -37,8 +39,8 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   })().then(async (early) => {
     if (early === null && !(await featureEntitledNow('sync', true))) return null;
     return syncApi.run()
-    .then((r) => { last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
-      .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
+    .then((r) => { last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; lastErrorAt = lastError ? new Date().toISOString() : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
+      .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); lastErrorAt = new Date().toISOString(); return null; })
       .finally(() => { inFlight = null; });
   });
   return inFlight;
