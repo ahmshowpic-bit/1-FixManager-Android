@@ -44,6 +44,8 @@ let lastValidatedAt = 0;
  *  A transient token/network failure or a momentary null user never sets it. */
 let needsReauth = false;
 export const sessionNeedsReauth = (): boolean => needsReauth;
+/** Proof the session/exchange works: a stale dead-grant flag must not keep warning. */
+export const clearSessionNeedsReauth = (): void => { needsReauth = false; };
 let lastLinkedAt = 0;
 /** Durable persistence explicitly: default WebView persistence can be in-memory,
  *  which made a just-linked session vanish minutes later / on process recycle. */
@@ -139,6 +141,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
   if (!force && Date.now() - lastValidatedAt < 30_000) return hasQueueSession();
   try {
     const token = await user.getIdToken(force); // pairing forces a real refresh: an expired token heals itself
+    needsReauth = false; // token refresh proof
     lastValidatedAt = Date.now();
     if (token !== idToken && liveClient) {
       liveClient.useToken(token, user.uid);
@@ -151,6 +154,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
       // unlink a session linked minutes ago.
       try {
         const token = await user.getIdToken(true);
+        needsReauth = false; // forced refresh recovered: flag was stale
         lastValidatedAt = Date.now();
         if (liveClient) { liveClient.useToken(token, user.uid); idToken = token; }
         return hasQueueSession();

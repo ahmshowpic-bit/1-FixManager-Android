@@ -1,7 +1,7 @@
 import { syncApi, type SyncRunResult } from '@/api/sync';
 import { customerError } from '@/lib/customerMessage';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
-import { restoreQueueSession } from './firebaseAuth';
+import { clearSessionNeedsReauth, restoreQueueSession } from './firebaseAuth';
 import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
 import { shouldShowSyncNotification } from './syncActivity';
 import { featureEntitledNow } from '@/modules/license/lib/entitlement';
@@ -37,7 +37,7 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   })().then(async (early) => {
     if (early === null && !(await featureEntitledNow('sync', true))) return null;
     return syncApi.run()
-    .then((r) => { last = r; lastError = null; return r; }) // lastAt is never an attempt: card reads persisted lastExchangeAt
+    .then((r) => { last = r; lastError = null; clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
       .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); return null; })
       .finally(() => { inFlight = null; });
   });
