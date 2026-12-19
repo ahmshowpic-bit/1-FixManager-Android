@@ -13,8 +13,8 @@ const OFFLINE = /fetch failed|failed to fetch|networkerror|network request faile
 // A rules 403 is the computer not (or no longer) authorising this installation — the device
 // token refreshes itself and the shop session only names the shop, so demanding a Google
 // re-link for it sent the owner in circles. Only a real auth failure (401 / auth/*) is a session.
-const NOT_AUTHORISED = /permission-denied|permission_denied|\b403\b/i;
-const SESSION = /auth\/(?:invalid|expired|user)|id[_ -]?token|unauthenticated|unauthorized|\b401\b/i;
+const NOT_AUTHORISED = /permission-denied|permission_denied|unauthenticated|unauthorized|\b40[13]\b/i;
+const SESSION = /invalid_grant|auth\/(?:user-token-expired|invalid-user-token|user-disabled|user-not-found|requires-recent-login|invalid-credential)/i;
 const ARABIC = /[\u0600-\u06FF]/;
 const TECHNICAL = /fetch|listener|generation|chunk|firestore|firebase|token|stack|undefined|[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+/i;
 

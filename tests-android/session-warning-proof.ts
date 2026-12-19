@@ -19,8 +19,11 @@ check('genuine dead grant: one action', sessionActionNeeded({...shot19,bootstrap
 check('genuine dead grant warning visible', visibleSessionProblem({message:'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.'},{...shot19,bootstrapState:'unpaired',needsReauth:true})!==null);
 check('old exchange + dead grant still warns', sessionActionNeeded({...shot19,bootstrapState:'unpaired',needsReauth:true,lastExchangeAt:'2026-12-18T12:04:00.000Z',nowMs:Date.parse('2026-12-19T12:17:00.000Z')})===true);
 check('explicit disconnect with grant: action to resume', sessionActionNeeded({...shot19,explicitlyDisconnected:true})===true);
-check('no grant verified peer offline needs action', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:false})===true);
+check('verified device identity syncs without readable Google grant: no action', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:false,grantLinked:false,needsReauth:true,lastExchangeAt:'2026-12-18T12:04:00.000Z',nowMs:Date.parse('2026-12-19T21:13:00.000Z')})===false);
 check('unpaired no session needs action', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',peerOnline:null})===true);
 check('non-session problem still visible', visibleSessionProblem({message:'تعذر الاتصال بالشبكة'},shot)!==null);
 check('19Dec15:01 verified linked recent no warning', sessionActionNeeded({...shot19,needsReauth:true,peerLastSeenAt:'2026-12-19T12:58:00.000Z',nowMs:Date.parse('2026-12-19T13:01:00.000Z')})===false);
 console.log(`\n${pass} passed, ${fail} failed`); if(fail) process.exit(1);
+import { failureKind } from '../backend/src/core/sync/failureText';
+check('transient 401 is not expired Google grant', failureKind(new Error('401 unauthenticated'))==='not-authorised');
+check('true invalid_grant is session expiry', failureKind(new Error('invalid_grant'))==='session');
