@@ -131,7 +131,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
         if (!shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: listener?.health().state === 'live',
-          pending: await pendingCount(db).catch(() => 1),
+          pending: await pendingCount(db).catch(() => 1), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
           pairingOrTransfer: boot?.state !== 'verified',

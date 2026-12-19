@@ -15,11 +15,12 @@ check('offline restart with grant: no action', sessionActionNeeded({...shot19,bo
 const stale={...shot19,needsReauth:true,lastExchangeAt:'2026-12-19T12:04:00.000Z',peerLastSeenAt:'2026-12-19T12:04:00.000Z',nowMs:Date.parse('2026-12-19T12:17:00.000Z')};
 check('stale needsReauth + recent exchange: no action', sessionActionNeeded(stale)===false);
 check('stale needsReauth warning hidden', visibleSessionProblem({message:'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.'},stale)===null);
-check('genuine dead grant: one action', sessionActionNeeded({...shot19,needsReauth:true})===true);
-check('genuine dead grant warning visible', visibleSessionProblem({message:'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.'},{...shot19,needsReauth:true})!==null);
-check('old exchange + dead grant still warns', sessionActionNeeded({...shot19,needsReauth:true,lastExchangeAt:'2026-12-18T12:04:00.000Z',nowMs:Date.parse('2026-12-19T12:17:00.000Z')})===true);
+check('genuine dead grant: one action', sessionActionNeeded({...shot19,bootstrapState:'unpaired',needsReauth:true})===true);
+check('genuine dead grant warning visible', visibleSessionProblem({message:'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.'},{...shot19,bootstrapState:'unpaired',needsReauth:true})!==null);
+check('old exchange + dead grant still warns', sessionActionNeeded({...shot19,bootstrapState:'unpaired',needsReauth:true,lastExchangeAt:'2026-12-18T12:04:00.000Z',nowMs:Date.parse('2026-12-19T12:17:00.000Z')})===true);
 check('explicit disconnect with grant: action to resume', sessionActionNeeded({...shot19,explicitlyDisconnected:true})===true);
 check('no grant verified peer offline needs action', sessionActionNeeded({signedIn:false,bootstrapState:'verified',peerOnline:false})===true);
 check('unpaired no session needs action', sessionActionNeeded({signedIn:false,bootstrapState:'unpaired',peerOnline:null})===true);
 check('non-session problem still visible', visibleSessionProblem({message:'تعذر الاتصال بالشبكة'},shot)!==null);
+check('19Dec15:01 verified linked recent no warning', sessionActionNeeded({...shot19,needsReauth:true,peerLastSeenAt:'2026-12-19T12:58:00.000Z',nowMs:Date.parse('2026-12-19T13:01:00.000Z')})===false);
 console.log(`\n${pass} passed, ${fail} failed`); if(fail) process.exit(1);
