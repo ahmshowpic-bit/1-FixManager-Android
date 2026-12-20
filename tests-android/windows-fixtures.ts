@@ -108,7 +108,6 @@ const pay = async (d: Device, amount: number, at: string, note: string | null = 
 await pay(phone, 20000, '2026-12-13T10:00:00.000Z');
 await pay(pc, 20000, '2026-12-13T10:00:00.000Z');
 await both();
-console.log('PAY', JSON.stringify({ phone: await phone.db.all('SELECT id, amount, paid_at, deleted_at FROM repair_payments'), pc: await pc.db.all('SELECT id, amount, paid_at, deleted_at FROM repair_payments') }));
 check('D1 identical payments typed on both devices are two real movements on each side',
   (await count(phone.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')) === 2
   && (await count(pc.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')) === 2,
