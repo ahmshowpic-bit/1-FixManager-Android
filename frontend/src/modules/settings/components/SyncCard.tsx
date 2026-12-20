@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card';
 import { REPAIR_STATUS_LABEL, type RepairStatus } from '@shared/types/enums';
 import { formatEgp } from '@/lib/money';
 import { formatDateTime } from '@/lib/dates';
-import { lastSyncError, lastSyncErrorAt, lastSyncResult } from '@/lib/syncAutoRun';
+import { lastSyncError, lastSyncErrorAt, lastSyncResult, noteSyncLinked, runSyncOnOpen } from '@/lib/syncAutoRun';
 import { syncRunLine } from '@/lib/syncRunLine';
 import { linkGoogleAccount } from '@/lib/linkAccount';
 import { signOutQueue } from '@/lib/firebaseAuth';
@@ -180,6 +180,10 @@ export function SyncCard() {
         await linkGoogleAccount();
         linkActionAt.current = Date.now();
         setLinkedKnown(true);                 // the session is live now; the card must not wait for the next poll to say so
+        // The launch error was «no account linked», recorded before this link existed. It must not sit beside the
+        // success toast, and the exchange now has a session: run it once so the card reports the pairing state instead.
+        noteSyncLinked();
+        void runSyncOnOpen();
         toast.success('تم ربط حساب Google. المزامنة تعمل الآن.');
       } catch (e) {
         const m = (e as Error)?.message ?? '';

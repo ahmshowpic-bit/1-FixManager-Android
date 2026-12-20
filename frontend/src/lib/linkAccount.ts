@@ -9,6 +9,21 @@ import { DriveBackup } from './driveBackup';
 import { primeFirebaseConfig } from './firebaseConfigBoot';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { signInQueueWithGoogle, signInQueueWithGoogleIdToken } from './firebaseAuth';
+import { hasQueueSession } from './syncExchange';
+
+/**
+ * The success line is only true if the card will agree with it.
+ *
+ * Firebase can return a user and still leave no queue session behind (its token refused, or a newer auth event
+ * replacing this one). The toast used to come from the sign-in call alone, so it could say «تم ربط» while the card
+ * and the exchange went on saying there was no account — the contradiction he filmed on 20 Dec. One check, after the
+ * session is applied, keeps the two in one voice: either the session is there and every surface sees it, or he is
+ * told the link did not finish and can try again.
+ */
+const requireSession = (uid: string): { ok: true; uid: string } => {
+  if (!hasQueueSession()) throw new Error('لم تكتمل جلسة المزامنة بعد الربط. حاول مرة أخرى.');
+  return { ok: true, uid };
+};
 
 export async function linkGoogleAccount(): Promise<{ ok: true; uid: string }> {
   await primeFirebaseConfig();
@@ -19,11 +34,11 @@ export async function linkGoogleAccount(): Promise<{ ok: true; uid: string }> {
     if (g.cancelled) throw new Error('cancelled');
     if (!g.idToken) throw new Error('لم يكتمل التحقق من حساب Google. حاول مرة أخرى.');
     const s = await signInQueueWithGoogleIdToken(cfg, g.idToken);
-    return { ok: true, uid: s.uid };
+    return requireSession(s.uid);
   }
   const r = await DriveBackup.connect();
   if (r.cancelled) throw new Error('cancelled');
   if (!r.accessToken) throw new Error('لم يكتمل تصريح حساب Google. حاول مرة أخرى.');
   const s = await signInQueueWithGoogle(cfg, r.accessToken);
-  return { ok: true, uid: s.uid };
+  return requireSession(s.uid);
 }

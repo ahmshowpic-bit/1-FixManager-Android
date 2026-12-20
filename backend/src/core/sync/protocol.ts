@@ -27,7 +27,7 @@ import type { ADb } from '../database/adb';
 import { txFor } from '../database/adb';
 import { pendingCount, withJournalPaused } from '../database/changeLog';
 import {
-  DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, canonicalTable, columnsOf, digestCanonical, digestDatabase, foreignKeys, isContentColumn, referenceFailures,
+  DERIVED, MERGE_ORDER, POLYMORPHIC, canonicalRow, canonicalTable, columnsOf, digestDatabase, foreignKeys, isContentColumn, referenceFailures,
   type MergeTable, type Row, type TableDigest,
 } from './canonical';
 import { snapshotOf, withBalanceGuardsLifted } from './merge';

@@ -25,6 +25,18 @@ export const lastSyncAt = (): string | null => lastAt;
 export const lastSyncError = (): string | null => lastError;
 /** A later successful exchange clears the stale launch error from the card. */
 export function noteSyncSuccess(): void { lastError = null; lastErrorAt = null; }
+/**
+ * A successful link answers the launch error and nothing else did.
+ *
+ * The launch exchange on a phone that was not linked yet fails with «لا يوجد حساب Google مرتبط بهذا الهاتف». That
+ * sentence stayed on the card beside a live «تم ربط حساب Google» toast, because only a successful exchange clears
+ * it and the launch run happens once. Clearing it here, and allowing one more run, is what lets the card report the
+ * real outcome of the link — the pairing state — instead of the reason it failed before the link existed.
+ */
+export function noteSyncLinked(): void {
+  lastError = null; lastErrorAt = null;
+  ran = false;                 // the next runSyncOnOpen() performs a real exchange with the session he just made
+}
 export const lastSyncErrorAt = (): string | null => lastErrorAt;
 /** True only while an exchange attempt is genuinely in flight: the one thing that may make the card say it is trying. */
 export const syncInFlight = (): boolean => inFlight !== null;

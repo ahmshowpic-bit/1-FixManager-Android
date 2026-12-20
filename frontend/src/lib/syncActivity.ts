@@ -4,6 +4,9 @@ export interface SyncActivityBootstrap {
   peerOnline?: boolean | null;
   transferPaused?: boolean;
   reconciling?: boolean;
+  /** Section progress of the first transfer, so the shade can carry a real percentage. */
+  chunksDone?: number;
+  chunksTotal?: number;
 }
 
 export interface SyncActivityStatus {
@@ -89,9 +92,9 @@ export function syncNotificationFor(
     return { title: 'نقل البيانات متوقف مؤقتًا', text: 'سيكمل تلقائيًا عند عودة الكمبيوتر.', progress: -1 };
   }
   if (!isSyncExchangeActive(status)) return null;
-  const pct = boot && boot.chunksTotal > 0
-    ? Math.min(100, Math.round((boot.chunksDone / boot.chunksTotal) * 100))
-    : -1;
+  const done = boot?.chunksDone ?? 0;
+  const total = boot?.chunksTotal ?? 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : -1;
   const title = boot?.state === 'bootstrapping' || boot?.state === 'verifying'
     ? 'جارٍ نقل بيانات المحل من الكمبيوتر'
     : 'جارٍ المزامنة مع الكمبيوتر';

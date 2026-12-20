@@ -69,7 +69,7 @@ export interface SyncStatus {
   waiting?: number;
   /** the feed that makes sync instant; null when it is not running at all */
   listener?: SyncListenerHealth | null;
-  listenerWhy?: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null;
+  listenerWhy?: 'no-config' | 'no-session' | 'no-token' | 'unpaired' | 'sdk' | null;
   /** what the silent duplicate cleanup removed on this device, if it removed anything */
   deduped?: { removed: number; at: string; groups: number } | null;
   listenerError?: string | null;

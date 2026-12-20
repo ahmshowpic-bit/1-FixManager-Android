@@ -10,7 +10,19 @@
  * predates his action and must not flip the card back. `statusFresh` is false for that one stale answer; the
  * next poll is fresh and rules again.
  */
-export type ListenerWhy = 'no-config' | 'no-session' | 'no-token' | 'sdk' | null | undefined;
+export type ListenerWhy = 'no-config' | 'no-session' | 'no-token' | 'unpaired' | 'sdk' | null | undefined;
+
+/**
+ * Which reasons the feed gives are facts about the Google session. Only these may overrule a live one.
+ *
+ * The rest say nothing about whether an account is linked: 'no-config' is this build, 'sdk' is the SDK refusing to
+ * attach, and 'unpaired' is the pairing gate — the feed deliberately does not start before the computer authorises
+ * this phone (core/sync/supervisor feedMayStart). Reading that gate as a session fact is what made a successful link
+ * flip straight back to «ربط حساب Google» and kept the pairing-code entry off the card, so a phone that had never
+ * been paired could not pair at all: the card needs linked=true to render the code, and the gate kept saying it was
+ * not linked.
+ */
+export const listenerReasonIsSessionFact = (why: ListenerWhy): boolean => why === 'no-session' || why === 'no-token';
 
 export function effectiveLinked(a: {
   /** What this screen last knew: from the status route, or set by the link/disconnect he just pressed. */
@@ -19,7 +31,7 @@ export function effectiveLinked(a: {
   /** False only when the status answer predates his own link/disconnect press. */
   statusFresh: boolean;
 }): boolean | null {
-  if (a.statusFresh && (a.listenerWhy === 'no-session' || a.listenerWhy === 'no-token')) return false;
+  if (a.statusFresh && listenerReasonIsSessionFact(a.listenerWhy)) return false;
   return a.linkedKnown;
 }
 

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { signOutQueue } from '@/lib/firebaseAuth';
 import { linkGoogleAccount } from '@/lib/linkAccount';
+import { noteSyncLinked } from '@/lib/syncAutoRun';
 
 /**
  * «اربط حساب Google»: one consent, and it does both things he needs — who he is, and the Drive folder the backup goes to.
@@ -30,6 +31,7 @@ export function SignInCard() {
     try {
       // the same one link the sync card and the home prompt use: consent, queue sign-in, backup scope
       await linkGoogleAccount();
+      noteSyncLinked();   // the launch error «لا يوجد حساب Google مرتبط» was recorded before this link existed
       toast.success('تم ربط حساب Google. المزامنة تعمل الآن.');
     } catch (e) {
       const m = (e as Error)?.message ?? '';

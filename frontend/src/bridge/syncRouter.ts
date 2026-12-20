@@ -98,7 +98,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     });
   }
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
-  let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'sdk' | null = null;
+  let watchWhy: 'no-config' | 'no-session' | 'no-token' | 'unpaired' | 'sdk' | null = null;
   // startWatch mutex + generation: concurrent starters join one attempt, and
   // a stop during an in-flight start invalidates it — feeds/listeners are
   // never leaked by overwriting the references without stopping the old ones.
@@ -125,7 +125,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // state and may adopt the authorised bootstrap; fenced/verify-failed with
     // generation+identity restart the listener passively (applying fenced,
     // idle exchange gated to zero quota below).
-    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) { stopWatch(); watchWhy = 'no-session'; return false; }
+    // Not started because this phone is not paired yet — a fact about the pairing, never about the Google session.
+    // It used to report 'no-session' here, and the card reads that word as «الحساب غير مرتبط»: a phone that had just
+    // linked its account was told to link it again and never saw the pairing-code entry (lib/syncLinkState).
+    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) { stopWatch(); watchWhy = 'unpaired'; return false; }
     // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
     // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
     // runs twice at once, so a slow one delays the next rather than piling up.
