@@ -101,7 +101,7 @@ for (const [method, path] of [['GET', '/dashboard'], ['GET', '/settings'], ['GET
 check('sync-only: POST /sync/run allowed', await allowed(['sync'], { method: 'POST', path: '/sync/run' }));
 check('sync-only: duplicate merge allowed (sync housekeeping)', await allowed(['sync'], { method: 'POST', path: '/repairs/duplicates/7/merge' }));
 check('sync-only: backup blocked', !(await allowed(['sync'], REQUEST.backup!)));
-check('repairs-only: customer phone lookup allowed', await allowed(['repairs'], { method: 'GET', path: '/customers/search', query: { q: '01145194588' } }));
+check('repairs-only: customer phone lookup allowed', await allowed(['repairs'], { method: 'GET', path: '/customers/search', query: { q: '01000000013' } }));
 check('repairs-only: part search + categories allowed',
   await allowed(['repairs'], { method: 'GET', path: '/inventory/items/search' })
   && await allowed(['repairs'], { method: 'GET', path: '/inventory/categories' }));

@@ -140,9 +140,12 @@ const seedShop = (db: Database.Database): void => {
     __author: 'pc', __seq: 11, __acceptedAt: '2026-12-17T11:00:00.000Z', __changed: ['notes'],
     __base: { fields: { notes: null }, deleted: false } }));
   await applyMergeBundle(a, incoming as never);
-  check('a future device-clock stamp does not beat first acceptance',
+  // a field both devices changed is a question whatever the stamps say: the device clock is never consulted, and his
+  // value is not replaced until he answers
+  check('a future device-clock stamp does not beat his own value',
     (A.db.prepare('SELECT notes FROM repairs WHERE id = 1').get() as { notes: string }).notes === 'القيمة المقبولة أولًا'
-    && (await openReview(a)).some((e) => e.column === 'notes' && e.lost === 'من المستقبل'));
+    && (await openConflictCount(a)) === 1
+    && !(await openReview(a)).some((e) => e.column === 'notes'), `questions=${await openConflictCount(a)}`);
   // unsent work is never pruned, whatever its stamp
   const pendingBefore = cnt(A.db, 'SELECT count(*) AS n FROM change_log WHERE sent_at IS NULL');
   const { pruneDelivered } = await import('../backend/src/core/database/changeLog');

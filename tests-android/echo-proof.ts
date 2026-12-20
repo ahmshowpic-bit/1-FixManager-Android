@@ -34,7 +34,7 @@ const pending = async (db: NodeADb, tbl?: string): Promise<number> =>
 
 const pc = open('pc.db');
 const phone = open('phone.db');
-await pc.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387'), ('سيد عبد الله','01000998877')");
+await pc.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011'), ('عميل ب','01000998877')");
 await pc.run("INSERT INTO categories (name) VALUES ('شاشات')");
 await pc.run("INSERT INTO items (name, name_norm, category_id, sell_price, purchase_price, quantity, updated_by) VALUES ('شاشة A52','شاشة a52',1,90000,60000,4,'أحمد')");
 for (const [n, code] of [[400, 'DV-0400'], [401, 'DV-0401'], [402, 'DV-0402']] as Array<[number, string]>) {

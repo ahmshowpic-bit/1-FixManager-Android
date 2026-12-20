@@ -20,7 +20,7 @@ await claim(pc);
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل الكومبيوتر','01000000010')");
 await pc.db.run(`INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at)
                  VALUES (201,'DV-0201',201,1,'X626B','بطارية',75000,75000,'in_repair','2026-12-14T09:00:00.000Z')`);
-await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01145194588' WHERE id = 1");
+await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01000000013' WHERE id = 1");
 
 // the phone holds real divergent data, plus device-bound settings that must survive a replace
 await phone.db.run("INSERT INTO customers (name, phone) VALUES ('عميل الموبايل القديم','01000000099')");

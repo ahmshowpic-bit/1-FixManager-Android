@@ -15,7 +15,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, bundleFrom, MERGE_ORDER, openReview } from '../backend/src/core/sync/merge';
-import { openConflictCount, openNotices } from '../backend/src/core/sync/conflicts';
+import { openConflictCount, openConflicts, openNotices, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { makeWorld, claim, pairAndBootstrap, count, checker, type Device } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 
@@ -56,32 +56,47 @@ await pc.db.run("INSERT INTO stock_movements (item_id, change_qty, reason) VALUE
 await pairAndBootstrap(pc, phone);
 const tick = async (d: Device) => firestoreExchange(d.db, d.ctx);
 const both = async () => { await tick(phone); await tick(pc); await tick(phone); await tick(pc); };
+const answerFor = async (d: Device, deviceCode: string): Promise<number> => {
+  const open = await openConflicts(d.db);
+  const hit = open.find((q) => {
+    const row = (q.localRow ?? q.remoteRow ?? {}) as Record<string, unknown>;
+    return String(row.device_code ?? '') === deviceCode;
+  });
+  if (hit) await resolveConflict(d.db, hit.id, 'remote');
+  return hit ? 1 : 0;
+};
 const notesOf = async (d: Device) => (await d.db.get<{ notes: string }>("SELECT notes FROM repairs WHERE device_code = 'DV-0001'"))?.notes;
 
-// B. both edit the same field; the phone publishes first, so its value wins on both
+// B. both edit the same field: a question, never a silent replacement — his value stays and his answer settles it
 await phone.db.run("UPDATE repairs SET notes = 'من الموبايل' WHERE device_code = 'DV-0001'");
 await pc.db.run("UPDATE repairs SET notes = 'من الكومبيوتر' WHERE device_code = 'DV-0001'");
 await tick(phone); await tick(pc); await tick(phone);
-check('B the first-accepted same-field value wins on both devices, no question',
-  (await notesOf(phone)) === 'من الموبايل' && (await notesOf(pc)) === 'من الموبايل'
-  && (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0,
-  `phone=${await notesOf(phone)} pc=${await notesOf(pc)}`);
-check('B the losing value is in the review log naming only notes',
-  [...(await openReview(phone.db)), ...(await openReview(pc.db))]
-    .some((e) => e.column === 'notes' && e.lost === 'من الكومبيوتر'));
+check('B neither device replaces the other side edit',
+  (await notesOf(phone)) === 'من الموبايل' && (await notesOf(pc)) === 'من الكومبيوتر'
+  && (await openConflictCount(phone.db)) === 1 && (await openConflictCount(pc.db)) === 1,
+  `phone=${await notesOf(phone)} pc=${await notesOf(pc)} questions=${await openConflictCount(phone.db)}/${await openConflictCount(pc.db)}`);
+check('B nothing was silently overwritten behind his back',
+  ![...(await openReview(phone.db)), ...(await openReview(pc.db))].some((e) => e.column === 'notes'));
+await answerFor(pc, 'DV-0001');   // he answers on the computer: take the phone's version
 await both();
-check('B replaying exchanges inserts nothing and asks nothing',
-  (await count(pc.db, 'SELECT COUNT(*) AS n FROM repairs')) === 2 && (await openConflictCount(pc.db)) === 0);
+check('B his answer puts one value on both devices, and replaying asks nothing new',
+  (await notesOf(phone)) === 'من الموبايل' && (await notesOf(pc)) === 'من الموبايل'
+  && (await openConflictCount(pc.db)) === 0
+  && (await count(pc.db, 'SELECT COUNT(*) AS n FROM repairs')) === 2,
+  `phone=${await notesOf(phone)} pc=${await notesOf(pc)}`);
 
 // C. the other acceptance order, then a sequential edit
 await phone.db.run("UPDATE repairs SET labor_cost = 25000, total = 25000 WHERE device_code = 'DV-0002'");
 await pc.db.run("UPDATE repairs SET labor_cost = 32000, total = 32000 WHERE device_code = 'DV-0002'");
 await tick(pc); await tick(phone); await tick(pc);   // computer accepted first
-check('C the computer-first value wins on the phone too',
-  (await phone.db.get<{ labor_cost: number }>("SELECT labor_cost FROM repairs WHERE device_code = 'DV-0002'"))?.labor_cost === 32000,
-  JSON.stringify({ phone: await phone.db.get("SELECT labor_cost, total FROM repairs WHERE device_code = 'DV-0002'"),
-    pc: await pc.db.get("SELECT labor_cost, total FROM repairs WHERE device_code = 'DV-0002'"),
-    reviewPhone: await openReview(phone.db), reviewPc: await openReview(pc.db) }));
+const costC = async (d: Device) => (await d.db.get<{ labor_cost: number }>("SELECT labor_cost FROM repairs WHERE device_code = 'DV-0002'"))?.labor_cost;
+check('C the computer-first edit asks on the phone instead of replacing his value',
+  (await costC(phone)) === 25000 && (await openConflictCount(phone.db)) >= 1,
+  JSON.stringify({ phone: await costC(phone), pc: await costC(pc), questions: await openConflictCount(phone.db) }));
+await answerFor(phone, 'DV-0002');   // he answers on the phone: take the computer's version
+await tick(phone); await tick(pc); await tick(phone);
+check('C his answer lands the computer value', (await costC(phone)) === 32000 && (await costC(pc)) === 32000,
+  `phone=${await costC(phone)} pc=${await costC(pc)}`);
 await phone.db.run("UPDATE repairs SET labor_cost = 33000, total = 33000 WHERE device_code = 'DV-0002'");
 await both();
 check('C a sequential edit after seeing the winner applies normally',
@@ -93,9 +108,11 @@ const pay = async (d: Device, amount: number, at: string, note: string | null = 
 await pay(phone, 20000, '2026-12-13T10:00:00.000Z');
 await pay(pc, 20000, '2026-12-13T10:00:00.000Z');
 await both();
+console.log('PAY', JSON.stringify({ phone: await phone.db.all('SELECT id, amount, paid_at, deleted_at FROM repair_payments'), pc: await pc.db.all('SELECT id, amount, paid_at, deleted_at FROM repair_payments') }));
 check('D1 identical payments typed on both devices are two real movements on each side',
   (await count(phone.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')) === 2
-  && (await count(pc.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')) === 2);
+  && (await count(pc.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')) === 2,
+  `phone=${await count(phone.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')} pc=${await count(pc.db, 'SELECT COUNT(*) AS n FROM repair_payments WHERE amount = 20000')}`);
 await pay(phone, 30000, '2026-12-14T09:00:00.000Z');
 await pay(pc, 30000, '2026-12-14T09:00:05.000Z');
 await both();

@@ -34,7 +34,7 @@ const open = (name: string) => {
 const pc = open('pc.db');
 const phone = open('phone.db');
 
-await pc.run("INSERT INTO customers (name, phone) VALUES ('سيد عبد الله','01000000001')");
+await pc.run("INSERT INTO customers (name, phone) VALUES ('عميل ب','01000000001')");
 await pc.run("INSERT INTO categories (name) VALUES ('شاشات')");
 await pc.run("INSERT INTO items (name, name_norm, category_id, sell_price, purchase_price, quantity, updated_by) VALUES ('شاشة A52','شاشة a52',1,90000,60000,4,'أحمد')");
 // handed over on the computer at 21:00

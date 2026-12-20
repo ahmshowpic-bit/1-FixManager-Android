@@ -71,8 +71,8 @@ check('5 a question is filed on each side', q5.length === 1 && (await openConfli
 if (q5[0]) await resolveConflict(phone.db, q5[0].id, 'remote');
 for (let i = 0; i < 3; i++) { await tick(phone); await tick(pc); }
 const review = [...(await openReview(phone.db)), ...(await openReview(pc.db))];
-// KNOWN GAP (reported): the answering side closes its own question and both devices end on one value, but the
-// counterpart's duplicate question is only closed when that row re-travels, which an unchanged value does not do.
+// KNOWN GAP (reported, still open): the answering side closes its own question and both devices end on one value, but the
+// counterpart's duplicate question is not closed by the answer alone.
 check('5 his answer settles both devices and nothing is silently overwritten',
   (await phone.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE code_number = 173'))?.notes === 'ملاحظة الكومبيوتر'
   && (await pc.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE code_number = 173'))?.notes === 'ملاحظة الكومبيوتر'

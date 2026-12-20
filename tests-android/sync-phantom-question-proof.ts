@@ -12,7 +12,7 @@ import { openConflictCount } from '../backend/src/core/sync/conflicts';
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')");
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')");
 await pairAndBootstrap(pc, phone);
 const tick = async (d: Device) => firestoreExchange(d.db, d.ctx);
 const both = async () => { await tick(phone); await tick(pc); await tick(phone); await tick(pc); };
@@ -25,7 +25,7 @@ check('and the computer asks nothing either', (await openConflictCount(pc.db)) =
 check('and no loser is logged for a non-difference',
   (await openReview(phone.db)).length === 0 && (await openReview(pc.db)).length === 0);
 const cust = await pc.db.get<{ name: string; phone: string }>('SELECT name, phone FROM customers WHERE id = 1');
-check('the customer is still one row with the same details on both', cust?.name === 'محمد مصطفى', JSON.stringify(cust));
+check('the customer is still one row with the same details on both', cust?.name === 'عميل أ', JSON.stringify(cust));
 await both();
 check('further exchanges keep it quiet', (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0);
 

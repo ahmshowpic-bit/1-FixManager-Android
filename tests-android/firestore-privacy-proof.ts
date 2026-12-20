@@ -23,7 +23,7 @@ const fake = await fakeFirestore();
 const client = createFirestoreClient({ projectId: 'demo', apiKey: 'k', baseUrl: fake.url });
 await client.useToken('owner', 'emulator-shop');
 
-o.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد','01111245387')").run();
+o.db.prepare("INSERT INTO customers (name, phone) VALUES ('محمد','01000000011')").run();
 o.db.prepare("INSERT INTO technicians (name, pin_hash) VALUES ('فني','HASHED-PIN-VALUE')").run();
 o.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('shop_name','محل أحمد')").run();
 

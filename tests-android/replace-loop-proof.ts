@@ -16,7 +16,7 @@ const { check, done } = checker();
 const { pc, phone } = await makeWorld();
 await claim(pc);
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل الكومبيوتر','01000000010')");
-await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01145194588' WHERE id = 1");
+await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01000000013' WHERE id = 1");
 
 // phone holds previous/partial data of its own
 await phone.db.run("INSERT INTO customers (name, phone) VALUES ('بيانات سابقة','01000000099')");

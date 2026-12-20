@@ -35,7 +35,7 @@ for (let i = 0; i < 1600; i++) {
   await pc.db.run('INSERT INTO customers (name, phone, notes) VALUES (?, ?, ?)',
     `عميل ${i}`, `011${String(10000000 + i)}`, filler);
 }
-await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01145194588' WHERE id = 1");
+await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01000000013' WHERE id = 1");
 
 // the phone holds its own divergent data
 await phone.db.run("INSERT INTO customers (name, phone) VALUES ('عميل الموبايل القديم','01000000099')");

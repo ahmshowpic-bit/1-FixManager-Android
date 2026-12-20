@@ -32,7 +32,7 @@ const daysAgo = (n: number): string => new Date(now.getTime() - n * DAY).toISOSt
 const phone = open('phone.db');
 const pc = open('pc.db');
 const photos = new PhotosService(phone);
-await phone.run("INSERT INTO customers (name, phone) VALUES ('سيد عبد الله','01000000001')");
+await phone.run("INSERT INTO customers (name, phone) VALUES ('عميل ب','01000000001')");
 
 const mk = async (n: number, code: string, status: string, delivered: string | null, receivedDaysAgo: number): Promise<number> => {
   await phone.run(`INSERT INTO repairs (repair_number, device_code, code_prefix, code_number, customer_id, device_model, parts_total, labor_cost, discount, total, status, updated_by, received_at, delivered_at)

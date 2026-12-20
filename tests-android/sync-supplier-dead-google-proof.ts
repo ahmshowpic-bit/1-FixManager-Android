@@ -8,18 +8,18 @@ import { sessionActionNeeded, visibleSessionProblem } from '../backend/src/core/
 const { check, done } = checker();
 const { fake, pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مصطفي بلو','01067666942')");
+await pc.db.run("INSERT INTO suppliers (name, phone) VALUES ('مورد تجربة','01000000012')");
 await pc.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
-  VALUES (1,'رصيد سابق',1,5704300,5704300,0)`);
-await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,5254000,'2026-12-18T10:00:00.000Z')");
-await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,5254000)');
+  VALUES (1,'رصيد سابق',1,1200000,1200000,0)`);
+await pc.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) VALUES (1,990000,'2026-12-18T10:00:00.000Z')");
+await pc.db.run('INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount) VALUES (1,1,990000)');
 await pairAndBootstrap(pc, phone);
 
 const totals = async (d: typeof pc) => ({
   purchases: await count(d.db, 'SELECT COALESCE(SUM(total_cost),0) AS n FROM supplier_purchases'),
   paid: await count(d.db, 'SELECT COALESCE(SUM(amount),0) AS n FROM supplier_payments'),
 });
-check('starting totals match live PC', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5704300, paid: 5254000 }));
+check('starting totals match live PC', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1200000, paid: 990000 }));
 
 await phone.db.run(`INSERT INTO supplier_purchases (supplier_id,item_name,quantity,unit_cost,total_cost,paid_amount)
   VALUES (1,'فاتورة هاتف',1,178000,178000,0)`);
@@ -27,7 +27,7 @@ await phone.db.run("INSERT INTO supplier_payments (supplier_id,amount,paid_at) V
 await phone.db.run(`INSERT INTO supplier_payment_allocations (payment_id,purchase_id,amount)
   SELECT p.id, pu.id, 100000 FROM supplier_payments p, supplier_purchases pu
   WHERE p.amount=100000 AND pu.total_cost=178000 ORDER BY p.id DESC, pu.id DESC LIMIT 1`);
-check('phone totals match live phone', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 5882300, paid: 5354000 }));
+check('phone totals match live phone', JSON.stringify(await totals(phone)) === JSON.stringify({ purchases: 1234500, paid: 987600 }));
 
 const published = await firestoreExchange(phone.db, phone.ctx);
 check('phone publishes supplier transaction', published.sent >= 3 && published.failed.length === 0, JSON.stringify(published.failed));
@@ -40,11 +40,11 @@ await pc.db.run(`INSERT INTO settings (key,value) VALUES ('sync_last_rest_drain_
   ON CONFLICT(key) DO UPDATE SET value=excluded.value`, String(Date.now()));
 const received = await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
 check('PC drains despite live listener + fresh drain stamp', received.read >= 3, `read=${received.read}`);
-check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000 }), JSON.stringify(await totals(pc)));
-check('supplier due becomes 5,283 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 528300);
+check('PC totals become phone totals exactly', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600 }), JSON.stringify(await totals(pc)));
+check('supplier due becomes 2,469 EGP', (await totals(pc)).purchases - (await totals(pc)).paid === 246900);
 
 const again = await firestoreExchange(pc.db, { ...pc.ctx, listenerLive: true });
-check('second PC exchange does not duplicate', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 5882300, paid: 5354000 }) && again.received === 0);
+check('second PC exchange does not duplicate', JSON.stringify(await totals(pc)) === JSON.stringify({ purchases: 1234500, paid: 987600 }) && again.received === 0);
 
 const shot = { signedIn: false, bootstrapState: 'bootstrapping', peerOnline: true, reconciling: true, grantLinked: true, needsReauth: true };
 check('dead Google + linked + syncing + phone connected: no action', sessionActionNeeded(shot) === false);

@@ -16,7 +16,7 @@ await claim(pc);
 const bulk = async (sql: string, rows: string[]) => {
   for (let i = 0; i < rows.length; i += 200) await pc.db.exec(`${sql} VALUES ${rows.slice(i, i + 200).join(',')}`);
 };
-await pc.db.run("UPDATE shop_profile SET name='المتخصص', phone='01145194588' WHERE id=1");
+await pc.db.run("UPDATE shop_profile SET name='المتخصص', phone='01000000013' WHERE id=1");
 await bulk('INSERT INTO device_models (name, name_norm)', Array.from({ length: 120 }, (_, i) => `('Model ${i}','model${i}')`));
 await bulk('INSERT INTO items (name, name_norm, category_id, quantity, purchase_price, sell_price)',
   Array.from({ length: 800 }, (_, i) => `('صنف ${i}','صنف ${i}',1,0,${1000 + i},${2000 + i})`));

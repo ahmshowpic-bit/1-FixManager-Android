@@ -11,7 +11,7 @@ import { linkShop, localBootstrap, startPairing, submitPairingRequest } from '..
 const { check, done } = checker();
 const { pc, phone } = await makeWorld();
 await claim(pc);
-await pc.db.run("INSERT INTO customers (name, phone) VALUES ('محمد مصطفى','01111245387')");
+await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل أ','01000000011')");
 await pc.db.run("UPDATE change_log SET sent_at = '2026-12-01T00:00:00.000Z' WHERE sent_at IS NULL");
 
 check('seedQueueOnce is a no-op now', (await seedQueueOnce(phone.db, 'android')) === 0);

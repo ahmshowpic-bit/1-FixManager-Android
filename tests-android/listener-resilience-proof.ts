@@ -18,7 +18,7 @@ const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : '
 // protocol 2 — claim + pair first, then the computer row arrives by exchange.
 const { fake, pc: pcDev, phone: phoneDev } = await makeWorld();
 await claim(pcDev);
-await pcDev.db.run("INSERT INTO customers (name, phone) VALUES ('سيد عبد الله','01000000001')");
+await pcDev.db.run("INSERT INTO customers (name, phone) VALUES ('عميل ب','01000000001')");
 await pairAndBootstrap(pcDev, phoneDev);
 const phone = phoneDev.db; const pc = pcDev.db;
 await firestoreExchange(pc, pcDev.ctx);

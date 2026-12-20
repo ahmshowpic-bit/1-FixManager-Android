@@ -34,7 +34,7 @@ const { check, done } = checker();
 const { pc, phone, freshPhone } = await makeWorld();
 await claim(pc);
 await pc.db.run("INSERT INTO customers (name, phone) VALUES ('عميل الكومبيوتر','01000000010')");
-await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01145194588' WHERE id = 1");
+await pc.db.run("UPDATE shop_profile SET name = 'المتخصص', phone = '01000000013' WHERE id = 1");
 await linkShop(phone.db, SHOP);
 
 // --- made-up code first, then the real code; PC clock 1h ahead (expiry written +1h) ---
