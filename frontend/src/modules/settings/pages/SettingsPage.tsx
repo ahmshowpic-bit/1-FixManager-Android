@@ -3,6 +3,7 @@ import { ErrorState } from '@/components/ErrorState';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
 import { BackupActionsCard } from '../components/BackupActionsCard';
 import { SyncCard } from '../components/SyncCard';
+import { SyncDiagnosticsCard } from '../components/SyncDiagnosticsCard';
 import { LockOptionsCard } from '../components/LockOptionsCard';
 import { PinCard } from '../components/PinCard';
 import { StaffCard } from '../components/StaffCard';
@@ -37,6 +38,7 @@ export function SettingsPage() {
           {/* Sync and backup do not depend on the settings read: hiding them behind it
               left no way to fix a link or take a copy exactly when something was wrong. */}
           {isPhoneBuild() && <SyncCard />}
+          {isPhoneBuild() && <SyncDiagnosticsCard />}
           {isPhoneBuild() && <BackupActionsCard />}
         </div>
       </div>

@@ -96,8 +96,19 @@ export interface SyncConflict {
 }
 
 /** The exchange with the computer (phone build only: the router lives in the Android bridge). */
+/** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
+export interface SyncDiagLine {
+  at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'idle';
+  sent?: number; received?: number; bytes?: number; ms?: number; error?: string;
+  bootstrap?: string; detail?: string | null; shopId?: boolean; session?: boolean; listener?: string;
+}
+
 export const syncApi = {
-  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
+  status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
+  /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
+  diag: async () => (await request<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
+  diagFlag: async (on: boolean) => (await request<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
+  diagClear: async () => (await request<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
   ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
   /** present the code shown on the computer; the phone stays read-only until the first transfer verifies */
   submitPairing: async (code: string) =>
