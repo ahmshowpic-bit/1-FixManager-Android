@@ -135,7 +135,9 @@ export function SyncCard() {
 
   const open = questions.filter((c) => !later.includes(c.id));
   const errorLine = lastSyncError();
-  const runLine = syncRunLine({ last: lastSyncResult(), at: boot?.lastExchangeAt ?? null, error: errorLine, errorAt: lastSyncErrorAt() }, formatDateTime);
+  // One time on both devices (his requirement): the later of this device's exchange and the computer's.
+  const sharedAt = boot?.sharedLastExchangeAt ?? boot?.lastExchangeAt ?? null;
+  const runLine = syncRunLine({ last: lastSyncResult(), at: sharedAt, error: errorLine, errorAt: lastSyncErrorAt() }, formatDateTime);
   /**
    * One calm line about whether changes arrive by themselves. The mechanism and its
    * counters are programmer detail and never reach the screen; only the state the
@@ -161,7 +163,7 @@ export function SyncCard() {
   })();
   const syncStateLine = truth
     ? { tone: truth.tone === 'warn' ? 'warn' as const : 'ok' as const,
-        text: [truth.title, truth.state === 'working' && truth.at ? `آخر مزامنة ناجحة: ${formatDateTime(truth.at)}.` : truth.text].filter(Boolean).join(' — ') }
+        text: [truth.title, truth.state === 'working' && truth.at ? `آخر مزامنة ناجحة: ${formatDateTime(sharedAt ?? truth.at)}.` : truth.text].filter(Boolean).join(' — ') }
     : fallbackLine;
 
   const [linking, setLinking] = useState(false);
@@ -327,6 +329,16 @@ export function SyncCard() {
       return {
         paused: true,
         step: 'الكمبيوتر غير متصل',
+        progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
+        text: '',
+      };
+    }
+    // The computer stopped following the transfer (its heartbeat is gone or it stopped taking chunks): a named state with
+    // no spinner, exactly like the card on the computer says «توقّف الإرسال». It resumes by itself on the next contact.
+    if (boot.stalled) {
+      return {
+        paused: true,
+        step: 'توقّف الإرسال — الكمبيوتر لم يتابع، ويُستأنف عند أول اتصال',
         progress: boot.chunksTotal > 0 ? Math.min(1, boot.chunksDone / boot.chunksTotal) : undefined,
         text: '',
       };

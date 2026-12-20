@@ -14,7 +14,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, MERGE_ORDER, openReview, setFieldState, type MergeBundle } from '../backend/src/core/sync/merge';
-import { openConflictCount } from '../backend/src/core/sync/conflicts';
+import { openConflictCount, openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -54,7 +54,7 @@ check('gate 1: applying the same bundle twice duplicates no stock movement', mov
 check('gate 1: and no cash movement', cash() === cashAfterFirst);
 check('gate 1: and inserts nothing anywhere', Object.values(second.inserted).reduce((s, n) => s + n, 0) === 0);
 
-// gate 2: both edit the same fields from the same base; this device's edit was accepted first
+// gate 2: both edit the same fields from the same base — a question, and his value stays until he answers
 A.db.prepare("UPDATE repairs SET labor_cost = 25000, total = 115000, updated_by = 'المدير' WHERE id = ?").run(localRepair.id);
 await setFieldState(a, 'repairs', localRepair.id, ['labor_cost', 'total'], 'android', 50, '2026-12-17T10:00:00.000Z');
 B.db.prepare("UPDATE repairs SET labor_cost = 30000, total = 120000 WHERE repair_number = 1").run();
@@ -65,24 +65,30 @@ const incoming = (acceptedAt: string, base: Record<string, unknown>) => {
   return d as never;
 };
 const third = await applyMergeBundle(a, incoming('2026-12-17T11:00:00.000Z', { labor_cost: 20000, total: 110000 }));
-check('gate 2: a later-accepted same-field edit files no question', third.conflicts.length === 0 && (await openConflictCount(a)) === 0,
+const cost = () => (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost;
+check('gate 2: a same-field two-sided edit is filed as a question', third.conflicts.length === 1 && (await openConflictCount(a)) === 1,
   JSON.stringify(third.conflicts));
-check('gate 2: the first-accepted value stays on the row', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 25000);
+check('gate 2: his own value stays on the row', cost() === 25000, `labor_cost=${cost()}`);
+const q2 = (await openConflicts(a))[0];
+check('gate 2: the question carries both versions', !!q2
+  && q2.fields.some((f) => f.column === 'labor_cost' && Number(f.local) === 25000 && Number(f.remote) === 30000),
+  JSON.stringify(q2?.fields ?? []));
+if (q2) await resolveConflict(a, q2.id, 'remote');
+check('gate 2: his answer applies and closes it', cost() === 30000 && (await openConflictCount(a)) === 0, `labor_cost=${cost()}`);
 const review1 = await openReview(a);
-check('gate 2: the loser is kept in the review log with both values, timestamps never offered',
-  review1.some((e) => e.column === 'labor_cost' && e.kept === '25000' && e.lost === '30000')
-  && review1.every((e) => !/_at$/.test(e.column ?? '')), JSON.stringify(review1));
+check('gate 2: nothing was silently overwritten', !review1.some((e) => e.column === 'labor_cost'),
+  JSON.stringify(review1));
 
 // the other acceptance order: a local edit Firestore has not accepted yet loses to the accepted incoming one
 A.db.prepare("UPDATE repairs SET labor_cost = 27000, total = 117000, updated_by = 'المدير' WHERE id = ?").run(localRepair.id);
 await setFieldState(a, 'repairs', localRepair.id, ['labor_cost', 'total'], 'android', 52, null);
 B.db.prepare("UPDATE repairs SET labor_cost = 40000, total = 130000 WHERE repair_number = 1").run();
 await applyMergeBundle(a, incoming('2026-12-17T12:00:00.000Z', { labor_cost: 25000, total: 115000 }));
-check('an accepted incoming edit wins over an unaccepted local one, still with no question',
-  (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(localRepair.id) as { labor_cost: number }).labor_cost === 40000
-  && (await openConflictCount(a)) === 0);
-check('and that local loser is in the review log too',
-  (await openReview(a)).some((e) => e.column === 'labor_cost' && e.kept === '40000' && e.lost === '27000'));
+check('an accepted incoming edit is a question too, and the local value is kept',
+  cost() === 27000 && (await openConflictCount(a)) === 1, `labor_cost=${cost()} questions=${await openConflictCount(a)}`);
+const q3 = (await openConflicts(a))[0];
+if (q3) await resolveConflict(a, q3.id, 'remote');
+check('his answer takes the incoming version', cost() === 40000 && (await openConflictCount(a)) === 0, `labor_cost=${cost()}`);
 
 // sequential: an edit made after seeing the winning value has it as its base and applies normally
 B.db.prepare("UPDATE repairs SET labor_cost = 45000, total = 135000 WHERE repair_number = 1").run();

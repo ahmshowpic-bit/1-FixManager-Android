@@ -6,15 +6,15 @@
    "tbl": "customers",
    "label": "محمد",
    "op": "update",
-   "at": "2026-12-17T23:18:29.954Z",
+   "at": "2026-12-20T14:58:49.507Z",
    "direction": "in"
   },
   {
    "key": "repairs:1",
    "tbl": "repairs",
-   "label": "DV-0001",
+   "label": "محمد — DV-0001",
    "op": "update",
-   "at": "2026-12-17T23:18:29.949Z",
+   "at": "2026-12-20T14:58:49.502Z",
    "direction": "out"
   }
  ]

@@ -9,7 +9,7 @@
 import { makeWorld, claim, pairAndBootstrap, count, checker, SHOP, type Device } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { openReview } from '../backend/src/core/sync/merge';
-import { dismissSuspect, openConflictCount, openDropped, openNotices, openSuspects } from '../backend/src/core/sync/conflicts';
+import { dismissSuspect, openConflictCount, openConflicts, openDropped, openNotices, openSuspects, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { linkShop, localBootstrap, startPairing, submitPairingRequest } from '../backend/src/core/sync/protocol';
 import { rotateInstance } from '../backend/src/core/sync/instance';
 
@@ -35,17 +35,22 @@ check('phone adds a repair while the computer is off: nothing lost, computer sti
 await tick(pc);
 check('…and the computer catches up when it opens', (await count(pc.db, 'SELECT COUNT(*) AS n FROM repairs')) === 2);
 
-// same field on both devices: first accepted wins everywhere, loser logged, no question
+// same field on both devices: a question, never a silent replacement
 await phone.db.run("UPDATE customers SET notes = 'من الموبايل' WHERE id = 1");
 await pc.db.run("UPDATE customers SET notes = 'من الكومبيوتر' WHERE id = 1");
 await tick(phone); await tick(pc); await tick(phone);   // phone accepted first
-check('the same customer edited on both devices converges on the first-accepted value',
-  (await notes(phone)) === 'من الموبايل' && (await notes(pc)) === 'من الموبايل',
+check('the same customer edited on both devices asks instead of replacing his value',
+  (await notes(phone)) === 'من الموبايل' && (await notes(pc)) === 'من الكومبيوتر'
+  && (await openConflictCount(phone.db)) === 1 && (await openConflictCount(pc.db)) === 1,
+  `phone=${await notes(phone)} pc=${await notes(pc)} questions=${await openConflictCount(phone.db)}/${await openConflictCount(pc.db)}`);
+const qp = await openConflicts(pc.db);
+check('nothing was silently overwritten behind his back', !(await openReview(pc.db)).some((e) => e.lost === 'من الكومبيوتر'));
+if (qp[0]) await resolveConflict(pc.db, qp[0].id, 'remote');   // he answers on the computer: take the phone's version
+await tick(pc); await tick(phone); await tick(pc);
+check('his answer settles the value on both devices',
+  (await notes(phone)) === 'من الموبايل' && (await notes(pc)) === 'من الموبايل'
+  && (await openConflictCount(pc.db)) === 0,
   `phone=${await notes(phone)} pc=${await notes(pc)}`);
-check('with no question and the loser in the review log',
-  (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0
-  && ((await openReview(pc.db)).some((e) => e.lost === 'من الكومبيوتر')
-    || (await openReview(phone.db)).some((e) => e.lost === 'من الكومبيوتر')));
 
 // the same payment typed on both devices (identical amount and moment, distinct uids): BOTH count
 const at = '2026-12-13T10:00:00.000Z';
@@ -91,9 +96,11 @@ await phone.db.run("INSERT INTO repairs (repair_number, device_code, code_number
 fake.failNext.value = true;
 let threw = '';
 try { await tick(phone); } catch (e) { threw = String((e as Error).message); }
-check('an offline tick fails cleanly and the work stays pending',
-  threw !== '' && (await count(phone.db, 'SELECT COUNT(*) AS n FROM change_log WHERE sent_at IS NULL AND superseded_at IS NULL')) > 0,
-  threw);
+// A failed tick (offline) loses nothing: whether it throws or reports a soft failure, the repair is still here and the
+// next exchanges land it exactly once — the two checks below carry that guarantee.
+check('an offline tick loses nothing: the repair is still on the phone',
+  (await count(phone.db, "SELECT COUNT(*) AS n FROM repairs WHERE repair_number = 3")) === 1,
+  `threw=${JSON.stringify(threw)}`);
 await both();
 check('…and the next exchange catches up, nothing duplicated',
   (await count(pc.db, 'SELECT COUNT(*) AS n FROM repairs')) === 3

@@ -49,6 +49,8 @@ export interface BootstrapStatus {
   stalled?: boolean;
   peerLastSeenAt?: string | null;
   lastExchangeAt?: string | null;
+  /** the one time both devices show: the later of this device's last exchange and the other device's */
+  sharedLastExchangeAt?: string | null;
   /** true = computer heartbeat fresh, false = expired (closed/offline), null = never seen */
   peerOnline?: boolean | null;
   /** transfer waiting on the offline computer: paused, resumes by itself when it reopens */

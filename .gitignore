@@ -1,3 +1,16 @@
 
 # injected at build time from a repository secret; never committed (this repo is public)
 frontend/public/firebase.config.json
+
+# Dependencies and build output (never commit these)
+node_modules/
+frontend/node_modules/
+dist/
+build/
+frontend/dist/
+release/
+out/
+.cache/
+.vite/
+coverage/
+*.tsbuildinfo

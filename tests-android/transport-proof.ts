@@ -9,7 +9,7 @@
 import { makeWorld, claim, pairAndBootstrap, count, checker } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
 import { openReview } from '../backend/src/core/sync/merge';
-import { openConflictCount } from '../backend/src/core/sync/conflicts';
+import { openConflictCount, openConflicts, resolveConflict } from '../backend/src/core/sync/conflicts';
 import { pendingChanges } from '../backend/src/core/database/changeLog';
 
 const { check, done } = checker();
@@ -52,7 +52,7 @@ check('the phone applies the computer edit, still one repair',
   (await phone.db.get<{ labor_cost: number }>('SELECT labor_cost FROM repairs WHERE id = 1'))?.labor_cost === 25000
   && (await count(phone.db, 'SELECT COUNT(*) AS n FROM repairs')) === 1);
 
-// same field on both sides: whoever Firestore accepts first wins on BOTH devices; loser is logged, never asked
+// same field on both sides: a question, never a silent replacement (DV-0156 — his edit vanished with no chooser)
 await phone.db.run("UPDATE repairs SET notes = 'الشاشة اتغيرت' WHERE id = 1");
 await pc.db.run("UPDATE repairs SET notes = 'الشاشة والبطارية' WHERE id = 1");
 await firestoreExchange(pc.db, pc.ctx);      // computer accepted first
@@ -60,13 +60,22 @@ await firestoreExchange(phone.db, phone.ctx);
 await firestoreExchange(pc.db, pc.ctx);
 const phoneNotes = (await phone.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE id = 1'))?.notes;
 const pcNotes = (await pc.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE id = 1'))?.notes;
-check('the first-accepted same-field value wins on both devices',
-  phoneNotes === 'الشاشة والبطارية' && pcNotes === 'الشاشة والبطارية', `phone=${phoneNotes} pc=${pcNotes}`);
-check('no owner question is filed for it',
-  (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0);
-check('the losing value is in the review log',
-  (await openReview(phone.db)).some((e) => e.column === 'notes' && e.lost === 'الشاشة اتغيرت')
-  || (await openReview(pc.db)).some((e) => e.column === 'notes' && e.lost === 'الشاشة اتغيرت'));
+check('neither device replaces the other side edit',
+  phoneNotes === 'الشاشة اتغيرت' && pcNotes === 'الشاشة والبطارية', `phone=${phoneNotes} pc=${pcNotes}`);
+const q = await openConflicts(phone.db);
+check('a question is filed carrying both versions', q.length === 1
+  && q[0].fields.some((f) => f.column === 'notes' && f.local === 'الشاشة اتغيرت' && f.remote === 'الشاشة والبطارية'),
+  JSON.stringify(q.map((x) => x.fields)));
+if (q[0]) await resolveConflict(phone.db, q[0].id, 'remote');   // he answers on the phone: take the computer's version
+await firestoreExchange(phone.db, phone.ctx);
+await firestoreExchange(pc.db, pc.ctx);
+check('his answer puts one value on both devices',
+  (await phone.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE id = 1'))?.notes === 'الشاشة والبطارية'
+  && (await pc.db.get<{ notes: string }>('SELECT notes FROM repairs WHERE id = 1'))?.notes === 'الشاشة والبطارية');
+check('and no question is left open', (await openConflictCount(phone.db)) === 0 && (await openConflictCount(pc.db)) === 0);
+check('nothing was silently overwritten behind his back',
+  !(await openReview(phone.db)).some((e) => e.column === 'notes')
+  && !(await openReview(pc.db)).some((e) => e.column === 'notes'));
 
 // a real delete travels as a tombstone and is applied, not reported for a decision
 await phone.db.run("INSERT INTO customers (name) VALUES ('عميل تجربة')");

@@ -12,6 +12,7 @@ import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle, MERGE_ORDER, openReview, setFieldState, snapshotOf, type MergeBundle } from '../backend/src/core/sync/merge';
+import { openConflicts, openConflictCount, resolveConflict } from '../backend/src/core/sync/conflicts';
 
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
@@ -87,9 +88,8 @@ const rStale = await applyMergeBundle(a, bundle);
 check('the version we already agreed on coming back asks nothing and logs no loser', rStale.conflicts.length === 0 && (rStale.reviewed ?? 0) === 0, JSON.stringify({ conflicts: rStale.conflicts, reviewed: rStale.reviewed }));
 check('and it does not overwrite the edit made here', (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000);
 
-// now the other device changes the SAME fields from the same base, but this device's edit was accepted by
-// Firestore first: first-accepted wins here, the later value goes to the review log, and no question is filed.
-// A different field in the same change (notes) still applies.
+// now the other device changes the SAME fields from the same base: a question, never a silent replacement. His value
+// stays on the row until he answers, and his answer applies the version he picks.
 await setFieldState(a, 'repairs', Number(aRepair.id), ['labor_cost', 'total'], 'android', 99, '2026-12-17T10:00:00.000Z');
 const changed = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.rows.repairs ?? []).map((r) => (Number(r.id) === 1 ? {
   ...r, labor_cost: 30000, total: 120000, notes: 'ملاحظة الكمبيوتر',
@@ -98,14 +98,20 @@ const changed = { from: 'computer', rows: { ...bundle.rows, repairs: (bundle.row
   __base: { fields: { labor_cost: 20000, total: 110000, notes: null }, deleted: false },
 } : r)) } };
 const r3 = await applyMergeBundle(a, changed as never);
-check('a same-field edit accepted later does not overwrite the first-accepted value', r3.conflicts.length === 0
-  && (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost === 25000,
-  JSON.stringify(r3.conflicts));
+const cost3 = () => (A.db.prepare('SELECT labor_cost FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { labor_cost: number }).labor_cost;
+check('a same-field edit accepted later asks instead of overwriting his value', r3.conflicts.length === 1
+  && cost3() === 25000 && (await openConflictCount(a)) === 1, JSON.stringify(r3.conflicts));
+const q3 = (await openConflicts(a))[0];
+check('the question carries both versions of the fields he changed',
+  !!q3 && q3.fields.some((f) => f.column === 'labor_cost' && Number(f.local) === 25000 && Number(f.remote) === 30000)
+  && q3.fields.some((f) => f.column === 'total' && Number(f.remote) === 120000), JSON.stringify(q3?.fields ?? []));
 const review = await openReview(a);
-check('the losing values are in the review log, not lost and not a question',
-  review.some((e) => e.column === 'labor_cost' && e.kept === '25000' && e.lost === '30000')
-  && review.some((e) => e.column === 'total' && e.lost === '120000'), JSON.stringify(review));
-check('the different field from the same change still applies',
+check('nothing was silently overwritten behind his back', !review.some((e) => e.column === 'labor_cost' || e.column === 'total'),
+  JSON.stringify(review.map((e) => [e.column, e.kept, e.lost])));
+if (q3) await resolveConflict(a, q3.id, 'remote');
+check('his answer lands the other device version and closes the question',
+  cost3() === 30000 && (await openConflictCount(a)) === 0, `labor_cost=${cost3()}`);
+check('the different field from the same change came with it',
   (A.db.prepare('SELECT notes FROM repairs WHERE id = ?').get(Number(aRepair.id)) as { notes: string }).notes === 'ملاحظة الكمبيوتر');
 
 // a row whose parent never arrived cannot be applied: it waits, in the shape it came, and it is never a question — there is
