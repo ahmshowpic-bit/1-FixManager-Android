@@ -2,6 +2,7 @@ import { syncApi, type SyncRunResult } from '@/api/sync';
 import { customerError } from '@/lib/customerMessage';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { clearSessionNeedsReauth, restoreQueueSession } from './firebaseAuth';
+import { recordSyncDiag } from '../../../backend/src/core/sync/diagnostics';
 import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
 import { shouldShowSyncNotification } from './syncActivity';
 import { featureEntitledNow } from '@/modules/license/lib/entitlement';
@@ -25,6 +26,10 @@ export const lastSyncError = (): string | null => lastError;
 /** A later successful exchange clears the stale launch error from the card. */
 export function noteSyncSuccess(): void { lastError = null; lastErrorAt = null; }
 export const lastSyncErrorAt = (): string | null => lastErrorAt;
+/** True only while an exchange attempt is genuinely in flight: the one thing that may make the card say it is trying. */
+export const syncInFlight = (): boolean => inFlight !== null;
+let lastAttemptAt: string | null = null;
+export const lastSyncAttemptAt = (): string | null => lastAttemptAt;
 
 /** Runs once per launch; later calls return the same promise. Never throws: a failed exchange must not break startup. */
 export function runSyncOnOpen(): Promise<SyncRunResult | null> {
@@ -40,9 +45,15 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
     return null;
   })().then(async (early) => {
     if (early === null && !(await featureEntitledNow('sync', true))) return null;
+    lastAttemptAt = new Date().toISOString();
     return syncApi.run()
-    .then((r) => { last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; lastErrorAt = lastError ? new Date().toISOString() : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
-      .catch((e: unknown) => { lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); lastErrorAt = new Date().toISOString(); return null; })
+    .then((r) => {
+      recordSyncDiag({ gate: 'exchange', outcome: r && (r.failed ?? 0) > 0 ? 'failed' : 'ok', sent: r?.sent, received: r?.received, ms: 0 });
+      last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; lastErrorAt = lastError ? new Date().toISOString() : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
+      .catch((e: unknown) => {
+        recordSyncDiag({ gate: 'exchange', outcome: 'blocked', error: String((e as Error)?.message ?? e) });
+        lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); lastErrorAt = new Date().toISOString(); return null;
+      })
       .finally(() => { inFlight = null; });
   });
   return inFlight;

@@ -41,6 +41,7 @@ run('../tests-android/bootstrap-stall-proof.ts', root + 'backend');
 run('../tests-android/bootstrap-balance-proof.ts', root + 'backend');
 run('../tests-android/disconnect-proof.ts', root + 'backend');
 run('../tests-android/session-liveness-proof.ts', root + 'backend');
+run('../tests-android/sync-truth-proof.ts', root + 'backend');
 run('../tests-android/ledger-dedupe-proof.ts', root + 'backend');
 run('../tests-android/sync-session-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');

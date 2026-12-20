@@ -21,7 +21,8 @@ import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
-import { sessionActionNeeded } from '../../../backend/src/core/sync/sessionState';
+import { sessionActionNeeded, syncTruth } from '../../../backend/src/core/sync/sessionState';
+import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
@@ -253,6 +254,18 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       // (supervisor), only a dead grant (sessionReauthState) asks him to re-link.
       grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
       ...sessionReauthState(),
+      attempting: syncInFlight(),
+      lastAttemptAt: lastSyncAttemptAt(),
+      // ONE state for the card, decided from what actually happened last (core/sync/sessionState syncTruth).
+      truth: syncTruth({
+        attempting: syncInFlight(),
+        lastSuccessAt: boot?.lastExchangeAt ?? null,
+        lastAttemptAt: lastSyncAttemptAt(),
+        lastFailure: lastSyncError() ? { at: lastSyncErrorAt() ?? new Date().toISOString(), message: lastSyncError()! } : null,
+        signedIn: signed,
+        grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
+        needsReauth: sessionReauthState().needsReauth,
+      }),
       sessionActionNeeded: sessionActionNeeded({ signedIn: signed, bootstrapState: boot?.state, peerOnline: boot?.peerOnline, reconciling: boot?.reconciling,
         grantLinked: signed || ['verified', 'bootstrapping', 'verifying'].includes(boot?.state ?? '') || (boot?.generation ?? 0) > 0,
         ...sessionReauthState(), lastExchangeAt: boot?.lastExchangeAt }),

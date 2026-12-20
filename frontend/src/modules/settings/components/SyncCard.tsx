@@ -146,7 +146,10 @@ export function SyncCard() {
   // One truth: a fresh status that says the session is gone beats any remembered «مرتبط» flag, so the card
   // shows «ربط حساب Google» — never «مرتبط» beside an error asking him to link (lib/syncLinkState).
   const linked = effectiveLinked({ linkedKnown, listenerWhy: why, statusFresh: status.dataUpdatedAt > linkActionAt.current });
-  const syncStateLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
+  // ONE line, decided by the backend from what actually happened last (core/sync/sessionState syncTruth): working with
+  // its time, trying only while an attempt is in flight, stopped with the reason and the action, or not started.
+  const truth = (status.data as { truth?: { state: string; tone: 'ok' | 'warn' | 'muted'; title: string; text: string; at: string | null } } | undefined)?.truth ?? null;
+  const fallbackLine = ((): { text: string; tone: 'ok' | 'warn' } | null => {
     if (lh?.state === 'live') return { text: 'المزامنة تعمل.', tone: 'ok' };
     if (lh?.state === 'attaching') return { text: 'جارٍ الاتصال بالمزامنة…', tone: 'ok' };
     if (lh?.state === 'error') return { text: 'الاتصال المباشر متوقف مؤقتًا، وستستمر المحاولة تلقائيًا.', tone: 'warn' };
@@ -156,6 +159,10 @@ export function SyncCard() {
     if (why === 'sdk') return { text: 'تعذّر الاتصال بالمزامنة.', tone: 'warn' };
     return null;
   })();
+  const syncStateLine = truth
+    ? { tone: truth.tone === 'warn' ? 'warn' as const : 'ok' as const,
+        text: [truth.title, truth.state === 'working' && truth.at ? `آخر مزامنة ناجحة: ${formatDateTime(truth.at)}.` : truth.text].filter(Boolean).join(' — ') }
+    : fallbackLine;
 
   const [linking, setLinking] = useState(false);
   /**
