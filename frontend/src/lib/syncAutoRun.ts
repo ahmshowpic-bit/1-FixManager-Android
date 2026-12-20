@@ -4,7 +4,7 @@ import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreCon
 import { clearSessionNeedsReauth, restoreQueueSession } from './firebaseAuth';
 import { recordSyncDiag } from '../../../backend/src/core/sync/diagnostics';
 import { syncBackgroundStart, syncBackgroundStop } from './syncBackground';
-import { shouldShowSyncNotification } from './syncActivity';
+import { syncNotificationFor } from './syncActivity';
 import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 
 /**
@@ -54,7 +54,7 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
         recordSyncDiag({ gate: 'exchange', outcome: 'blocked', error: String((e as Error)?.message ?? e) });
         lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); lastErrorAt = new Date().toISOString(); return null;
       })
-      .finally(() => { inFlight = null; });
+      .finally(() => { inFlight = null; void hideSyncNotification(); });
   });
   return inFlight;
 }
@@ -98,20 +98,13 @@ async function updateBackgroundService(): Promise<void> {
   try {
     const status = await syncApi.status();
     if (lastErrorAt && status.bootstrap?.lastExchangeAt && status.bootstrap.lastExchangeAt > lastErrorAt) noteSyncSuccess();
-    if (!shouldShowSyncNotification(status, document.visibilityState)) {
+    // One decision, made where it can be proved: null means there is nothing to show, and the service is released.
+    const wanted = syncNotificationFor(status, document.visibilityState);
+    if (!wanted) {
       await hideSyncNotification();
       return;
     }
-    const boot = status.bootstrap;
-    const pct = boot && boot.chunksTotal > 0
-      ? Math.min(100, Math.round((boot.chunksDone / boot.chunksTotal) * 100))
-      : -1;
-    const title = boot?.state === 'bootstrapping' || boot?.state === 'verifying'
-      ? 'جارٍ نقل بيانات المحل من الكمبيوتر'
-      : 'جارٍ المزامنة مع الكمبيوتر';
-    const text = pct >= 0
-      ? `اكتمل ${pct}٪، وتستكمل المزامنة في الخلفية.`
-      : 'تستكمل المزامنة في الخلفية.';
+    const { title, text, progress: pct } = wanted;
     const key = `${title}|${pct}|${text}`;
     if (notificationShown && key === notificationKey) return;
     notificationShown = true;

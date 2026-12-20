@@ -65,3 +65,36 @@ export function shouldShowBootstrapBanner(
 ): boolean {
   return boot?.state === 'verify-failed' || boot?.state === 'fenced';
 }
+
+/** What the shade should say, or null for nothing at all. */
+export interface SyncNotification { title: string; text: string; progress: number }
+
+/**
+ * The notification, decided in one place so it can never lie.
+ *
+ * He reported a banner «جار المزامنة مع الكمبيوتر — تستكمل المزامنة في الخلفية» sitting there from 18:39 with nothing
+ * happening. The rule now: it exists only while an exchange is genuinely running, it is gone the moment the exchange
+ * ends — success, failure or timeout alike — and a state that really does persist (a transfer stopped because the
+ * computer is off) says so in its own words instead of borrowing «جارٍ المزامنة».
+ */
+export function syncNotificationFor(
+  status: SyncActivityStatus | null | undefined,
+  visibilityState: string,
+): SyncNotification | null {
+  if (visibilityState !== 'hidden' || status?.signedIn !== true) return null;
+  const boot = status.bootstrap;
+  // A transfer that stopped mid-flight is a NAMED state, not an endless "syncing": it resumes by itself when the
+  // computer comes back, and the sentence says exactly that.
+  if (boot && (boot.transferPaused === true || boot.detail === 'retry-requested')) {
+    return { title: 'نقل البيانات متوقف مؤقتًا', text: 'سيكمل تلقائيًا عند عودة الكمبيوتر.', progress: -1 };
+  }
+  if (!isSyncExchangeActive(status)) return null;
+  const pct = boot && boot.chunksTotal > 0
+    ? Math.min(100, Math.round((boot.chunksDone / boot.chunksTotal) * 100))
+    : -1;
+  const title = boot?.state === 'bootstrapping' || boot?.state === 'verifying'
+    ? 'جارٍ نقل بيانات المحل من الكمبيوتر'
+    : 'جارٍ المزامنة مع الكمبيوتر';
+  const text = pct >= 0 ? `اكتمل ${pct}٪.` : 'تبادل التغييرات مع الكمبيوتر الآن.';
+  return { title, text, progress: pct };
+}
