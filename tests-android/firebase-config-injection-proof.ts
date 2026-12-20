@@ -1,6 +1,5 @@
-// Run: npx tsx ../tests-android/firebase-config-injection-proof.ts (from backend/) — the phone actually has a config.
-// The defect this covers: on Android nothing ever provided one. The loader looked in an environment variable, FM_DATA_DIR and
-// the home folder — none of which exist on a phone — so every APK had no projectId and no apiKey, and sign-in could not work.
+// Run: npx tsx ../tests-android/firebase-config-injection-proof.ts (from backend/).
+// Android reads the committed client config copied into its web bundle. This proves bundle loading and fail-closed behavior.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadFirestoreConfig, setFirestoreConfig, injectedFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
@@ -28,9 +27,20 @@ check('a build with no injected file stays unconfigured', (await primeFirebaseCo
 setFirestoreConfig(null);
 check('a config without an apiKey is refused, not half-used', (await primeFirebaseConfig(reply(200, { projectId: 'x' }))) === null && loadFirestoreConfig({} as never) === null);
 
-// it must never be committed: this repository is public
-const ignore = fs.readFileSync(path.join(process.cwd(), '..', '.gitignore'), 'utf8');
-check('the injected file is git-ignored, so it cannot reach the public repo', ignore.includes('frontend/public/firebase.config.json'));
+// The public client config is committed at the build input path, with required keys and no ignore rule.
+const repoRoot = path.join(process.cwd(), '..');
+const configPath = path.join(repoRoot, 'frontend/public/firebase.config.json');
+let realConfig: Record<string, unknown> = {};
+try { realConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>; } catch { /* fail below */ }
+const ignore = fs.readFileSync(path.join(repoRoot, '.gitignore'), 'utf8');
+check('the committed client config exists and has the required fields',
+  typeof realConfig.projectId === 'string' && !!realConfig.projectId && typeof realConfig.apiKey === 'string' && !!realConfig.apiKey);
+check('the config keeps its web client id for Android sign-in', typeof realConfig.webClientId === 'string' && !!realConfig.webClientId);
+setFirestoreConfig(null);
+const liveCfg = await primeFirebaseConfig(reply(200, realConfig));
+check('the committed config loads at runtime, so the sync card is not left unconfigured',
+  !!liveCfg?.projectId && !!loadFirestoreConfig({} as never)?.apiKey);
+check('the config path is not ignored', !ignore.split(/\r?\n/).some((line) => line.trim() === 'frontend/public/firebase.config.json'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

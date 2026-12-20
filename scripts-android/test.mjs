@@ -13,6 +13,8 @@ for (const test of ['drawer-protection-proof', 'capital-setting-proof', 'invento
 run('../tests-android/backup-v2-proof.ts', root + 'backend');
 run('../tests-android/backup-v3-proof.ts', root + 'backend');
 run('../tests-android/sync-foundation-proof.ts', root + 'backend');
+run('../tests-android/firestore-config-proof.ts', root + 'backend');
+run('../tests-android/firebase-config-injection-proof.ts', root + 'backend');
 run('../tests-android/safety-restore-proof.ts', root + 'backend');
 run('../tests-android/updated-by-proof.ts', root + 'backend');
 run('../tests-android/change-log-proof.ts', root + 'backend');

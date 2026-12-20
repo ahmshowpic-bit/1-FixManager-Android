@@ -1,17 +1,7 @@
 /**
- * Where the Firebase config comes from: never from the code.
- *
- * Which rule applies where, because two of them pull in opposite directions:
- *
- *  - The PUBLIC Android source repo: the config must never be a file in the repo or an asset in a release. A project id
- *    committed there is a project id published, and history keeps it. There it is injected at build time and never stored.
- *  - The PRIVATE Windows build: a compiled installer carrying the config is not a leak — every shop's copy has to talk to
- *    his project, so the config ships inside the app by design (resources/ next to the exe, written by the build from a
- *    repository secret). A repo secret keeps it out of the branch history; that is the only reason it is not in the file.
- *
- * Either way the config is injected — the builder holds it and drops a file next to the app's own data, ships it inside the
- * installer, or sets one environment variable — and this module is the only place that reads it. Missing config is not a
- * crash: the transport simply is not configured, and the card can say so in his words.
+ * The Firebase web config is a client-side identifier used by both apps, not a private credential. Android bundles the
+ * checked-in `frontend/public/firebase.config.json`; Windows reads a runtime file or environment value. Missing config is not
+ * a crash: the transport simply is not configured, and the card can say so in his words.
  */
 import fs from 'node:fs';
 import os from 'node:os';

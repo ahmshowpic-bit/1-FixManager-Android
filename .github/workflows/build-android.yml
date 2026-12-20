@@ -15,12 +15,39 @@ jobs:
       - name: Require the approved source branch
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/sync-stall-truth" ]]; then
-            echo "::error::Run this workflow from sync-stall-truth only."
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow from main only."
             exit 1
           fi
 
       - uses: actions/checkout@v4
+
+      - name: Require the bundled Firebase runtime config
+        shell: bash
+        run: |
+          set -euo pipefail
+          config="frontend/public/firebase.config.json"
+          if [[ ! -s "$config" ]]; then
+            echo "::error::The committed frontend/public/firebase.config.json is missing or empty."
+            exit 1
+          fi
+          python3 - "$config" <<'PYCONFIG'
+          import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  config = json.load(f)
+          except Exception:
+              print("::error::The Firebase runtime config is not valid JSON.")
+              raise SystemExit(1)
+          if not isinstance(config, dict):
+              print("::error::The Firebase runtime config must be a JSON object.")
+              raise SystemExit(1)
+          missing = [key for key in ("projectId", "apiKey", "webClientId") if not isinstance(config.get(key), str) or not config[key]]
+          if missing:
+              print("::error::The Firebase runtime config is missing a required sync or Google sign-in field.")
+              raise SystemExit(1)
+          print("Firebase runtime config is valid and has required fields.")
+          PYCONFIG
 
       - uses: actions/setup-node@v4
         with:
@@ -55,7 +82,18 @@ jobs:
           npm ci --prefix frontend
 
       - name: Build Android web assets and sync Capacitor
-        run: npm run build:android
+        run: |
+          set -euo pipefail
+          npm run build:android
+          for bundled in frontend/dist-android/firebase.config.json android/app/src/main/assets/public/firebase.config.json; do
+            if [[ ! -s "$bundled" ]]; then
+              echo "::error::The Firebase config was not copied into the Android web assets."
+              exit 1
+            fi
+          done
+          cmp -s frontend/public/firebase.config.json frontend/dist-android/firebase.config.json
+          cmp -s frontend/public/firebase.config.json android/app/src/main/assets/public/firebase.config.json
+          echo "Firebase config is present in the generated Android web assets."
 
       - name: Decode signing keystore and discover its format and alias
         shell: bash
@@ -106,12 +144,28 @@ jobs:
           fi
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='127' versionName='1.0.119-sync2'" <<< "$badging"; then
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='128' versionName='1.0.120-sync2'" <<< "$badging"; then
             echo "::error::The APK package ID or version does not match the requested release."
             grep '^package:' <<< "$badging" || true
             exit 1
           fi
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          python3 - "$apk" <<'PYAPK'
+          import json, sys, zipfile
+          apk = sys.argv[1]
+          member = "assets/public/firebase.config.json"
+          try:
+              with zipfile.ZipFile(apk) as archive:
+                  raw = archive.read(member)
+              config = json.loads(raw)
+          except Exception:
+              print("::error::The APK does not contain a valid bundled Firebase runtime config.")
+              raise SystemExit(1)
+          if not isinstance(config, dict) or any(not isinstance(config.get(k), str) or not config[k] for k in ("projectId", "apiKey", "webClientId")):
+              print("::error::The APK Firebase runtime config is missing a required sync or Google sign-in field.")
+              raise SystemExit(1)
+          print("Verified the APK contains the Firebase config, including the required sync and Google sign-in fields.")
+          PYAPK
           "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-signature.txt"
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt" | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
           expected='F81706CB05B02FDE31272C4AF2289370CD0F90ED3D673D6A2BBD30E66F5D6BB9'
@@ -119,11 +173,11 @@ jobs:
             echo "::error::The APK signing certificate does not match the currently distributed app."
             exit 1
           fi
-          echo "Verified com.shop.maintenance versionCode 127 / 1.0.119-sync2 and the existing release signing certificate."
+          echo "Verified com.shop.maintenance versionCode 128 / 1.0.120-sync2 and the existing release signing certificate."
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Android-v127-1.0.119-sync2
+          name: FixManager-Android-v128-1.0.120-sync2
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
