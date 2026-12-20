@@ -30,7 +30,7 @@ const COLUMN_LABEL: Record<string, string> = {
   cost_price: 'سعر الشراء', sale_price: 'سعر البيع', reason: 'السبب', kind: 'النوع',
   code_prefix: 'بادئة الكود', code_number: 'رقم الكود',
 };
-const TABLE_LABEL: Record<string, string> = {
+export const TABLE_LABEL: Record<string, string> = {
   repairs: 'جهاز في الإصلاح', customers: 'عميل', items: 'صنف', suppliers: 'مورد', categories: 'قسم', device_models: 'موديل',
   technicians: 'فني', repair_items: 'قطعة في جهاز', repair_payments: 'دفعة على جهاز', repair_status_history: 'تغيير حالة',
   supplier_purchases: 'فاتورة مورد', supplier_payments: 'دفعة لمورد', supplier_payment_allocations: 'توزيع دفعة',
