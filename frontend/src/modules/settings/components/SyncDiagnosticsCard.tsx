@@ -3,6 +3,8 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { syncApi, type SyncDiagLine } from '@/api/sync';
+import { isPhoneBuild } from '@/lib/personalEdition';
+import { saveDocument } from '@/lib/documentFiles';
 
 /**
  * «تشخيص المزامنة»: the recorder he asked for, where he can reach it.
@@ -43,8 +45,28 @@ export function SyncDiagnosticsCard() {
     catch { toast.error('تعذّر النسخ. استخدم زر التنزيل.'); }
     finally { setBusy(null); }
   };
+  /**
+   * Android: a real save intent through the DocumentFiles plugin, so the button produces a file he can share. If the
+   * intent cannot open, the text goes to the clipboard and the toast says so — the button never does nothing.
+   */
+  const saveNative = async (): Promise<boolean> => {
+    if (!isPhoneBuild()) return false;
+    try {
+      const bytes = new TextEncoder().encode(text());
+      return await saveDocument(bytes, `sync-diagnostics-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`, 'text/plain');
+    } catch { return false; }
+  };
   const save = async (): Promise<void> => {
     setBusy('save');
+    if (isPhoneBuild()) {
+      // The phone's only honest path is the save intent. If it does not open, the text goes to the clipboard and the
+      // toast says exactly that, so the button never leaves him wondering whether anything happened.
+      if (await saveNative()) { setBusy(null); toast.success('تم حفظ ملف التشخيص.'); return; }
+      try { await navigator.clipboard.writeText(text()); toast.success('تعذّر فتح حفظ الملف، فتم نسخ السجل. الصقه في أي تطبيق تريد إرساله منه.'); }
+      catch { toast.error('تعذّر حفظ الملف ونسخ السجل. حاول مرة أخرى.'); }
+      setBusy(null);
+      return;
+    }
     try {
       const blob = new Blob([text()], { type: 'text/plain;charset=utf-8' });
       const a = document.createElement('a');

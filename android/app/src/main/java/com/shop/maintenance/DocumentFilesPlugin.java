@@ -17,7 +17,7 @@ public class DocumentFilesPlugin extends Plugin {
  @Override protected Bundle saveInstanceState(){return new Bundle();}
  @PluginMethod public void save(PluginCall call){
   String name=call.getString("filename","");
-  if(!(name.endsWith(".pdf")||name.endsWith(".msbak"))||name.length()>160||name.contains("/")||name.contains("\\")){call.getData().remove("base64");call.reject("اسم الملف غير صالح");return;}
+  if(!(name.endsWith(".pdf")||name.endsWith(".msbak")||name.endsWith(".txt"))||name.length()>160||name.contains("/")||name.contains("\\")){call.getData().remove("base64");call.reject("اسم الملف غير صالح");return;}
   if(!saving.compareAndSet(false,true)){call.getData().remove("base64");call.reject("يوجد حفظ جارٍ. أكمله أو ألغِه أولًا.");return;}
   // PluginCall options are serialized by Bridge.saveInstanceState when Files opens.
   // Stage first, remove the large string before retaining/launching this call.
@@ -28,7 +28,7 @@ public class DocumentFilesPlugin extends Plugin {
    DocumentExportStore files=store();files.cleanup();staged=files.stage(bytes);call.getData().put("stagedToken",staged);
    final String token=staged;
    getActivity().runOnUiThread(()->{try{
-    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(name.endsWith(".pdf")?"application/pdf":"application/octet-stream").putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+    Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(name.endsWith(".pdf")?"application/pdf":name.endsWith(".txt")?"text/plain":"application/octet-stream").putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
     startActivityForResult(call,i,"savedDocument");
    }catch(Exception e){try{store().remove(token);}catch(Exception ignored){}saving.set(false);call.reject("تعذّر فتح اختيار مكان الحفظ. النسخة داخل التطبيق موجودة.");}});
   }catch(Exception e){if(staged!=null)try{store().remove(staged);}catch(Exception ignored){}saving.set(false);call.reject("تعذّر تجهيز الملف للحفظ. النسخة داخل التطبيق لم تتغير.");}}).start();
