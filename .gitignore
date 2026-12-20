@@ -14,3 +14,4 @@ out/
 .vite/
 coverage/
 *.tsbuildinfo
+shots/*.json

@@ -85,9 +85,11 @@ pc.db.prepare("UPDATE sync_recent SET at = '2020-01-01T00:00:00.000Z'").run();
 check('an entry older than the window is dropped', (await pruneRecent(pc.adb)) > 0 && (await recentChanges(pc.adb)).filter((r) => r.direction === 'in').length === 0, `kept ${(await recentChanges(pc.adb)).length} of the list`);
 check('the window is the number of days the card claims', RECENT_DAYS === 14, String(RECENT_DAYS));
 
-// What the settings screen will show, written from this real exchange so the render proof never invents data.
-fs.mkdirSync(path.join(process.cwd(), '..', 'shots'), { recursive: true });
-fs.writeFileSync(path.join(process.cwd(), '..', 'shots', 'sync-recent-bridge.json'),
+// What the settings screen will show, written from this real exchange so the render proof never invents data — into the
+// temp directory, never inside the repository: proof output is not source, and a public repo must not carry captured rows.
+const outDir = path.join(os.tmpdir(), 'fm-proofs');
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, 'sync-recent-bridge.json'),
   JSON.stringify({ success: true, data: await recentChanges(ph.adb) }, null, 1));
 
 console.log(`\n${pass} passed, ${fail} failed`);
