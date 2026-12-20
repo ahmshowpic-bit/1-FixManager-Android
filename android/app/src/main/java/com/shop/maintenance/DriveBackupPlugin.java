@@ -42,6 +42,11 @@ public class DriveBackupPlugin extends Plugin {
  static volatile PluginCall pendingGoogle;
  static volatile PluginCall pendingConnect;
  static volatile DriveBackupPlugin instance;
+ /** Google's own call can simply never come back (Play services wedged, the account needing attention): the button then
+  *  hangs with no upload and no error, which is exactly what the owner saw. Every Google task below gets a deadline, and
+  *  the deadline answers the screen instead of leaving it waiting. */
+ static final long AUTH_DEADLINE_MS=45_000;
+ static final class Once{private boolean done=false;synchronized boolean claim(){if(done)return false;done=true;return true;}}
 
  static class DriveError extends Exception{final String code;DriveError(String code,String msg){super(msg);this.code=code;}}
 
@@ -112,10 +117,14 @@ public class DriveBackupPlugin extends Plugin {
   if(!linked||getActivity()==null){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",linked);call.resolve(r);return;}
   // Stored link alone is not Drive truth: silently mint a Drive token first.
   // Sync working never substitutes for this proof.
+  final Once once=new Once();
+  final android.os.Handler h=new android.os.Handler(android.os.Looper.getMainLooper());
+  final Runnable deadline=()->{if(once.claim()){rememberError("authorize timeout");call.reject("لم يردّ Google على الطلب. تحقق من الإنترنت وحاول مرة أخرى.","AUTH_TIMEOUT");}};
+  h.postDelayed(deadline,AUTH_DEADLINE_MS);
   try{Identity.getAuthorizationClient(getActivity()).authorize(request())
-   .addOnSuccessListener(res->{boolean ok=!res.hasResolution()&&res.getAccessToken()!=null;r.put("connected",ok);r.put("driveTokenOk",ok);r.put("needsConsent",!ok);call.resolve(r);})
-   .addOnFailureListener(e->{r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);});
-  }catch(Exception e){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);}
+   .addOnSuccessListener(res->{if(!once.claim())return;h.removeCallbacks(deadline);boolean ok=!res.hasResolution()&&res.getAccessToken()!=null;r.put("connected",ok);r.put("driveTokenOk",ok);r.put("needsConsent",!ok);call.resolve(r);})
+   .addOnFailureListener(e->{if(!once.claim())return;h.removeCallbacks(deadline);r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);});
+  }catch(Exception e){if(!once.claim())return;h.removeCallbacks(deadline);r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);}
  }
 
  /**
@@ -179,12 +188,18 @@ public class DriveBackupPlugin extends Plugin {
  @PluginMethod public void connect(PluginCall call){
   if(launcher==null||getActivity()==null){call.reject("تعذّر فتح تسجيل الدخول.","FAILED");return;}
   if(pendingConnect!=null){call.reject("تسجيل الدخول جارٍ بالفعل.","BUSY");return;}
+  final Once once=new Once();
+  final android.os.Handler h=new android.os.Handler(android.os.Looper.getMainLooper());
+  final Runnable deadline=()->{if(once.claim()){rememberError("authorize timeout");call.reject("لم يردّ Google على الطلب. تحقق من الإنترنت وحاول مرة أخرى.","AUTH_TIMEOUT");}};
+  h.postDelayed(deadline,AUTH_DEADLINE_MS);
   Identity.getAuthorizationClient(getActivity()).authorize(request()).addOnSuccessListener(res->{
+   if(!once.claim())return;
+   h.removeCallbacks(deadline);
    if(res.hasResolution()){
     try{pendingConnect=call;launcher.launch(new IntentSenderRequest.Builder(res.getPendingIntent().getIntentSender()).build());}
     catch(Exception e){pendingConnect=null;call.reject("تعذّر فتح شاشة Google.","FAILED");}
    }else{prefs().edit().putBoolean("linked",true).apply();JSObject r=new JSObject();r.put("connected",true);call.resolve(r);}
-  }).addOnFailureListener(e->call.reject("تعذّر تسجيل الدخول. تأكد من وجود خدمات Google Play والإنترنت ثم أعد المحاولة.","AUTH"));
+  }).addOnFailureListener(e->{if(!once.claim())return;h.removeCallbacks(deadline);call.reject("تعذّر تسجيل الدخول. تأكد من وجود خدمات Google Play والإنترنت ثم أعد المحاولة.","AUTH");});
  }
 
  /** Called by MainActivity's launcher when Google's consent screen returns. */
@@ -212,8 +227,14 @@ public class DriveBackupPlugin extends Plugin {
   if(!prefs().getBoolean("linked",false)){call.reject("حساب Google غير مرتبط.","NOT_CONNECTED");return;}
   Activity act=getActivity();
   if(act==null){call.reject("افتح التطبيق وأعد المحاولة. تعذّر الوصول إلى شاشة التطبيق الآن.","NO_ACTIVITY");return;}
+  final Once once=new Once();
+  final android.os.Handler h=new android.os.Handler(android.os.Looper.getMainLooper());
+  final Runnable deadline=()->{if(once.claim()){rememberError("authorize timeout");call.reject("لم يردّ Google على الطلب. تحقق من الإنترنت وحاول مرة أخرى.","AUTH_TIMEOUT");}};
+  h.postDelayed(deadline,AUTH_DEADLINE_MS);
   try{
    Identity.getAuthorizationClient(act).authorize(request()).addOnSuccessListener(res->{
+    if(!once.claim())return;                       // the deadline already answered the screen
+    h.removeCallbacks(deadline);
     // The link is the owner's choice: it is cleared ONLY by the explicit disconnect button. Google asking for a fresh consent never erases it.
     if(res.hasResolution()||res.getAccessToken()==null){call.reject("الحساب مرتبط لكن Google يطلب تأكيد الصلاحية من جديد.","NEEDS_CONSENT");return;}
     final String token=res.getAccessToken();
@@ -225,8 +246,8 @@ public class DriveBackupPlugin extends Plugin {
      }
      catch(Exception e){fail(call,e);}
     }).start();
-   }).addOnFailureListener(e->call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم حاول مرة أخرى.","AUTH"));
-  }catch(Exception e){call.reject("تعذّر بدء الاتصال بـ Google. حاول مرة أخرى.","AUTH");}
+   }).addOnFailureListener(e->{if(!once.claim())return;h.removeCallbacks(deadline);call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم حاول مرة أخرى.","AUTH");});
+  }catch(Exception e){if(!once.claim())return;h.removeCallbacks(deadline);call.reject("تعذّر بدء الاتصال بـ Google. حاول مرة أخرى.","AUTH");}
  }
  /** Drive refused the token with 401: drop it from Play services' cache and ask again. A fresh token is used once; if Google needs consent, the card's button now shows the real consent screen. */
  private void dropStaleToken(Activity act,String stale,PluginCall call,Work w,DriveError why){
