@@ -190,7 +190,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         visible: appVisible,
         paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
         bootstrapState: boot?.state ?? local?.state ?? null,
-        watchRunning: !!watch?.running(), listenerHealthy: listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession(),
+        watchRunning: !!watch?.running(), listenerHealthy: listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession() || (!!local?.device_uid && ['verified','bootstrapping','verifying'].includes(local.state)),
         explicitlyDisconnected: isExplicitlyDisconnected() || !(await syncEntitled().catch(() => false)), pending,
         pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
         peerOnline: boot?.peerOnline ?? null,
@@ -203,7 +203,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       };
     },
     heal: async (actions) => {
-      if (actions.includes('restore-session') && appVisible) await validateQueueSession().catch(() => undefined);
+      if (actions.includes('restore-session') && appVisible) void validateQueueSession().catch(() => undefined); // Google restore never blocks exchange
       // Listener restart first and independently: an exchange failure must never block it.
       if (actions.includes('start-watch')) await startWatch().catch(() => false);
       if (appVisible && actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) {

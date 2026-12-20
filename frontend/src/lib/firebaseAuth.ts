@@ -146,7 +146,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
   }
   if (!force && Date.now() - lastValidatedAt < 30_000) return hasQueueSession();
   try {
-    const token = await user.getIdToken(force); // pairing forces a real refresh: an expired token heals itself
+    const token = await Promise.race([user.getIdToken(force), new Promise<never>((_,rej)=>setTimeout(()=>rej(new Error('session-restore-timeout')),8_000))]); // pairing forces a real refresh: an expired token heals itself
     markTokenRenewed(); // token refresh proof
     lastValidatedAt = Date.now();
     if (token !== idToken && liveClient) {
@@ -159,7 +159,7 @@ export async function validateQueueSession(force = false): Promise<boolean> {
       // One forced refresh before declaring death: a stale cached token must not
       // unlink a session linked minutes ago.
       try {
-        const token = await user.getIdToken(true);
+        const token = await Promise.race([user.getIdToken(true), new Promise<never>((_,rej)=>setTimeout(()=>rej(new Error('session-restore-timeout')),8_000))]);
         markTokenRenewed(); // forced refresh recovered: flag was stale
         lastValidatedAt = Date.now();
         if (liveClient) { liveClient.useToken(token, user.uid); idToken = token; }
