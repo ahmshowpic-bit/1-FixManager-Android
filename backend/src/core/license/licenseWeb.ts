@@ -5,10 +5,10 @@
  * signing tool produces codes this verifies, unchanged.
  */
 import type { LicenseStatus } from '../../../../shared/types/license';
-import { LicenseError, daysBetween, extractLicense, localDate, normDevice, CLOCK_TOLERANCE_MS, type LicensePayload, type PublicJwk, type VerifyResult } from './license';
+import { LicenseError, daysBetween, extractLicense, judgeMarkers, localDate, normDevice, parseMarkerSlot, validLicensePayload, effectiveFeatures, featureBlocked, featureEntitled, featureForRequest, featuresForRequest, FEATURE_LOCKED_MESSAGE, KNOWN_FEATURES, FREE_PROMO_FEATURES, CLOCK_TOLERANCE_MS, type LicensePayload, type MarkerSlot, type MarkerVerdict, type PublicJwk, type RawMarkerSlots, type VerifyResult } from './license';
 
-export { LicenseError, daysBetween, extractLicense, localDate, normDevice, CLOCK_TOLERANCE_MS };
-export type { LicensePayload, PublicJwk, VerifyResult };
+export { LicenseError, daysBetween, extractLicense, effectiveFeatures, featureBlocked, featureEntitled, featureForRequest, featuresForRequest, FEATURE_LOCKED_MESSAGE, KNOWN_FEATURES, FREE_PROMO_FEATURES, localDate, normDevice, CLOCK_TOLERANCE_MS };
+export type { LicensePayload, MarkerSlot, MarkerVerdict, PublicJwk, RawMarkerSlots, VerifyResult };
 
 const b64urlDecode = (s: string): Uint8Array => {
   const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -17,29 +17,28 @@ const b64urlDecode = (s: string): Uint8Array => {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 };
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function verifyLicenseTextAsync(input: string, pub: PublicJwk): Promise<VerifyResult> {
   const text = extractLicense(input);
   if (!text) return { ok: false, reason: 'format' };
-  const [, p, s] = text.split('.') as [string, string, string];
+  const [prefix, p, s] = text.split('.') as [string, string, string];
   try {
     const sig = b64urlDecode(s);
     if (sig.length !== 64) return { ok: false, reason: 'signature' };
     const key = await globalThis.crypto.subtle.importKey('jwk', { kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     const subtle = globalThis.crypto.subtle as unknown as { verify(a: unknown, k: unknown, sig: Uint8Array, data: Uint8Array): Promise<boolean> };
-    const good = await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, new TextEncoder().encode(p));
+    const signed = prefix === 'LIC2' ? `LIC2.${p}` : p; // LIC2 domain separation, as the tool signs
+    const good = await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, new TextEncoder().encode(signed));
     if (!good) return { ok: false, reason: 'signature' };
     const o = JSON.parse(new TextDecoder().decode(b64urlDecode(p))) as Partial<LicensePayload>;
-    if (o.v !== 1 || typeof o.d !== 'string' || typeof o.n !== 'string' || typeof o.k !== 'number'
-      || typeof o.e !== 'string' || !DATE_RE.test(o.e) || typeof o.i !== 'string' || !DATE_RE.test(o.i)) return { ok: false, reason: 'format' };
-    return { ok: true, payload: o as LicensePayload, text };
+    if (!validLicensePayload(o, prefix === 'LIC2' ? 2 : 1)) return { ok: false, reason: 'format' };
+    return { ok: true, payload: o, text };
   } catch {
     return { ok: false, reason: 'signature' };
   }
 }
 
-export interface EvalInput { licenseText: string | null; deviceId: string; now: Date; lastSeenMs: number | null; pub: PublicJwk }
+export interface EvalInput { licenseText: string | null; deviceId: string; now: Date; lastSeenMs: number | null; pub: PublicJwk; markerTamper?: boolean; maxActivationsSeen?: number }
 
 /** Async twin of evaluateLicense (same decision tree, same Arabic messages). */
 export async function evaluateLicenseAsync(i: EvalInput): Promise<LicenseStatus> {
@@ -48,13 +47,23 @@ export async function evaluateLicenseAsync(i: EvalInput): Promise<LicenseStatus>
   const v = await verifyLicenseTextAsync(i.licenseText, i.pub);
   if (!v.ok) return { ...base, state: 'invalid', message: 'كود التفعيل المحفوظ غير صالح. أدخل كود تفعيل جديد.' };
   const p = v.payload;
-  const known = { deviceId: i.deviceId, owner: p.n, expiresAt: p.e, activations: p.k };
+  const lifetime = p.pl === 'lifetime';
+  const known = { deviceId: i.deviceId, owner: p.n, expiresAt: lifetime ? null : p.e, activations: p.k, plan: lifetime ? 'lifetime' as const : 'term' as const, features: effectiveFeatures(p) };
   if (normDevice(p.d) !== normDevice(i.deviceId)) {
-    return { ...known, owner: null, expiresAt: null, activations: null, daysLeft: null, state: 'mismatch', message: 'كود التفعيل هذا مخصص لجهاز آخر.' };
+    return { ...known, owner: null, expiresAt: null, activations: null, plan: null, features: null, daysLeft: null, state: 'mismatch', message: 'كود التفعيل هذا مخصص لجهاز آخر.' };
   }
   const daysLeft = daysBetween(localDate(i.now), p.e);
+  if (i.maxActivationsSeen !== undefined && p.k < i.maxActivationsSeen) {
+    return { ...known, daysLeft: lifetime ? null : Math.max(0, daysLeft), state: 'clock', message: 'كود التفعيل المحفوظ أقدم من آخر كود استُخدم على هذا الجهاز. البرنامج في وضع العرض فقط. أدخل أحدث كود تفعيل وصلك من الإعدادات.' };
+  }
+  if (i.markerTamper) {
+    return { ...known, daysLeft: lifetime ? null : Math.max(0, daysLeft), state: 'clock', message: 'تعذّر التحقق من بيانات التفعيل على هذا الجهاز. البرنامج في وضع العرض فقط. صحّح تاريخ الجهاز ووقته، ثم أدخل كود تفعيل ساريًا من الإعدادات.' };
+  }
   if (i.lastSeenMs !== null && i.now.getTime() < i.lastSeenMs - CLOCK_TOLERANCE_MS) {
-    return { ...known, daysLeft: Math.max(0, daysLeft), state: 'clock', message: 'تاريخ الجهاز أقدم من آخر استخدام للبرنامج. صحّح التاريخ والوقت في الإعدادات. البرنامج في وضع العرض فقط.' };
+    return { ...known, daysLeft: lifetime ? null : Math.max(0, daysLeft), state: 'clock', message: 'تاريخ الجهاز أقدم من آخر استخدام للبرنامج. صحّح التاريخ والوقت في الإعدادات. البرنامج في وضع العرض فقط.' };
+  }
+  if (lifetime) {
+    return { ...known, daysLeft: null, state: 'active', message: 'الترخيص ساري مدى الحياة على هذا الجهاز.' };
   }
   if (daysLeft <= 0) {
     return { ...known, daysLeft: 0, state: 'expired', message: `انتهى الترخيص بتاريخ ${p.e}. البرنامج في وضع العرض فقط، أدخل كود التجديد من الإعدادات.` };
@@ -67,4 +76,31 @@ export async function makeDeviceIdAsync(rawMachineId: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(`MaintenanceShop.device.v1|${rawMachineId}`));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('').toUpperCase().slice(0, 20);
   return hex.match(/.{4}/g)!.join('-');
+}
+
+// ---------- sealed last-use markers: WebCrypto twins of the license.ts helpers ----------
+const sha256HexAsync = async (text: string): Promise<string> => {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+};
+export const licenseHashOfAsync = (licenseText: string): Promise<string> => sha256HexAsync(licenseText);
+export const licenseKeyFingerprintAsync = (pub: PublicJwk): Promise<string> => sha256HexAsync(`${pub.x}.${pub.y}`);
+export const markerChecksumAsync = (deviceId: string, ms: number, counter: number, licenseHash: string, k: number): Promise<string> =>
+  sha256HexAsync(`FixManager.license-marker.v1|${normDevice(deviceId)}|${ms}|${counter}|${licenseHash}|${k}`);
+export async function markerSlotValuesAsync(deviceId: string, ms: number, counter: number, licenseText: string, k: number): Promise<{ legacy: string; a: string; b: string }> {
+  const licenseHash = await licenseHashOfAsync(licenseText);
+  const slot: MarkerSlot = { ms, counter, licenseHash, k, checksum: await markerChecksumAsync(deviceId, ms, counter, licenseHash, k) };
+  const sealed = JSON.stringify(slot);
+  return { legacy: String(ms), a: sealed, b: sealed };
+}
+/** Same decision tree as the desktop (judgeMarkers), with WebCrypto checksum verification. */
+export async function judgeMarkersAsync(raw: RawMarkerSlots, licenseText: string | null, deviceId: string): Promise<MarkerVerdict> {
+  const keyOf = (slot: MarkerSlot): string => `${slot.ms}|${slot.counter}|${slot.licenseHash}|${slot.k}|${slot.checksum}`;
+  const ok = new Map<string, boolean>();
+  for (const rawSlot of [raw.a, raw.b]) {
+    const parsed = parseMarkerSlot(rawSlot);
+    if (parsed.state === 'parsed') ok.set(keyOf(parsed.slot), parsed.slot.checksum === await markerChecksumAsync(deviceId, parsed.slot.ms, parsed.slot.counter, parsed.slot.licenseHash, parsed.slot.k));
+  }
+  const licenseHash = licenseText === null ? null : await licenseHashOfAsync(licenseText);
+  return judgeMarkers(raw, licenseText, (slot) => ok.get(keyOf(slot)) === true, licenseHash);
 }

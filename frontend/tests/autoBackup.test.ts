@@ -6,15 +6,15 @@ const iso = (d: Date) => d.toISOString();
 const NOW = new Date(2026, 10, 28, 15, 0, 0).getTime();
 const at = (daysAgo: number, hour = 10) => iso(new Date(2026, 10, 28 - daysAgo, hour, 0, 0));
 
-describe('retention: last 2 phone copies', () => {
-  it('keeps the newest 2 android copies and deletes the rest', () => {
+describe('retention: one phone copy, replaced every day', () => {
+  it('keeps only the copy just uploaded and deletes every older android copy', () => {
     const files = [{ id: 'a', createdTime: at(0, 14) }, { id: 'b', createdTime: at(0, 9) }, { id: 'c', createdTime: at(1) }, { id: 'd', createdTime: at(6) }];
-    expect(selectToDelete(files, NOW, 'a').sort()).toEqual(['c', 'd']);
+    expect(selectToDelete(files, NOW, 'a').sort()).toEqual(['b', 'c', 'd']);
   });
-  it('never touches PC files and always keeps the file just uploaded', () => {
+  it('one current copy total: older copies deleted, just-uploaded kept', () => {
     const files = [{ id: 'pc1', createdTime: at(30), platform: 'pc' }, { id: 'pc2', createdTime: at(31), platform: 'pc' }, { id: 'x', createdTime: at(0, 9) }, { id: 'y', createdTime: at(1) }, { id: 'new', createdTime: at(5) }];
     const del = selectToDelete(files, NOW, 'new');
-    expect(del).toEqual(['y']); expect(del).not.toContain('pc1'); expect(del).not.toContain('pc2');
+    expect(del.sort()).toEqual(['pc1', 'pc2', 'x', 'y']); // one current copy total, old deleted
   });
   it('deletes nothing when the uploaded file is not confirmed in the list', () => {
     const files = [{ id: 'x', createdTime: at(0, 9) }, { id: 'y', createdTime: at(1) }, { id: 'z', createdTime: at(2) }];

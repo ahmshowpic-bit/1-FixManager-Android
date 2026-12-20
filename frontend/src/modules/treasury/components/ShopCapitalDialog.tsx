@@ -29,7 +29,7 @@ function Inner({ current, drawer, stock, suggested, onClose }: { current: Piastr
 
   return (
     <DialogShell
-      open onOpenChange={(o) => !o && onClose()} size="md" title="تحديد رأس المال" description="رقم ثابت تحدده أنت. مش بيتغير غير لما تغيره بنفسك."
+      open onOpenChange={(o) => !o && onClose()} size="md" title="تحديد رأس المال" description="مبلغ ثابت تحدده أنت، ولا يتغير إلا إذا غيّرته بنفسك."
       footer={<><Button disabled={run.isPending} onClick={submit}>{run.isPending ? 'جارٍ الحفظ…' : 'حفظ رأس المال'}</Button><Button variant="outline" onClick={onClose}>إلغاء</Button></>}
     >
       <div className="space-y-4">
@@ -43,7 +43,7 @@ function Inner({ current, drawer, stock, suggested, onClose }: { current: Piastr
         </Field>
         {gap && !error && (
           <p className={gap.state === 'short' ? 'rounded-lg bg-warning-soft p-3 text-sm font-semibold text-warning' : 'rounded-lg bg-success-soft p-3 text-sm font-semibold text-success'}>
-            {gap.state === 'short' ? `هيظهر عجز ${formatEgp(gap.amount)}` : gap.state === 'over' ? `هتظهر زيادة ${formatEgp(gap.amount)}` : 'الموجود = رأس المال: متوازن'}
+            {gap.state === 'short' ? `سيظهر عجز ${formatEgp(gap.amount)}` : gap.state === 'over' ? `ستظهر زيادة ${formatEgp(gap.amount)}` : 'الموجود = رأس المال: متوازن'}
           </p>
         )}
       </div>

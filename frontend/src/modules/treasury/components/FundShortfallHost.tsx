@@ -27,16 +27,16 @@ export function FundShortfallHost() {
     <DialogShell
       open={short !== null} foreground onOpenChange={(o) => { if (!o) close(null); }} size="md"
       title="الدرج ناقص"
-      description="اختار مصدر الفرق، أو إلغاء للرجوع بدون تسجيل العملية."
+      description="اختر مصدر الفرق، أو ألغِ للرجوع دون تسجيل العملية."
       footer={<Button variant="outline" onClick={() => close(null)}>إلغاء</Button>}
     >
       {short && (
         <div className="space-y-3">
-          <p role="alert" className="rounded-xl border-2 border-amber-600 bg-amber-50 p-3 text-sm font-bold leading-7 text-amber-950">الرصيد مش كفاية. في الدرج {formatEgp(Math.max(short.drawer, 0))} وناقص {formatEgp(short.shortfall)}. لم يتم تسجيل العملية.</p>
+          <p role="alert" className="rounded-xl border-2 border-amber-600 bg-amber-50 p-3 text-sm font-bold leading-7 text-amber-950">الرصيد غير كافٍ. في الدرج {formatEgp(Math.max(short.drawer, 0))} وناقص {formatEgp(short.shortfall)}. لم يتم تسجيل العملية.</p>
           <button type="button" onClick={() => close('external')} className="flex w-full items-start gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary hover:bg-primary-soft/40">
             <Banknote size={22} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
             <span>
-              <span className="block font-bold">فلوس من برا الدرج</span>
+              <span className="block font-bold">مبلغ من خارج الدرج</span>
               <span className="block text-sm text-muted">بيتسجل إيداع {formatEgp(short.shortfall)} بعنوان «تمويل من خارج الدرج» وتكمل العملية. (من جيبك أو قرض)</span>
             </span>
           </button>
@@ -50,7 +50,7 @@ export function FundShortfallHost() {
               <span className={`block text-sm ${profitCovers ? 'text-muted' : 'text-slate-700'}`}>
                 {profitCovers
                   ? `بيتحوّل ${formatEgp(short.shortfall)} من الأرباح للدرج. متاح في الأرباح ${formatEgp(short.profit)}.`
-                  : `الأرباح (${formatEgp(Math.max(short.profit, 0))}) مش كفاية للفرق.`}
+                  : `الأرباح (${formatEgp(Math.max(short.profit, 0))}) غير كافية لتغطية الفرق.`}
               </span>
             </span>
           </button>

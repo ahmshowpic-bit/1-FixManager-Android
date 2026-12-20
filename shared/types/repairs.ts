@@ -17,6 +17,8 @@ export interface Repair {
   isQuick: boolean;
   /** Warranty on the whole repair (parts + labor) in days, from the delivery day. 0 = none. */
   warrantyDays: number;
+  /** Intake photos that exist on the phone. The files stay there; this number is what the computer can know. */
+  photoCount: number;
 }
 export interface RepairWithFinancials extends Repair {
   /** Delivered without being repaired («تعذّر الإصلاح»): derived from the status history, so it is true for old devices too. */
@@ -49,6 +51,20 @@ export interface RepairDetails {
   ledger: { capital: Piastres; profit: Piastres };
 }
 export interface RepairSummary extends RepairStats { byStatus: Record<RepairStatus, number> }
+/**
+ * «ادمجهم»: two copies of one repair (entered on both devices) become one. What only the duplicate had moves to the
+ * survivor, the same part or the same payment counts once, the surviving customer keeps the phone number, and the
+ * duplicate is removed with its money reversed and its remaining parts back in stock.
+ */
+export interface MergeDuplicateResult {
+  survivorId: number; survivorCode: string;
+  removedId: number; removedCode: string;
+  movedParts: number; movedPayments: number; movedHistory: number;
+  droppedParts: number; droppedPayments: number;
+  /** customer columns the survivor was missing and took from the duplicate's customer: «phone», «notes» */
+  copied: string[];
+  reversed: { capital: Piastres; profit: Piastres } | null;
+}
 export interface RemoveRepairResult {
   deleted: true; repairId: number; deviceCode: string;
   restoredStock: Array<{ itemId: number; itemName: string; quantity: number }>;
@@ -83,6 +99,8 @@ export interface QuickRepairInput {
   deviceType?: string; deviceModel?: string | null; work?: string | null;
   price: Piastres; discount?: Piastres; paidNow?: Piastres;
   notes?: string | null; receivedAt?: IsoDateTime;
+  /** Same id on a retry/double-submit returns the already-registered job instead of a duplicate. */
+  clientRequestId?: string;
 }
 /** Turn a «طياري» into a regular repair (back to «تحت الصيانة», same DV code; nothing is deducted or charged again). */
 export interface ConvertQuickInput { customer?: CustomerRefInput; deviceModel?: string | null; problem?: string | null; note?: string | null }

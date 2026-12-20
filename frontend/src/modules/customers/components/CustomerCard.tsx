@@ -19,7 +19,7 @@ export function CustomerCard({ c, onOpen, onEdit, onDelete, onPin, onNewDevice }
   const color = customerColor(c.name);
   const owes = c.remaining > 0;
   const canAddDevice = canRepeatFor(c);
-  const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم') : toast.error('تعذّر النسخ، انسخ الرقم يدوياً'))); };
+  const copy = () => { void copyText(c.phone ?? '').then((ok) => (ok ? toast.success('تم نسخ الرقم') : toast.error('تعذّر النسخ. انسخ الرقم يدويًا.'))); };
 
   return (
     <div onClick={onOpen}

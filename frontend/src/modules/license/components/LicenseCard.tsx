@@ -1,7 +1,7 @@
 import { Copy, MessageCircle, ShieldCheck, KeyRound } from 'lucide-react';
+import { customerError } from '@/lib/customerMessage';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ApiError } from '@/api/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -26,14 +26,14 @@ export function LicenseCard({ standalone = false, embedded = false }: { standalo
   const copyId = async () => {
     if (!s) return;
     if (await copyText(s.deviceId)) toast.success('تم نسخ كود الجهاز');
-    else toast.error('تعذّر النسخ، انسخ الكود يدويًا');
+    else toast.error('تعذّر النسخ. انسخ الكود يدويًا.');
   };
   const submit = () => {
     setError('');
     if (!code.trim()) return setError('الصق كود التفعيل أولًا');
     activate.mutate(code, {
       onSuccess: () => { setCode(''); toast.success('تم تحديث الترخيص'); },
-      onError: (e) => setError(e instanceof ApiError ? e.message : 'تعذّر التفعيل، حاول مرة أخرى'),
+      onError: (e) => setError(customerError(e, 'تعذّر التفعيل. حاول مرة أخرى.')),
     });
   };
 
@@ -89,7 +89,9 @@ export function LicenseCard({ standalone = false, embedded = false }: { standalo
               </div>
             </Field>
 
-            {s.state !== 'active' && <p className="text-[11px] text-muted" data-license-message>{s.message}</p>}
+            {s.state === 'active' && s.plan === 'lifetime'
+              ? <p className="text-[11px] text-muted" data-license-message>الترخيص ساري مدى الحياة على هذا الجهاز.</p>
+              : s.state !== 'active' && <p className="text-[11px] text-muted" data-license-message>{s.message}</p>}
             <Field label="كود التفعيل / التجديد" htmlFor="lic-code" error={error || undefined}>
               <div className="flex flex-wrap gap-2">
                 <Textarea id="lic-code" dir="ltr" rows={2} className="h-11 min-h-11 min-w-0 flex-1 resize-none font-mono text-xs" value={code} onChange={(e) => setCode(e.target.value)} placeholder="LIC1...." />

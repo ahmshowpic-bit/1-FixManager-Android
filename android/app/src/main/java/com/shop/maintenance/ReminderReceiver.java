@@ -55,14 +55,14 @@ public class ReminderReceiver extends BroadcastReceiver {
   // One pending intent per repair: they all share one intent shape, so a shared request code would let the newest tap
   // target overwrite the others and open the wrong device.
   PendingIntent pi=PendingIntent.getActivity(c,openRepairId>0?(int)(7100L+openRepairId):701,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  Notification publicNotice=new NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("FixManager").setContentText("تذكير صيانة خاص، افتح البرنامج").build();
+  Notification publicNotice=new NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle("FixManager").setContentText("تذكير صيانة خاص. افتح التطبيق.").build();
   return new NotificationCompat.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(body)).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicNotice).setContentIntent(pi).setAutoCancel(true);
  }
  public static void show(Context c,String title,String body){try{if(NotificationManagerCompat.from(c).areNotificationsEnabled())((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(701,builder(c,title,body).build());}catch(SecurityException ignored){}}
  static boolean showRepair(Context c,JSONObject r)throws JSONException{
   int id=r.getInt("id");String revision=r.getString("revision");
-  Notification n=builder(c,reminderTitle(r.optString("title","")),"مرّت ٣ ساعات أو أكثر على الاستلام والجهاز ما زال تحت الصيانة. افتح البرنامج للمراجعة.",id)
-   .addAction(0,"مهلة ٣ ساعات",action(c,"snooze",id,revision)).addAction(0,"كتم حتى تغيير الحالة",action(c,"mute",id,revision)).build();
+  Notification n=builder(c,reminderTitle(r.optString("title","")),"مرّت ٣ ساعات أو أكثر على الاستلام، وما زال الجهاز تحت الصيانة. افتح التطبيق للمراجعة.",id)
+   .addAction(0,"تأجيل ٣ ساعات",action(c,"snooze",id,revision)).addAction(0,"كتم حتى تغيير الحالة",action(c,"mute",id,revision)).build();
   try{((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(TAG,id,n);return true;}catch(SecurityException e){return false;}
  }
  @Override public void onReceive(Context c,Intent intent){synchronized(ReminderReceiver.class){

@@ -1,4 +1,6 @@
 import { PageLoader } from '@/components/PageLoader';
+import { ErrorState } from '@/components/ErrorState';
+import { MoneyValue } from '@/components/ui/money-value';
 import { PIN_LIMIT, type CustomerRow } from '@shared/types/parties';
 import { ChevronLeft, ChevronRight, Pin, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -11,13 +13,13 @@ import { useQuickActions } from '@/layouts/QuickActions';
 import { Card } from '@/components/ui/card';
 import { SearchInput } from '@/components/SearchInput';
 import { cn } from '@/lib/cn';
-import { formatEgp } from '@/lib/money';
 import { useDebounced } from '@/modules/devices/hooks/useDebounced';
 import { CustomerCard } from '../components/CustomerCard';
 import { CustomerDetailsDialog } from '../components/CustomerDetailsDialog';
 import { CustomerFormDialog } from '../components/CustomerFormDialog';
 import { DeleteCustomerDialog } from '../components/DeleteCustomerDialog';
 import { useCustomerList, useCustomerSummary, useCustomerWrite } from '../hooks/useCustomers';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const PAGE_SIZE = 24;      // divides evenly into 2 and 3 columns
 
@@ -42,16 +44,18 @@ export function CustomersPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
+  const customersLocked = useFeatureLocked('customers');
   const pinMut = useCustomerWrite((v: { id: number; pinned: boolean }) => customersApi.pin(v.id, v.pinned), (r) => toast.success(r.pinnedAt ? `تم تثبيت ${r.name}` : `تم إلغاء تثبيت ${r.name}`));
-  const summary = useCustomerSummary();
-  const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE });
+  const summary = useCustomerSummary(!customersLocked);
+  const list = useCustomerList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}), page, pageSize: PAGE_SIZE }, !customersLocked);
   const rows = list.data?.rows ?? [];
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const filtered = !!(q || owing);
+  const searching = text.trim().length > 0;
   const s = summary.data;
   // pinned customers get their own row at the top of the unfiltered first page; a search or filter shows just its matches (pinned ones still first)
   const pinnedRows = rows.filter((c) => c.pinnedAt);
@@ -60,19 +64,20 @@ export function CustomersPage() {
     : [{ title: '', pinned: false, rows }];
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
 
+  if (customersLocked) return <LockedSection title="العملاء" hint="بيانات عملائك وأرصدتهم وعملياتهم في مكان واحد." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">العملاء</h1>
-        <Button title="عميل جديد (F5)" onClick={openNewCustomer}><Plus size={18} />عميل جديد<Kbd>F5</Kbd></Button>
+        {!searching && <Button title="عميل جديد (F5)" onClick={openNewCustomer}><Plus size={18} />عميل جديد<Kbd>F5</Kbd></Button>}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchInput aria-label="بحث في العملاء" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
-        {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
+        {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {!searching && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <button type="button" aria-pressed={!filtered} onClick={() => { setText(''); setParams({}, { replace: true }); }} className={cn(card, !filtered ? 'border-primary ring-1 ring-primary' : 'border-border hover:border-primary/60')}>
           <span className="text-xs text-muted">عدد العملاء</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span>
         </button>
@@ -80,17 +85,17 @@ export function CustomersPage() {
           <span className="text-xs text-muted">عملاء عليهم مبالغ</span><span className="text-2xl font-extrabold text-warning">{s ? s.owingCount : '—'}</span>
         </button>
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
-          <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalRemaining) : '—'}</span>
+          <span className="text-xs text-muted">إجمالي المتبقي عند العملاء</span><span className="text-xl font-extrabold">{s ? <MoneyValue value={s.totalRemaining} /> : '—'}</span>
         </button>
-      </div>
+      </div>}
 
       <Card className="overflow-hidden">
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل العملاء: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل العملاء." error={list.error} onRetry={() => void list.refetch()} />
           : list.isPending ? <PageLoader />
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد عملاء مطابقون' : 'لا يوجد عملاء بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'العملاء يُضافون تلقائياً مع أول عملية صيانة، أو اضغط «عميل جديد»'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية.' : 'يُضاف العملاء تلقائيًا مع أول عملية صيانة، أو اضغط «عميل جديد».'}</p>
             </div>
           ) : (
             <div className="space-y-4 bg-background/60 p-5">

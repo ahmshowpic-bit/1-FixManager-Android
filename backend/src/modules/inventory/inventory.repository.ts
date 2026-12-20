@@ -134,8 +134,11 @@ export class ItemRepository extends ABaseRepository {
 
   async setCompatibleModels(itemId: number, modelIds: number[]): Promise<void> {
     await this.requireTx('items.setCompatibleModels');
-    (await this.db.run('DELETE FROM item_compatible_models WHERE item_id = ?', itemId));
-    for (const m of modelIds) await this.db.run('INSERT OR IGNORE INTO item_compatible_models (item_id, device_model_id) VALUES (?, ?)', itemId, m);
+    // The links he removed become tombstones with the time they were removed (the row stays, flagged), so the other device
+    // can order them against its own copy instead of seeing them vanish.
+    await this.db.run('UPDATE item_compatible_models SET deleted_at = ?, updated_at = ? WHERE item_id = ? AND deleted_at IS NULL', nowIso(), nowIso(), itemId);
+    for (const m of modelIds) await this.db.run(`INSERT INTO item_compatible_models (item_id, device_model_id, deleted_at) VALUES (?, ?, NULL)
+      ON CONFLICT(item_id, device_model_id) DO UPDATE SET deleted_at = NULL, updated_at = ?`, itemId, m, nowIso());
   }
 
   /** Rebuilds search_text (name + brand + category + code + compatible models) and name_norm. */
@@ -269,10 +272,11 @@ export class StockMovementRepository extends ABaseRepository {
     if (!Number.isSafeInteger(m.changeQty) || m.changeQty === 0) throw new AppError('VALIDATION_ERROR', 'changeQty must be a non-zero integer', 422);
     if (m.priceAtTime != null) assertPiastres(m.priceAtTime, 'priceAtTime');
     return Number((await this.db.run(`
-      INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time, ref_type, ref_id, note, created_at)
-      VALUES (@itemId, @changeQty, @reason, @priceAtTime, @refType, @refId, @note, @createdAt)`, {
+      INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time, ref_type, ref_id, note, created_at, counted_qty, book_qty)
+      VALUES (@itemId, @changeQty, @reason, @priceAtTime, @refType, @refId, @note, @createdAt, @countedQty, @bookQty)`, {
       itemId: m.itemId, changeQty: m.changeQty, reason: m.reason, priceAtTime: m.priceAtTime ?? null,
       refType: m.refType ?? null, refId: m.refId ?? null, note: m.note ?? null, createdAt: m.createdAt ?? nowIso(),
+      countedQty: m.countedQty ?? null, bookQty: m.bookQty ?? null,
     })).lastId);
   }
   async countByItem(itemId: number): Promise<number> {

@@ -14,7 +14,7 @@ const report = (over: Partial<ReportSummary> = {}): ReportSummary => ({
   supplierDebts: [{ supplierId: 1, name: 'مورد & شركاه', outstanding: 1_512_500 }],
   ...over,
 });
-const shop = { name: 'المتخصص', phone: '01145194588', address: 'اسيوط الفتح' };
+const shop = { name: 'المتخصص', phone: '01000000013', address: 'اسيوط الفتح' };
 const now = new Date('2026-10-31T19:40:00.000Z');
 
 describe('report PDF page', () => {
@@ -30,7 +30,7 @@ describe('report PDF page', () => {
   });
 
   it('shows the clear labels instead of "على الفواتير" / "المسجَّلة في الدفتر", with the numbers', () => {
-    for (const t of ['قيمة الفواتير', 'الربح المتوقع من الفواتير', 'اتحصّل فعلاً', 'الربح اللي دخل الأرباح', 'إزاي أقرا الأرقام؟']) expect(html).toContain(t);
+    for (const t of ['قيمة الفواتير', 'الربح المتوقع من الفواتير', 'المحصّل فعليًا', 'الربح المحقق في الأرباح', 'كيف تقرأ الأرقام؟']) expect(html).toContain(t);
     expect(html).not.toContain('على الفواتير)');
     expect(html).not.toContain('المسجَّلة في الدفتر');
     for (const n of ['21,740 ج.م', '8,020 ج.م', '18,660 ج.م', '5,990 ج.م', '60', '51']) expect(html).toContain(n);

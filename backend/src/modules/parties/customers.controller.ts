@@ -12,6 +12,15 @@ export class CustomersController {
     const { rows, total } = await this.svc.list({ q: q.q, owingOnly: q.owing, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
     ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
   };
+  /** Phone lookup for repairs intake: only a near-full number, only a few rows.
+   *  Ungated by the customers entitlement so locking customers never breaks repairs. */
+  search = async (_req: Request, res: Response): Promise<void> => {
+    const { query: q } = valid<typeof C.list>(res);
+    const digits = q.q.replace(/\D/g, '');
+    if (digits.length < 8) { ok(res, [], { page: 1, pageSize: 10, total: 0 }); return; }
+    const { rows, total } = await this.svc.list({ q: digits, limit: 10, offset: 0 });
+    ok(res, rows, { page: 1, pageSize: 10, total });
+  };
   summary = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.summary()); };
   get = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.get(valid<typeof C.get>(res).params.id)); };
   create = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.create(valid<typeof C.create>(res).body), {}, 201); };

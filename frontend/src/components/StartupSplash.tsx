@@ -1,5 +1,6 @@
 import appIcon from '@/assets/app-icon.png';
 import './startup-splash.css';
+import { LoadingBar } from './LoadingBar';
 
 /** Only mounted while the real startup/settings check is pending. No timer or simulated progress. */
 export function StartupSplash() {
@@ -7,7 +8,7 @@ export function StartupSplash() {
     <div className="startup-mark" aria-hidden="true"><span className="startup-orbit" /><img src={appIcon} alt="" width={112} height={112} /></div>
     <h1 dir="ltr">FixManager</h1>
     <p>كل تفاصيل شغلك، في مكان واحد</p>
-    <div className="startup-dots" aria-hidden="true"><i/><i/><i/></div>
+    <LoadingBar className="startup-bar" />
     <span className="sr-only">جارٍ فتح التطبيق بأمان</span>
   </div>;
 }

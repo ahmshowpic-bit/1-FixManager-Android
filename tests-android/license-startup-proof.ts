@@ -10,7 +10,8 @@ const other = await makeDeviceIdAsync('fixture-device-b');
 assert.notEqual(first, other);
 assert.equal(first, await makeDeviceIdAsync('fixture-device-a'));
 let saved: string | null = null;
-const storage = {readLicense: async () => saved, writeLicense: async (s:string) => {saved=s;}, readLastSeen: async () => null, writeLastSeen: async () => {}};
+let markers = {legacy:null as string|null, a:null as string|null, b:null as string|null};
+const storage = {readLicense: async () => saved, writeLicense: async (s:string) => {saved=s;}, readMarkers: async () => markers, writeMarkers: async (v:{legacy:string;a:string;b:string}) => {markers=v;}};
 const service = await AsyncLicenseService.open({deviceId:first,storage,pub,now:()=>new Date('2026-11-24T12:00:00Z')});
 const gate = (path:string) => new Promise<any>(resolve=>licenseGuardAsync(service)({path,method:'GET'} as any,{} as any,resolve));
 assert.equal((await service.status()).state,'none');
@@ -26,5 +27,6 @@ assert.equal(await gate('/settings'),undefined);
 const restarted = await AsyncLicenseService.open({deviceId:first,storage,pub,now:()=>new Date('2026-11-24T12:00:00Z')});
 assert.equal((await restarted.status()).state,'active');
 const copied = await AsyncLicenseService.open({deviceId:other,storage,pub,now:()=>new Date('2026-11-24T12:00:00Z')});
-assert.equal((await copied.status()).state,'mismatch');
-console.log('PASS stable/distinct fixtures, fresh license gate, cross-device activation rejection, valid activation, restart, copied-license rejection. Test-only ephemeral key, no production activation.');
+assert.equal((await copied.status()).state,'clock'); // copied licence+markers: tamper lock, licence wiped
+assert.equal(saved,'');
+console.log('PASS stable/distinct fixtures, fresh license gate, cross-device activation rejection, valid activation, restart, copied-license tamper lock. Test-only ephemeral key, no production activation.');

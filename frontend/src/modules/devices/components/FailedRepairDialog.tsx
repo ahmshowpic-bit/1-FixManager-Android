@@ -50,7 +50,7 @@ export function FailedRepairDialog({ details, open, onOpenChange }: { details: R
       if (f !== repair.laborCost || discountAfter !== repair.discount) await updatePricing.mutateAsync({ laborCost: f, discount: discountAfter });
       if (giveBack) for (const line of items) await removePart.mutateAsync({ lineId: line.id, restoreStock: true });
       await changeStatus.mutateAsync({ status: 'delivered', note: failedNote(reason ?? '', extra) });
-      toast.success(`سُلّم الجهاز ${repair.deviceCode} للعميل من غير إصلاح`);
+      toast.success(`تم تسليم الجهاز ${repair.deviceCode} إلى العميل دون إصلاح.`);
       onOpenChange(false);
     } catch { /* the server's message was already shown; what did get saved is on screen */ }
     finally { setBusy(false); }
@@ -82,13 +82,13 @@ export function FailedRepairDialog({ details, open, onOpenChange }: { details: R
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-background p-3 text-sm">
             <input type="checkbox" className="mt-0.5 size-4" checked={restore} onChange={(e) => setRestore(e.target.checked)} />
             <span>
-              <span className="font-semibold">رجّع القطع المسجّلة للمخزن ({items.length})</span>
+              <span className="font-semibold">إعادة القطع المسجلة إلى المخزون ({items.length})</span>
               <span className="block text-xs text-muted">لأنها ما استُخدمتش فعلاً. لو شلت العلامة، القطع تفضل محسوبة على العميل بقيمة {formatEgp(repair.partsTotal)}.</span>
             </span>
           </label>
         )}
 
-        <Field label="أجرة كشف (اختياري، ج.م)" htmlFor="fr-fee" error={showErrors ? errors.fee : undefined} hint="سيبها فاضية لو مفيش أجرة">
+        <Field label="أجرة كشف (اختياري، ج.م)" htmlFor="fr-fee" error={showErrors ? errors.fee : undefined} hint="اتركها فارغة إذا لم توجد أجرة.">
           <MoneyInput id="fr-fee" value={fee} onChange={setFee} />
         </Field>
 

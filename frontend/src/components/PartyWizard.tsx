@@ -21,7 +21,7 @@ export function PartyWizard({ title, nameLabel, nameHeading, requiredNote, pendi
       body: <Input id="pw-name" aria-label={nameLabel} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />,
     },
     {
-      id: 'phone', label: 'رقم الهاتف', heading: 'رقم الهاتف؟', hint: 'اختياري. لو مفيش رقم اضغط تخطّي.',
+      id: 'phone', label: 'رقم الهاتف', heading: 'رقم الهاتف؟', hint: 'اختياري. إذا لم يوجد رقم، اضغط تخطي.',
       skip: { label: 'تخطّي', run: () => setPhone('') },
       body: <Input id="pw-phone" aria-label="رقم الهاتف" dir="ltr" className="text-right" inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} />,
     },

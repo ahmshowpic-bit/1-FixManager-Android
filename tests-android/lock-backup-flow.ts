@@ -35,6 +35,13 @@ const conn = {
  query: async (sql:string,values:unknown[]=[]) => ({values:await nodeDb.all(sql,...values)}),
 };
 const db: CapacitorADb = new (CapacitorADb as any)(conn), c=buildContainer({db,capabilities:raw.capabilities});
+// This proof dispatches through the phone's in-process router stack, which only exists in the bundled build: run it with
+// `node scripts-android/lock-backup-proof.mjs`, never with tsx directly. tsx mounts Express routers inside a MiniRouter
+// dispatcher, which 404s every path — including a PIN route that is perfectly fine.
+if (!(c.routers['/settings'] instanceof MiniRouter)) {
+  console.error('FAIL run this proof through scripts-android/lock-backup-proof.mjs — the container built Express routers');
+  process.exit(1);
+}
 const svc=new AndroidBackupService(db,path.join(root,'cache'));
 const app=new MiniRouter();app.use('/settings',c.staffGuard as never);app.use('/settings',createAndroidBackupRouter(svc,c.routers['/settings'] as never) as never);for(const [p,r]of Object.entries(c.routers))app.use(p,r as never);app.use(createErrorHandler({error:()=>{}})as never);
 let actor='';const req=(method:string,p:string,body?:unknown)=>dispatch(app,method,p,body,{'x-actor':actor});

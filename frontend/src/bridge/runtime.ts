@@ -18,11 +18,24 @@ import { sessionTokenGuard } from '../../../backend/src/core/middleware/auth';
 import { createErrorHandler, notFoundHandler } from '../../../backend/src/core/errors/errorHandler';
 import { createLicenseRouter } from '../../../backend/src/modules/license/license.routes';
 import { licenseGuardAsync } from '../../../backend/src/bridge/licenseGuardAsync';
+import { bootstrapGuardAsync, resetBootstrapAfterRestore } from '../../../backend/src/bridge/bootstrapGuardAsync';
+import { isStartupPath } from '../../../backend/src/bridge/startupPaths';
 import { AsyncLicenseService, type AsyncLicenseStorage } from '../../../backend/src/core/license/licenseService.web';
 import { LICENSE_PUBLIC_KEY } from '../../../backend/src/core/license/publicKey';
-import type { ADb } from '../../../backend/src/core/database/adb';
+import { txFor, type ADb } from '../../../backend/src/core/database/adb';
+import { MARKER_KEYS } from '../../../backend/src/core/license/license';
+import { forgetDeviceToken } from '../../../backend/src/core/sync/deviceAuth';
 import { AndroidBackupService } from './backupAndroid';
+import { ensureIdRange, idBaseFromDevice } from '../../../backend/src/core/database/idRange';
+import { PREFIX_ANDROID } from '../../../shared/deviceCode';
 import { createAndroidBackupRouter } from './backupRouter';
+import { createSyncRouter } from './syncRouter';
+import { isFinancialMutation, isSyncWorthyMutation, nudgeInstantSync } from '../../../backend/src/core/sync/instantSync';
+import { bootstrapApplyGate, recoverInterruptedApply } from '../../../backend/src/core/sync/protocol';
+import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
+import { sweepUnjournaled } from '../../../backend/src/core/sync/merge';
+import { journalWindow } from '../../../backend/src/core/database/changeLog';
+import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
 
 export interface BridgePlatform {
@@ -35,6 +48,8 @@ export interface BridgePlatform {
   nowIso(): string;
   /** Absolute filesystem path of the app cache dir (no file:// prefix): scratch space for backup ATTACH. */
   cacheDirPath(): Promise<string>;
+  /** Pre-migration safety copies on this device (Settings screen): list them, put one back. */
+  safetyCopies?: { list(): Promise<Array<{ name: string; size: number; createdAt: string }>>; restore(name: string): Promise<{ bytes: number }> };
 }
 
 export interface BridgeReply { status: number; body: unknown; headers: Record<string, string> }
@@ -51,6 +66,8 @@ export class BridgeError extends Error {
 export const bridgeError = (status: number, body: unknown): BridgeError => new BridgeError(status, body);
 
 let bootStage = 'START';
+/** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
+import { setBootFailure } from './bootState';
 let platform: BridgePlatform | null = null;
 let initPromise: Promise<{ app: MiniRouter; container: Container }> | null = null;
 
@@ -60,14 +77,47 @@ export function configureBridge(p: BridgePlatform): void {
 }
 
 async function init(): Promise<{ app: MiniRouter; container: Container }> {
+  try {
+    return await initOnce();
+  } catch (e) {
+    // kept, not swallowed: the app shows the recovery screen instead of an empty shell
+    setBootFailure({ stage: bootStage, message: String((e as Error)?.message ?? e).slice(0, 200) });
+    throw e;
+  }
+}
+
+async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   if (!platform) throw new Error('bridge not configured');
   bootStage = 'DB_OPEN';
   const db = await platform.openDb();
   bootStage = 'MIGRATIONS';
   await platform.migrate(db);
+  // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
+  // able to mark this journal's work as delivered.
+  if (consumeSyncInstanceReset()) {
+    await rotateInstance(db);
+    // A restored database must never inherit another installation's verified pairing or device identity:
+    // back to unpaired, and syncing again means pairing again with a code from the computer.
+    await resetBootstrapAfterRestore(db);
+  }
+  // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done.
+  // Its heartbeat says how long it had been up, so a stuck flag is a recorded fact rather than a guess.
+  const openWindow = await journalWindow(db).catch(() => ({ applying: false, since: null as string | null }));
+  await resetJournalWindow(db);
+  if (openWindow.applying) console.warn('[bridge] the journal was left paused by an earlier run; cleared and swept', openWindow);
+  // and anything recorded while it was open is journaled again: without this the row exists on the phone and nowhere
+  // else, which is how a quick job went missing for days without a single number on the screen disagreeing.
+  await sweepUnjournaled(db).catch(() => ({ journaled: 0, scanned: 0 }));
+  // An update/kill mid-apply: clear the stale stage; the exchange on open re-applies
+  // the staged batch or clean-restarts by itself.
+  await recoverInterruptedApply(db);
   bootStage = 'FTS_PROBE';
   const fts5Trigram = await platform.probeFts5Trigram(db);
-  const container = buildContainer({ db, androidShopName: true, strictDrawer: true, capabilities: { fts5Trigram } });
+  const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
+  // Pin this device's row-id block so a merge with the computer can never allocate the same id twice. A device id
+  // that cannot be read is already a licence-level failure; ids then stay as they are and the next start pins them.
+  let idBase: number | undefined;
+  try { idBase = await idBaseFromDevice(await platform.deviceId()); await ensureIdRange(db, idBase); } catch { idBase = undefined; }
 
   // The session token is in-process only: it never crosses a socket on Android, but the same
   // guard code runs so behavior matches the desktop (a random value per launch).
@@ -82,13 +132,36 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
   const api = new MiniRouter();
   api.use(sessionTokenGuard(token) as never);
   api.use(licenseGuardAsync(licenseService as unknown as AsyncLicenseService) as never);
+  // Read-only from pairing start until the first transfer verifies; standalone use is untouched.
+  api.use(bootstrapGuardAsync(db) as never);
+  // All-or-nothing visibility: while the complete first-transfer batch applies in its
+  // transaction, shop reads on this same connection would see the half-applied shop
+  // (customers in, drawer still zero, supplier total wrong). Hold them until the batch
+  // commits or rolls back; sync status stays readable so the stage line keeps moving.
+  api.use(((req: { method: string; path: string }, _res: unknown, next: (e?: unknown) => void) => {
+    const gate = bootstrapApplyGate();
+    // Startup reads (lock state, licence, sync status) must NEVER wait on the apply
+    // gate: live v86 after an update mid-transfer, the lock-status read queued behind
+    // the gate/chain and the app dead-ended on the lock-check screen with a dead retry.
+    if (!gate || isStartupPath(req.method, req.path)) return next();
+    void Promise.race([gate, new Promise((r) => setTimeout(r, 120_000))]).then(() => next(), next);
+  }) as never);
   api.use('/license', createLicenseRouter(licenseService) as never);
   // Android backup endpoints shadow the container's file-based ones (mounted first; unmatched
   // /settings paths fall through to the container router unchanged).
-  const backupService = new AndroidBackupService(db, await platform.cacheDirPath());
+  const backupService = new AndroidBackupService(db, await platform.cacheDirPath(), idBase);
   const settingsRouter = container.routers['/settings'] as unknown as MiniRouter;
   api.use('/settings', container.staffGuard as never);
-  api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter) as never);
+  api.use('/settings', createAndroidBackupRouter(backupService, settingsRouter, platform.safetyCopies) as never);
+  // The exchange with the computer: its own small router, so nothing in the container has to know about it.
+  // The comparison reads the SAME five numbers the home screen shows, from the same service: a comparison that computed them
+  // its own way would be a third opinion, and the whole point is to agree with the card.
+  const compareMoney = async (month?: string) => {
+    const d = await container.services.reports.dashboard(new Date(), month);
+    return { profit: d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
+  };
+  api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }, compareMoney,
+    () => (licenseService as unknown as AsyncLicenseService).entitled('sync')) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);
@@ -131,12 +204,22 @@ function serialized<T>(op: () => Promise<T>): Promise<T> {
 
 export async function handleApi(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<BridgeReply> {
   const { app } = await ready();
-  if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الموبايل' } } };
-  if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الموبايل شخصية، دخول الفنيين غير متاح' } } };
+  if (path.includes('/export') || path.includes('/print')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'التصدير والطباعة غير متاحين في نسخة الهاتف.' } } };
+  if (/^\/settings\/(staff(?:\/|$)|auth\/guest$)/.test(path) || (path === '/settings/auth/login' && (body as { who?: unknown })?.who !== 'manager')) return { status: 403, headers: {}, body: { success: false, error: { code: 'PERSONAL_EDITION', message: 'نسخة الهاتف شخصية؛ دخول الفنيين غير متاح.' } } };
+  // Sync status and the startup reads must stay readable while a shop read waits on
+  // the apply gate / behind a long exchange in the serialized chain, otherwise the
+  // stage line freezes and the lock check dead-ends exactly when it matters.
+  if (isStartupPath(method, path)) {
+    return dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
+  }
   return serialized(async () => {
     const changesRepairs=method!=='GET'&&(/^\/repairs(?:\/|$)/.test(path)||/\/backups\/.*\/restore/.test(path));
     if(changesRepairs)await platform?.invalidateReminders?.().catch(()=>{});
-    try{return await dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });}
+    try{const reply = await dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
+      // A committed local change leaves for the computer at once (~200ms debounce),
+      // not on the next 5-second tick.
+      if (reply.status < 400 && isSyncWorthyMutation(method, path)) nudgeInstantSync(isFinancialMutation(method, path));
+      return reply;}
     finally{if(changesRepairs||method==='GET')await syncRepairState();}
   });
 }
@@ -162,25 +245,51 @@ export async function handleApiUpload(path: string, bytes: Uint8Array, headers: 
   return handleApi('POST', path, { fileBase64: btoa(bin) }, headers);
 }
 
-/** License state lives in the (encrypted) settings table: survives restarts, rides along with backups. */
+/** License state lives in the (encrypted) settings table: survives restarts, rides along with backups.
+ *  The last-use marker is sealed in three slots (legacy plain value + two checksummed JSON slots);
+ *  all three are written in one transaction so an interrupted write cannot split them. */
 const LICENSE_KEY = 'license_text';
-const LAST_SEEN_KEY = 'license_last_seen_ms';
 
 function licenseStorage(db: ADb): AsyncLicenseStorage {
+  const get = async (key: string): Promise<string | null> =>
+    ((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key))?.value) ?? null;
+  const put = async (key: string, value: string): Promise<void> => {
+    await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+                  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      key, value, new Date().toISOString());
+  };
   return {
-    readLicense: async () => ((await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LICENSE_KEY))?.value) ?? null,
-    writeLicense: async (text) => {
-      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LICENSE_KEY, text, new Date().toISOString());
+    readLicense: () => get(LICENSE_KEY),
+    writeLicense: (text) => put(LICENSE_KEY, text),
+    readMarkers: async () => ({
+      legacy: await get(MARKER_KEYS.legacy),
+      a: await get(MARKER_KEYS.a),
+      b: await get(MARKER_KEYS.b),
+    }),
+    // Fail-closed wipe on tamper: licence + sync session identity only. Shop data, the sealed
+    // markers (evidence), the app PIN and backup settings are deliberately left untouched, so
+    // the owner keeps view-only access and can take a backup, then re-activate and re-pair.
+    wipeLicenceAndSession: async () => {
+      await txFor(db).run(async () => {
+        await db.run(`DELETE FROM settings WHERE key IN (
+          'license_text', 'sync_shop_id', 'sync_device_uid', 'sync_device_refresh',
+          'sync_pairing_code', 'sync_pairing_expires', 'sync_pairing_attempts',
+          'sync_bootstrap_chunks_total', 'sync_recovery_once')`);
+        await db.run(`UPDATE sync_bootstrap
+                      SET state = 'unpaired', generation = 0, shop_id = NULL, device_uid = NULL,
+                          peer_uid = NULL, peer_instance = NULL, cutoff_seq = NULL,
+                          manifest_digest = NULL, detail = 'tamper-lock',
+                          at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                      WHERE id = 1`).catch(() => undefined);
+      });
+      forgetDeviceToken();
     },
-    readLastSeen: async () => {
-      const v = (await db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', LAST_SEEN_KEY))?.value;
-      const n = v ? Number(v) : NaN;
-      return Number.isFinite(n) ? n : null;
-    },
-    writeLastSeen: async (ms) => {
-      await db.run(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, LAST_SEEN_KEY, String(ms), new Date().toISOString());
+    writeMarkers: async (values) => {
+      await txFor(db).run(async () => {
+        await put(MARKER_KEYS.legacy, values.legacy);
+        await put(MARKER_KEYS.a, values.a);
+        await put(MARKER_KEYS.b, values.b);
+      });
     },
   };
 }

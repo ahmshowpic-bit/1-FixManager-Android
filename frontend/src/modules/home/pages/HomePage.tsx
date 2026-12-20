@@ -1,9 +1,15 @@
 import { PageLoader } from '@/components/PageLoader';
+import { SyncActivityDot } from '@/components/SyncActivityDot';
+import { customerError } from '@/lib/customerMessage';
+import { RefreshCw } from 'lucide-react';
+import { usePullToRefresh } from '@/lib/usePullToRefresh';
+import { refreshAllQueries } from '@/lib/queryClient';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import { useBackups } from '@/modules/settings/hooks/useSettings';
 import { itemLabel } from '@/lib/itemName';
 import { AlertTriangle, Boxes, CalendarDays, ChevronLeft, ChevronRight, Coins, Wallet, Truck, Users } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { syncApi } from '@/api/sync';
 import { AppLink as Link } from '@/components/AppLink';
 import { monthQuery } from '@/modules/devices/lib/highlight';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -11,10 +17,14 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
+import { MoneyValue } from '@/components/ui/money-value';
 import { useIsManager } from '@/modules/auth/role';
 import { backupIsStale, daysSince } from '@/modules/settings/lib/backupForm';
+import { DuplicateBanner } from '@/modules/sync/components/DuplicateBanner';
+import { ConflictChoicePopup } from '@/modules/sync/components/ConflictChoicePopup';
 import { useDashboard } from '../hooks/useDashboard';
 import { monthLabel, shiftMonth } from '../lib/months';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** How far back the month picker goes. */
 const MAX_MONTHS_BACK = 36;
@@ -22,11 +32,11 @@ const MAX_MONTHS_BACK = 36;
 const tile = 'flex flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-primary/60';
 
 /** `now` marks a figure that is "right now" (a balance), shown next to the title while an older month is on screen. */
-function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: ReactNode; title: string; value: string; tone?: string; sub?: string; now?: boolean }) {
+function Tile({ to, icon, title, value, tone, sub, now }: { to: string; icon: ReactNode; title: string; value: ReactNode; tone?: string; sub?: string; now?: boolean }) {
   return (
-    <Link to={to} className={tile} aria-label={`${title}: ${value}`}>
+    <Link to={to} className={tile} aria-label={typeof value === 'string' ? `${title}: ${value}` : title}>
       <span className="flex items-center gap-2 text-xs text-muted">{icon}{title}{now && <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">الآن</span>}</span>
-      <span className={cn('text-xl font-extrabold', tone)}>{value}</span>
+      {typeof value === 'string' ? <span className={cn('flex min-h-8 items-center whitespace-nowrap text-xl font-extrabold', tone)}>{value}</span> : value}
       {sub && <span className="text-xs text-muted">{sub}</span>}
     </Link>
   );
@@ -49,31 +59,67 @@ function Section({ title, to, linkLabel, badge, children }: { title: string; to?
 }
 
 export function HomePage() {
-  const mobileBackups = useBackups(PERSONAL_ANDROID);
+  const backupLocked = useFeatureLocked('backup');
+  const syncLocked = useFeatureLocked('sync');
+  const mobileBackups = useBackups(PERSONAL_ANDROID && !backupLocked);
   const isManager = useIsManager();
   const [month, setMonth] = useState<string | undefined>(undefined);   // undefined = the current month
   const q = useDashboard(month);
+  // Swipe down on الرئيسية: re-read every screen. Drive is backup only — a computer backup is never
+  // pulled or applied from here; sync with the computer is the Firestore exchange.
+  const pull = usePullToRefresh(async () => {
+    await refreshAllQueries().catch(() => undefined);
+  });
   const d = q.data;
   const [currentKey, setCurrentKey] = useState<string | null>(null);   // "this month" as the server sees it (Cairo calendar)
+  // Coordinated state: a copy the computer uploaded counts here too — one daily copy for both devices.
+  // Hooks stay above every conditional return: below the loading returns this pair
+  // changed the hook count when data arrived and crashed startup (v89 white screen).
+  const [peerBackupAt, setPeerBackupAt] = useState<string | null>(null);
+  useEffect(() => { if (!syncLocked) void syncApi.status().then((st) => setPeerBackupAt(st.bootstrap?.backup?.peerDoneAt ?? null)).catch(() => undefined); }, [syncLocked]);
   if (d?.month.isCurrent && d.month.key !== currentKey) setCurrentKey(d.month.key);
 
-  if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل اللوحة: {q.error.message}</p>;
+  // A raw message must never be able to blank the screen again: an unbroken server string (a JWT, a JSON body) overflowed
+  // both edges and pushed everything else off it. The sentence stays his, the detail is clipped and wraps.
+  if (q.isError) return (
+    <div role="alert" className="p-6 text-center text-danger">
+      <p className="font-bold">تعذّر تحميل الصفحة الرئيسية.</p>
+      <p className="mt-2 break-words text-xs leading-6 text-muted" dir="auto">
+        {customerError(q.error, 'حاول مرة أخرى. إذا تكرر الخطأ، أغلق التطبيق ثم افتحه.') }
+      </p>
+    </div>
+  );
   if (!d) return <PageLoader />;
+  // The backup warning sits ABOVE the tiles and its height depends on whether it shows. On the phone build that answer
+  // arrives with a second query, so the page used to paint, then grow by 66px when the warning appeared and push every
+  // tile down (measured: one 66px shift, 0.0688). Waiting for it here means the page paints once, fully laid out.
+  if (PERSONAL_ANDROID && !backupLocked && mobileBackups.isPending) return <PageLoader />;
 
   const r = d.repairs;
   const viewing = d.month;
   const canGoBack = currentKey !== null && shiftMonth(viewing.key, -1) >= shiftMonth(currentKey, -MAX_MONTHS_BACK);
   const goBack = () => setMonth(shiftMonth(viewing.key, -1));
   const goForward = () => { const n = shiftMonth(viewing.key, 1); setMonth(n === currentKey ? undefined : n); };
-  const lastBackupAt = PERSONAL_ANDROID ? mobileBackups.data?.[0]?.createdAt ?? null : d.lastBackupAt;
+  const localBackupAt = PERSONAL_ANDROID ? mobileBackups.data?.[0]?.createdAt ?? null : d.lastBackupAt;
+  const lastBackupAt = [localBackupAt, peerBackupAt].filter(Boolean).sort().at(-1) ?? null;
   const empty = d.stock.distinctItems === 0 && r.inRepair + r.ready + r.delivered + r.failed === 0;
 
   return (
-    <div className={cn('space-y-5', q.isPlaceholderData && 'opacity-60 transition-opacity')}>
+    <>
+      {/* Floats over the top of the screen (the page below is translated down), so it never shifts the heading row. */}
+      <div data-pull-indicator style={{ height: pull.distance }} aria-hidden={pull.distance === 0} className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center overflow-hidden">
+        {pull.distance > 0 && (
+          <span role="status" className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-muted shadow">
+            <RefreshCw size={14} className={pull.busy ? 'animate-spin text-primary' : pull.armed ? 'text-primary' : ''} />
+            {pull.busy ? 'جارٍ التحديث…' : pull.armed ? 'اترك للتحديث' : 'اسحب للتحديث'}
+          </span>
+        )}
+      </div>
+      <div ref={pull.rootRef} data-home-root style={pull.distance ? { transform: `translateY(${pull.distance}px)` } : undefined} className={cn('space-y-5 transition-transform', q.isPlaceholderData && 'opacity-60')}>
       <div className="space-y-2">
       {/* The heading row: الرئيسية on the right, the app name once at the far end of the same line. */}
       <div className="flex items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-extrabold">الرئيسية</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-extrabold">الرئيسية<SyncActivityDot peer="الكمبيوتر" /></h1>
         <span data-app-wordmark dir="ltr" className="select-none text-[10px] font-extrabold leading-none tracking-[0.18em] text-primary">FIX MANAGER</span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,21 +144,24 @@ export function HomePage() {
       {isManager && !empty && (!PERSONAL_ANDROID || mobileBackups.isSuccess) && backupIsStale(lastBackupAt) && (
         <Link to="/settings" role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/50 bg-warning-soft px-4 py-3 text-sm font-semibold text-warning hover:border-warning">
           <span>{lastBackupAt === null ? 'لم تأخذ أي نسخة احتياطية لبياناتك بعد.' : `آخر نسخة احتياطية كانت منذ ${daysSince(lastBackupAt)} يوم.`}</span>
-          <span className="underline">خد نسخة الآن</span>
+          <span className="underline">إنشاء نسخة الآن</span>
         </Link>
       )}
 
       {empty && (
         <Card className="border-primary/40 bg-primary-soft/40 p-5 text-sm">
-          <p className="font-bold text-primary">أهلاً بك! لسه ما فيش بيانات.</p>
+          <p className="font-bold text-primary">مرحبًا بك. لا توجد بيانات بعد.</p>
           <p className="mt-1 text-muted">ابدأ بإيداع في الدرج من <Link to="/capital" className="font-semibold text-primary underline">الدرج</Link>، وأضف أصناف <Link to="/inventory" className="font-semibold text-primary underline">المخزون</Link>، وبعدها سجّل أول عملية <Link to="/repairs" className="font-semibold text-primary underline">صيانة</Link>.</p>
         </Card>
       )}
 
+      {/* the same repair entered on both devices: he decides, nothing is folded behind his back */}
+      <ConflictChoicePopup /><DuplicateBanner />
+
       <div className={cn('grid grid-cols-2 gap-3', isManager ? 'lg:grid-cols-5' : 'lg:grid-cols-3')}>
-        {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={formatEgp(d.treasury.capital)} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} now={!viewing.isCurrent} />}
-        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={formatEgp(viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit)} tone="text-success" />}
-        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={formatEgp(d.stock.inventoryValue)} now={!viewing.isCurrent} />
+        {isManager && <Tile to="/capital" icon={<Wallet size={14} />} title="الدرج" value={<MoneyValue value={d.treasury.capital} tone={d.treasury.capital < 0 ? 'text-danger' : undefined} />} now={!viewing.isCurrent} />}
+        {isManager && <Tile to="/profits" icon={<Coins size={14} />} title={viewing.isCurrent ? 'الأرباح' : `أرباح ${monthLabel(viewing.key)}`} value={<MoneyValue value={viewing.isCurrent ? d.treasury.profit : d.treasury.monthProfit} tone="text-success" />} />}
+        <Tile to="/inventory" icon={<Boxes size={14} />} title="قيمة المخزون" value={<MoneyValue value={d.stock.inventoryValue} />} now={!viewing.isCurrent} />
         <Tile to="/customers?owing=1" icon={<Users size={14} />} title="متبقي عند العملاء" value={formatEgp(r.outstanding)} tone={r.outstanding > 0 ? 'text-warning' : undefined} />
         <Tile to="/suppliers?owing=1" icon={<Truck size={14} />} title="مستحقات الموردين" value={formatEgp(d.suppliers.outstanding)} tone={d.suppliers.outstanding > 0 ? 'text-warning' : undefined} sub={d.suppliers.owingCount ? `${d.suppliers.owingCount} مورد` : undefined} now={!viewing.isCurrent} />
       </div>
@@ -193,6 +242,7 @@ export function HomePage() {
           </div>
         )}
       </Section>
-    </div>
+      </div>
+    </>
   );
 }

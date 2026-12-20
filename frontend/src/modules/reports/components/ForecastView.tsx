@@ -1,4 +1,5 @@
 import { useSettings } from '@/modules/settings/hooks/useSettings';
+import { customerError } from '@/lib/customerMessage';
 import { outputForecastPdf } from '../lib/androidReportPdf';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import { cn } from '@/lib/cn';
 import { formatEgp } from '@/lib/money';
 import { monthLabel } from '@/modules/home/lib/months';
 import { useForecast } from '../hooks/useReport';
+import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const CONFIDENCE = { low: { text: 'تقريبي جداً', cls: 'bg-danger-soft text-danger' }, medium: { text: 'متوسطة الدقة', cls: 'bg-warning-soft text-warning' }, high: { text: 'دقة جيدة', cls: 'bg-success-soft text-success' } } as const;
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -78,7 +80,8 @@ function ProfitChart({ months, next, projected, low, high }: { months: MonthStat
 }
 
 export function ForecastView() {
-  const q = useForecast(12);const settings=useSettings();const [exporting,setExporting]=useState(false);const exportPdf=async()=>{if(!q.data||exporting)return;setExporting(true);try{const saved=await outputForecastPdf(q.data,{name:settings.data?.shopName??'',phone:settings.data?.shopPhone??'',address:settings.data?.shopAddress??''});toast(saved?'تم حفظ تقرير التوقعات والتحقق منه':'تم إلغاء الحفظ');}catch(e){toast.error(e instanceof Error?e.message:'تعذّر إنشاء PDF');}finally{setExporting(false);}};
+  const exportLocked = useFeatureLocked('export');
+  const q = useForecast(12);const settings=useSettings();const [exporting,setExporting]=useState(false);const exportPdf=async()=>{if(!q.data||exporting)return;setExporting(true);try{const saved=await outputForecastPdf(q.data,{name:settings.data?.shopName??'',phone:settings.data?.shopPhone??'',address:settings.data?.shopAddress??''});toast(saved?'تم حفظ تقرير التوقعات والتحقق منه':'تم إلغاء الحفظ');}catch(e){toast.error(customerError(e,'تعذّر إنشاء PDF'));}finally{setExporting(false);}};
   const d: ForecastData | undefined = q.data;
   if (q.isError) return <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التوقعات: {q.error.message}</p>;
   if (!d) return <p className="p-10 text-center text-muted">جارٍ التحميل…</p>;
@@ -91,13 +94,14 @@ export function ForecastView() {
 
   return (
     <div className="space-y-5">
-      {isAndroidApp()&&<Button disabled={exporting} onClick={()=>void exportPdf()}>{exporting?'جارٍ التجهيز…':'حفظ التوقعات PDF في الملفات'}</Button>}
+      {exportLocked&&<div className="flex justify-center"><FeatureLockedBanner /></div>}
+      {isAndroidApp()&&<Button disabled={exporting||exportLocked} onClick={()=>void exportPdf()}>{exporting?'جارٍ التجهيز…':'حفظ التوقعات PDF في الملفات'}</Button>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat title={`متوقع نهاية ${monthLabel(c.key)}`} value={formatEgp(c.projected)} tone="text-success" badge={<span className={cn('rounded px-1.5 py-0.5 text-[10px] font-bold', conf.cls)}>{conf.text}</span>}
           hint={`المدى المحتمل من ${formatEgp(c.projectedLow)} إلى ${formatEgp(c.projectedHigh)}`} />
-        <Stat title="ربح الشهر لحد دلوقتي" value={formatEgp(c.profitSoFar)} hint={`يوم ${c.day} من ${c.daysInMonth}`} />
+        <Stat title="ربح الشهر حتى الآن" value={formatEgp(c.profitSoFar)} hint={`يوم ${c.day} من ${c.daysInMonth}`} />
         <Stat title="مقارنة بنفس الوقت من الشهر اللي فات" value={prevPct === null ? '—' : `${prevPct >= 0 ? '+' : '−'}${Math.abs(prevPct)}%`} tone={prevPct === null ? undefined : prevPct >= 0 ? 'text-success' : 'text-danger'}
-          hint={c.vsPrevious ? `الشهر اللي فات في نفس اليوم كان ${formatEgp(c.vsPrevious.profitPrevSamePoint)}` : 'مفيش شهر سابق للمقارنة'} />
+          hint={c.vsPrevious ? `الشهر الماضي في اليوم نفسه كان ${formatEgp(c.vsPrevious.profitPrevSamePoint)}` : 'لا يوجد شهر سابق للمقارنة.'} />
         <Stat title="متوسط الشهور الكاملة" value={c.vsAverage ? formatEgp(c.vsAverage.average) : '—'} hint={d.completeMonths ? `من ${d.completeMonths} ${d.completeMonths === 1 ? 'شهر' : 'شهور'}` : 'لسه ما فيش شهر كامل'} />
       </div>
 
@@ -110,7 +114,7 @@ export function ForecastView() {
       </Panel>
 
       <Panel title="الربح الشهري والتوقعات">
-        {noData ? <p className="p-6 text-center text-sm text-muted">لسه ما فيش عمليات كفاية للرسم</p> : (
+        {noData ? <p className="p-6 text-center text-sm text-muted">لا توجد عمليات كافية للرسم بعد.</p> : (
           <div className="space-y-4 p-4">
             <ProfitChart months={d.months} next={d.next} projected={c.projected} low={c.projectedLow} high={c.projectedHigh} />
             <div className="grid gap-3 sm:grid-cols-3">
@@ -156,7 +160,7 @@ export function ForecastView() {
       </Panel>
 
       <p className="rounded-xl border border-border bg-card px-4 py-3 text-xs leading-relaxed text-muted">
-        إزاي بتتحسب التوقعات؟ حساب إحصائي بسيط مش «ذكاء اصطناعي»: بياخد متوسط آخر 3 شهور (الأحدث أهم) ويضيف نص الاتجاه الأخير، وللشهر الجاري بيجمع سرعة ربحك لحد دلوقتي مع مستوى شهورك. المدى المحتمل بيعكس تذبذب شهورك، وبيتسع كل ما الشهر بعد. الأرباح محسوبة بتاريخ الدفع، فالجهاز المستلم في شهر والمسلّم في اللي بعده ربحه في شهر التسليم. والتوقع مش ضمان، وبيتحسّن كل ما بياناتك تزيد.
+        كيف تُحسب التوقعات؟ حساب إحصائي بسيط، وليس «ذكاءً اصطناعيًا»: يأخذ متوسط آخر 3 أشهر (الأحدث أكثر وزنًا) ويضيف نصف الاتجاه الأخير، وللشهر الجاري يجمع سرعة ربحك حتى الآن مع مستوى أشهرك. يعكس المدى المحتمل تذبذب شهورك، وبيتسع كل ما الشهر بعد. الأرباح محسوبة بتاريخ الدفع، فالجهاز المستلم في شهر والمسلّم في اللي بعده ربحه في شهر التسليم. والتوقع مش ضمان، وبيتحسّن كل ما بياناتك تزيد.
       </p>
     </div>
   );

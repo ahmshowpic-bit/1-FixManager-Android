@@ -4,14 +4,20 @@ export type Piastres = number;
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
-/** "1,250.5 ج.م" — Latin digits (like the old program), decimals only when needed. */
-export function formatEgp(p: Piastres): string {
+/** The amount and its unit apart, so a card can keep «ج.م» on the same line as the number. */
+export function egpParts(p: Piastres): { amount: string; unit: string } {
   const sign = p < 0 ? '-' : '';
   const abs = Math.abs(p);
   const whole = Math.floor(abs / 100);
   const frac = abs % 100;
   const w = whole.toLocaleString('en-US');
-  return `${sign}${frac ? `${w}.${String(frac).padStart(2, '0')}` : w} ج.م`;
+  return { amount: `${sign}${frac ? `${w}.${String(frac).padStart(2, '0')}` : w}`, unit: 'ج.م' };
+}
+
+/** "1,250.5 ج.م" — Latin digits (like the old program), decimals only when needed. */
+export function formatEgp(p: Piastres): string {
+  const { amount, unit } = egpParts(p);
+  return `${amount} ${unit}`;
 }
 
 /** A signed amount split for display: the sign is shown apart from the number (see SignedMoney), and zero has no sign. */

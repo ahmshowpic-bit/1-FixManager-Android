@@ -8,6 +8,7 @@ import type { CustomerService } from './parties.service';
 /**
  * Mounted at /api/customers. Money = integer piastres.
  *  GET    /          list (q = name or phone, owing=true, page, pageSize) with repairs count / billed / paid / remaining
+ *  GET    /search   phone lookup for repairs intake (>=8 digits, max 10)
  *  GET    /summary   { count, owingCount, totalRemaining }
  *  GET    /:id       one customer (+ money)      — his repairs: GET /api/repairs?customerId=:id
  *  POST   /          create (phone must be unique among live customers)
@@ -19,6 +20,7 @@ export function createCustomersRouter(svc: CustomerService): AppRouter {
   const c = new CustomersController(svc);
   const r = newRouter();
   r.get('/', validate(C.list), h(c.list));
+  r.get('/search', validate(C.list), h(c.search));
   r.get('/summary', h(c.summary));
   r.post('/', validate(C.create), h(c.create));
   r.get('/:id', validate(C.get), h(c.get));

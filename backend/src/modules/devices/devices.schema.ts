@@ -79,6 +79,7 @@ export const quickRepairBody = z.strictObject({
   paidNow: piastres('المدفوع الآن').default(0),
   notes: optText(2000, 'الملاحظات'),
   receivedAt: isoDate.optional(),
+  clientRequestId: z.string().trim().min(8).max(64).optional(),
 });
 export const convertQuickBody = z.strictObject({
   customer: customerRef.optional(),
@@ -152,6 +153,7 @@ export const S = {
   updatePayment: { params: z.strictObject({ id: paramId, paymentId: paramId }), body: updatePaymentBody },
   deletePayment: { params: z.strictObject({ id: paramId, paymentId: paramId }) },
   remove: { params: z.strictObject({ id: paramId }), query: deleteQuery },
+  duplicate: { params: z.strictObject({ id: paramId }) },
 } as const;
 
 export type CreateRepairBody = z.infer<typeof createRepairBody>;

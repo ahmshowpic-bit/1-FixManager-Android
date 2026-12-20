@@ -23,7 +23,10 @@ const ledgerQuery = (kinds: readonly string[]) => z.strictObject({
 const CAPITAL_KINDS = ['deposit', 'withdraw', 'adjustment', 'stock_purchase', 'supplier_payment', 'repair_collection', 'repair_adjustment', 'repair_reversal', 'profit_transfer'] as const;
 const PROFIT_KINDS = ['repair_collection', 'repair_adjustment', 'repair_reversal', 'withdraw', 'transfer_to_capital', 'adjustment'] as const;
 
+const day = z.string({ error: 'تاريخ غير صالح' }).regex(/^\d{4}-\d{2}-\d{2}$/, 'تاريخ غير صالح');
+
 export const T = {
+  profitEarned: { query: z.strictObject({ from: day, to: day }) },
   capitalList: { query: ledgerQuery(CAPITAL_KINDS) },
   profitList: { query: ledgerQuery(PROFIT_KINDS) },
   money: { body: money },

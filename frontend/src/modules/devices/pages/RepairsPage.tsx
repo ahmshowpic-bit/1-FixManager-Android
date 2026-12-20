@@ -16,6 +16,7 @@ import { RepairsBoard } from '../components/RepairsBoard';
 import { OwingFilter } from '../components/OwingFilter';
 import { useDebounced } from '../hooks/useDebounced';
 import { parseHighlight } from '../lib/highlight';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 /** Filters and the open repair live in the URL (?q=&status=&owing=1&quick=1&open=), so Back works and a state can be bookmarked. */
 export function RepairsPage() {
@@ -26,6 +27,7 @@ export function RepairsPage() {
   const q = params.get('q') ?? '';
   const open = Number(params.get('open')) || null;
   const { openQuick, openNew, openFind } = useQuickActions();
+  const repairsLocked = useFeatureLocked('repairs');
   const searchRef = useRef<HTMLInputElement>(null);
 
   const patch = (changes: Record<string, string | null>) =>
@@ -37,37 +39,39 @@ export function RepairsPage() {
 
   // typing is local; the URL (and the requests) follow 300 ms after the last keystroke
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
   const highlight = parseHighlight(params);
   const filtered = !!(status || owing || quick || q || highlight);
+  const searching = text.trim().length > 0;
 
   // F2 / F3 are app-wide (layouts/QuickActions). Here: Ctrl+F or / search (single "/" never fires while typing; see useHotkey)
   const focusSearch = () => { searchRef.current?.focus(); searchRef.current?.select(); };
   useHotkey(KEYS.search, focusSearch);
   useHotkey(KEYS.searchAlt, focusSearch);
 
+  if (repairsLocked) return <LockedSection title="الصيانة" hint="استلام الأجهزة ومتابعة حالاتها وتحصيل حساباتها." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">الصيانة</h1>
-        <div className="flex flex-wrap items-center gap-2">
+        {!searching && <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" title="فتح جهاز برقمه (F6)" onClick={openFind}><Hash size={18} />فتح برقم<Kbd>F6</Kbd></Button>
           <Button variant="outline" className="border-warning/50 text-warning hover:bg-warning-soft" title="شغل سريع على الماشي (F2)" onClick={openQuick}><Zap size={18} />طياري<Kbd>F2</Kbd></Button>
           <Button title="استلام جهاز جديد (F3)" onClick={openNew}><Plus size={18} />عملية صيانة جديدة<Kbd>F3</Kbd></Button>
-        </div>
+        </div>}
       </div>
 
       <Card className="flex flex-wrap items-center gap-3 p-3">
         <SearchInput ref={searchRef} aria-label="بحث في العمليات" placeholder="بحث جهاز" value={text} onChange={(e) => setText(e.target.value)} />
-        <Select aria-label="تصفية بالحالة" className="filter-field w-44" value={quick ? 'quick' : status ?? ''}
+        {!searching && <><Select aria-label="تصفية بالحالة" className="filter-field w-44" value={quick ? 'quick' : status ?? ''}
           onChange={(e) => (e.target.value === 'quick' ? patch({ quick: '1', status: null }) : patch({ quick: null, status: e.target.value || null }))}>
           <option value="">كل الحالات</option>
           <option value="quick">⚡ طياري فقط</option>
           {REPAIR_STATUSES.map((s) => <option key={s} value={s}>{REPAIR_STATUS_LABEL[s]}</option>)}
         </Select>
-        <OwingFilter owing={owing} onOwing={(v) => patch({ owing: v ? '1' : null })} />
+        <OwingFilter owing={owing} onOwing={(v) => patch({ owing: v ? '1' : null })} /></>}
         {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
       </Card>
 

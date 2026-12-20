@@ -98,4 +98,18 @@ export class DevicesController {
     const r = await this.svc.remove(params.id, { restoreStock: query.restoreStock, reverseMoney: query.reverseMoney });
     ok(res, r.data, metaOf(r.warnings));
   };
+
+  /** «ادمجهم»: two copies of the same repair become one, money and parts and the phone number carried across. */
+  mergeDuplicate = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = valid<typeof S.duplicate>(res);
+    const r = await this.svc.mergeDuplicate(params.id);
+    ok(res, r.data, metaOf(r.warnings));
+  };
+
+  /** «سيبهم»: the pair is answered and never raised again; nothing is changed. */
+  leaveDuplicate = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = valid<typeof S.duplicate>(res);
+    const r = await this.svc.leaveDuplicate(params.id);
+    ok(res, r.data);
+  };
 }

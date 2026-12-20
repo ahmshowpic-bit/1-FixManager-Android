@@ -46,6 +46,9 @@ export class CapacitorADb implements ADb {
     }
   }
 
+  /** Closes the native connection (the safety-copy swap needs the file free). The caller resets the open promise. */
+  async close(): Promise<void> { await this.conn.close(); }
+
   async exec(sql: string): Promise<void> {
     // transaction: false — the AsyncTxManager owns transaction boundaries (BEGIN IMMEDIATE / SAVEPOINT)
     for (const statement of splitSqlStatements(sql)) {

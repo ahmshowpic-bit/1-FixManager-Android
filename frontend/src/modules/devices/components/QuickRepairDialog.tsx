@@ -13,7 +13,7 @@ import { useIsManager } from '@/modules/auth/role';
 import { useDebounced } from '../hooks/useDebounced';
 import { useCreateQuick } from '../hooks/useRepairs';
 import {
-  clearPart, emptyQuick, MIN_PHONE_DIGITS, paidChosen, phoneDigits, QUICK_CUSTOMER_NAME, pickPart, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
+  clearPart, emptyQuick, MIN_PHONE_DIGITS, paidChosen, phoneDigits, QUICK_CUSTOMER_NAME, pickPart, newQuickRequestId, quickPaymentSummary, quickTotals, setQuantity, toQuickPayload, validateQuick, type QuickFormState,
 } from '../lib/quickForm';
 import { PartPicker } from './PartPicker';
 
@@ -28,10 +28,12 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [step, setStep] = useState(0);
   /** the name in the box was filled by the phone lookup (so it may be taken back when the phone changes) */
   const [autoName, setAutoName] = useState<string | null>(null);
+  /** One id per form: retry/double-tap returns the same registered job. */
+  const [requestId, setRequestId] = useState(() => newQuickRequestId());
 
-  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setStep(0); };
+  const reset = () => { setF(emptyQuick()); setAutoName(null); setShowErrors(false); setStep(0); setRequestId(newQuickRequestId()); };
   const create = useCreateQuick((d) => {
-    toast.success(`تم تسجيل طياري ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
+    toast.success(`تم تسجيل العملية السريعة ${d.repair.deviceCode} · ${formatEgp(d.repair.total)}`);
     onOpenChange(false);
   });
   // a dialog closed without saving leaves nothing behind for the next customer
@@ -41,7 +43,7 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
   const debouncedDigits = useDebounced(digits, 250);
   const lookup = useQuery({
     queryKey: ['customers', 'phone-lookup', debouncedDigits],
-    queryFn: () => customersApi.list({ q: debouncedDigits, pageSize: 10 }),
+    queryFn: () => customersApi.search(debouncedDigits),
     enabled: open && debouncedDigits.length >= 8,
   });
   // only a customer whose WHOLE number equals the typed one counts (a partial number must never link anybody)
@@ -73,16 +75,22 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
       setStep(errors.price || errors.discount || errors.paidNow ? 1 : errors.customerName || errors.customerPhone ? 2 : 0);
       return;
     }
-    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('لحظة، جارٍ البحث عن رقم الهاتف…'); return; }
-    create.mutate(toQuickPayload(f, match?.id ?? null));
+    if (digits.length >= 8 && (digits !== debouncedDigits || lookup.isFetching)) { toast.info('جارٍ البحث عن رقم الهاتف…'); return; }
+    create.mutate(toQuickPayload(f, match?.id ?? null, requestId));
   };
 
   const chip = (on: boolean) => cn('min-h-11 flex-1 rounded-full border px-3 text-sm font-bold', on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background');
   const chosen = paidChosen(f);
+  const paySummary = quickPaymentSummary(t);
   const remainingBar = (
-    <div role="status" data-quick-remaining className={cn('flex items-center justify-between rounded-lg px-3 py-2', !chosen ? 'bg-background text-muted' : owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')}>
-      <span className="text-sm font-bold">{!chosen ? 'اختر طريقة الدفع' : owing ? 'المتبقي على العميل (آجل)' : 'مدفوع بالكامل'}</span>
-      {chosen && <span className="text-base font-extrabold">{formatEgp(t.remaining)}</span>}
+    <div role="status" data-quick-remaining className={cn('flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2', !chosen ? 'bg-background text-muted' : owing ? 'bg-warning-soft text-warning' : 'bg-success-soft text-success')}>
+      <span className="text-sm font-bold">{!chosen ? 'اختر طريقة الدفع' : paySummary.status}</span>
+      {chosen && (
+        <span className="flex flex-wrap gap-x-3 text-sm font-bold">
+          <span>{paySummary.paidText}</span>
+          <span>{paySummary.remainingText}</span>
+        </span>
+      )}
     </div>
   );
   const nameLabel = f.deviceModel.trim() || (f.part ? itemLabel(f.part.name, f.part.brand) : 'طياري');
@@ -119,9 +127,9 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
       ),
     },
     {
-      id: 'price', label: 'السعر والدفع', heading: 'السعر والمدفوع', hint: 'اكتب السعر، ثم اختر: دفع كامل، أو لسه ما دفعش، أو اكتب المبلغ', enterHint: 'next',
+      id: 'price', label: 'السعر والدفع', heading: 'السعر والمدفوع', hint: 'أدخل السعر، ثم اختر الدفع الكامل أو عدم الدفع بعد أو أدخل المبلغ.', enterHint: 'next',
       canNext: !!f.price && f.price > 0 && chosen && !errors.discount && !errors.paidNow,
-      blockedNote: !f.price ? 'اكتب السعر للمتابعة' : !chosen ? 'اختر طريقة الدفع للمتابعة' : (errors.discount ?? errors.paidNow ?? undefined),
+      blockedNote: !f.price ? 'أدخل السعر للمتابعة.' : !chosen ? 'اختر طريقة الدفع للمتابعة.' : (errors.discount ?? errors.paidNow ?? undefined),
       pinned: <div className="space-y-1.5">{remainingBar}</div>,
       body: (
         <div className="space-y-4">
@@ -135,9 +143,9 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
             <div className="text-sm font-semibold">المدفوع الآن <span className="text-danger">*</span></div>
             <div className="flex gap-2">
               <button type="button" data-paid-full aria-pressed={f.paidMode === 'full'} className={chip(f.paidMode === 'full')} onClick={() => set({ paidMode: 'full', paidNow: null })}>دفع كامل</button>
-              <button type="button" data-paid-none aria-pressed={f.paidMode === 'none'} className={chip(f.paidMode === 'none')} onClick={() => set({ paidMode: 'none', paidNow: null })}>لسه ما دفعش</button>
+              <button type="button" data-paid-none aria-pressed={f.paidMode === 'none'} className={chip(f.paidMode === 'none')} onClick={() => set({ paidMode: 'none', paidNow: null })}>لم يدفع بعد</button>
             </div>
-            <Field label="أو اكتب المبلغ المدفوع" htmlFor="qk-paid" error={shown('paidNow')}>
+            <Field label="أو أدخل المبلغ المدفوع" htmlFor="qk-paid" error={shown('paidNow')}>
               <MoneyInput id="qk-paid" value={f.paidMode === 'amount' ? f.paidNow : null} aria-label="المدفوع الآن"
                 onChange={(v) => set(v === null ? { paidMode: null, paidNow: null } : { paidMode: 'amount', paidNow: v })} />
             </Field>
@@ -158,17 +166,17 @@ export function QuickRepairDialog({ open, onOpenChange }: { open: boolean; onOpe
     },
     {
       id: 'customer', label: 'العميل', heading: 'العميل', enterHint: 'next',
-      hint: owing ? `عليه متبقي ${formatEgp(t.remaining)}: الاسم والرقم مطلوبين (الرقم ${MIN_PHONE_DIGITS} أرقام على الأقل)` : 'اختياري: لو سبته فاضي بيتسجل «عميل طياري»',
+      hint: owing ? `المتبقي عليه ${formatEgp(t.remaining)}: الاسم والرقم مطلوبان (الرقم ${MIN_PHONE_DIGITS} أرقام على الأقل).` : 'اختياري: إذا تركته فارغًا سيُسجل «عميل طياري».',
       validate: () => { setShowErrors(true); return !errors.customerName && !errors.customerPhone; },
       skip: owing ? undefined : { label: 'تخطي بدون عميل ›', run: () => { setAutoName(null); set({ customerName: '', customerPhone: '' }); } },
       body: (
         <div className="space-y-4">
-          <Field label="رقم التليفون" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
+          <Field label="رقم الهاتف" htmlFor="qk-phone" required={owing} error={shown('customerPhone')}>
             <Input id="qk-phone" dir="ltr" inputMode="tel" enterKeyHint="next" className="text-right" aria-invalid={!!shown('customerPhone')} value={f.customerPhone} onChange={(e) => set({ customerPhone: e.target.value })} />
             {match && <p role="status" className="text-xs font-semibold text-success">✓ عميل مسجَّل — هيتربط بيه</p>}
           </Field>
           <Field label="اسم العميل" htmlFor="qk-name" required={owing} error={shown('customerName')}>
-            <Input id="qk-name" enterKeyHint="next" placeholder={owing ? '' : 'لو فاضي: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
+            <Input id="qk-name" enterKeyHint="next" placeholder={owing ? '' : 'إذا تُرك فارغًا: عميل طياري'} aria-invalid={!!shown('customerName')} readOnly={!!match} value={f.customerName} onChange={(e) => set({ customerName: e.target.value })} />
           </Field>
         </div>
       ),

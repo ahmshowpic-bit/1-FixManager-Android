@@ -1,4 +1,5 @@
 import type { RepairStatus } from '@shared/types/enums';
+import { MoneyValue } from '@/components/ui/money-value';
 import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
 import { MoreHorizontal, Pencil, Trash2, Truck, UserPlus, Undo2, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
@@ -105,7 +106,7 @@ function AccountCard({ details }: { details: RepairDetails }) {
         <Line label="المدفوع" value={formatEgp(repair.paidTotal)} tone="text-success" />
         <div className={`flex items-center justify-between px-3 py-2.5 ${owes ? 'bg-warning-soft text-warning' : free ? 'bg-background text-muted' : 'bg-success-soft text-success'}`}>
           <span className="text-sm font-bold">المتبقي</span>
-          <span className="text-xl font-extrabold">{formatEgp(repair.remaining)}</span>
+          <span className="text-xl font-extrabold"><MoneyValue value={repair.remaining} /></span>
         </div>
       </div>
     </section>
@@ -234,7 +235,7 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
             </div>
             <div className="space-y-4">
               <InfoPanel details={d} />
-              <DevicePhotos repairId={d.repair.id} />
+              <DevicePhotos repairId={d.repair.id} photoCount={d.repair.photoCount} />
               <div className="overflow-hidden rounded-lg border border-border">
                 {!hideCosts && <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>}
                 {!hideCosts && <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>}

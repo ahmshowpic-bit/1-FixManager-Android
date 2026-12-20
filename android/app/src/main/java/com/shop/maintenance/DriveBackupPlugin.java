@@ -7,7 +7,14 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.*;
+import android.content.Intent;
+import com.google.android.gms.auth.GoogleAuthUtil;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.Scope;
@@ -24,12 +31,15 @@ import org.json.JSONObject;
 @CapacitorPlugin(name="DriveBackup", permissions={@Permission(alias="notifications",strings={android.Manifest.permission.POST_NOTIFICATIONS})})
 public class DriveBackupPlugin extends Plugin {
  static final String SCOPE="https://www.googleapis.com/auth/drive.appdata";
- static final int KEEP=40;   // safety cap only: the real retention (7 daily + 4 weekly) is decided by the app after a verified upload and removes files with remove()
+ static final int KEEP=1;   // one copy: the app keeps exactly one backup on Drive and removes the previous one after a verified upload (this is the native safety cap too)
  static final Pattern NAME=Pattern.compile("^backup-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.msbak$");
  static final Pattern DRIVE_NAME=Pattern.compile("^(android|pc)-backup-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.msbak$");
  static final String PLATFORM="android",FORMAT="msbak-v2";
  static final Pattern ID=Pattern.compile("^[A-Za-z0-9_-]{5,200}$");
  static ActivityResultLauncher<IntentSenderRequest> launcher;
+ /** The Sign in with Google screen: it is what mints the id_token the queue signs in with. */
+ static ActivityResultLauncher<Intent> googleLauncher;
+ static volatile PluginCall pendingGoogle;
  static volatile PluginCall pendingConnect;
  static volatile DriveBackupPlugin instance;
 
@@ -73,27 +83,98 @@ public class DriveBackupPlugin extends Plugin {
  @Override public void load(){instance=this;}
  @Override protected android.os.Bundle saveInstanceState(){return new android.os.Bundle();}
  private SharedPreferences prefs(){return getContext().getSharedPreferences("drive_backup",Context.MODE_PRIVATE);}
- private AuthorizationRequest request(){return AuthorizationRequest.builder().setRequestedScopes(Arrays.asList(new Scope(SCOPE))).build();}
+ // ONE consent for both things he is signing in to: the Drive folder this app backs up to, and the identity the queue
+ // signs in with. Adding the identity scopes here is what makes a single Google screen enough — the access token that comes
+ // back covers both, and Firebase accepts it through GoogleAuthProvider.
+ private AuthorizationRequest request(){return AuthorizationRequest.builder().setRequestedScopes(Arrays.asList(
+   new Scope(SCOPE),new Scope("openid"),new Scope("email"),new Scope("profile"))).build();}
 
  static volatile boolean uploading=false;
  static volatile boolean notifyFail=true;
- /** Plain-language reason for a failure, with the exception class as a small tag so the next failure names itself. */
+ /** Plain-language reason for a failure. Technical detail stays in the log (rememberError), never in the message. */
  private static String reasonOf(Exception e){
   if(e instanceof DriveError)return e.getMessage();
-  String tag=" ["+e.getClass().getSimpleName()+"]";
-  if(e instanceof java.net.UnknownHostException||e instanceof java.net.ConnectException||e instanceof java.net.NoRouteToHostException)return "لا يوجد اتصال بالإنترنت أو تعذّر الوصول إلى خوادم Google."+tag;
-  if(e instanceof java.net.SocketTimeoutException)return "انتهت مهلة الاتصال بـ Google Drive. أعد المحاولة."+tag;
-  if(e instanceof javax.net.ssl.SSLException)return "تعذّر تأمين الاتصال بـ Google. تحقق من التاريخ والوقت في الهاتف."+tag;
-  if(e instanceof IOException)return "انقطع الاتصال أثناء الرفع. أعد المحاولة."+tag;
-  return "تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير."+tag;
+  if(e instanceof java.net.UnknownHostException||e instanceof java.net.ConnectException||e instanceof java.net.NoRouteToHostException)return "لا يوجد اتصال بالإنترنت، أو تعذّر الوصول إلى خوادم Google.";
+  if(e instanceof java.net.SocketTimeoutException)return "انتهت مهلة الاتصال بـ Google Drive. حاول مرة أخرى.";
+  if(e instanceof javax.net.ssl.SSLException)return "تعذّر تأمين الاتصال بـ Google. تحقق من التاريخ والوقت في الهاتف.";
+  if(e instanceof IOException)return "انقطع الاتصال أثناء الرفع. حاول مرة أخرى.";
+  return "تعذّرت العملية مع Google Drive. بياناتك على الجهاز لم تتغير.";
  }
  private void fail(PluginCall call,Exception e){
   String m=reasonOf(e);
-  if(uploading){uploading=false;if(notifyFail)note("لم يكتمل رفع النسخة",m+" النسخة المشفّرة محفوظة داخل التطبيق.",0,true);else cleanup();}
+  if(uploading){uploading=false;if(notifyFail)note("لم يكتمل رفع النسخة الاحتياطية",m+" النسخة المشفّرة محفوظة داخل التطبيق.",0,true);else cleanup();}
   call.reject(m,e instanceof DriveError?((DriveError)e).code:(e instanceof IOException?"NETWORK":"FAILED"));
  }
 
- @PluginMethod public void status(PluginCall call){JSObject r=new JSObject();r.put("connected",prefs().getBoolean("linked",false));call.resolve(r);}
+ @PluginMethod public void status(PluginCall call){
+  boolean linked=prefs().getBoolean("linked",false);
+  JSObject r=new JSObject();r.put("grantLinked",linked);r.put("lastError",prefs().getString("lastError",null));
+  if(!linked||getActivity()==null){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",linked);call.resolve(r);return;}
+  // Stored link alone is not Drive truth: silently mint a Drive token first.
+  // Sync working never substitutes for this proof.
+  try{Identity.getAuthorizationClient(getActivity()).authorize(request())
+   .addOnSuccessListener(res->{boolean ok=!res.hasResolution()&&res.getAccessToken()!=null;r.put("connected",ok);r.put("driveTokenOk",ok);r.put("needsConsent",!ok);call.resolve(r);})
+   .addOnFailureListener(e->{r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);});
+  }catch(Exception e){r.put("connected",false);r.put("driveTokenOk",false);r.put("needsConsent",true);call.resolve(r);}
+ }
+
+ /**
+  * One Google screen for both things: Sign in with Google with the web client id (that is what mints an id_token) and the
+  * Drive app-data scope on the same request. The id_token signs the queue in; the access token is what the backup already uses.
+  * The Authorization API alone cannot do this: it returns no id_token, and identity scopes are not what it grants.
+  */
+ @PluginMethod public void signInWithGoogle(PluginCall call){
+  String web=call.getString("webClientId",null);
+  Activity act=getActivity();
+  if(web==null||web.isEmpty()){call.reject("المزامنة غير مهيأة في هذه النسخة من التطبيق. بياناتك على الجهاز لم تتغير.", "NO_WEB_CLIENT_ID");return;}
+  if(act==null||googleLauncher==null){call.reject("تعذّر فتح شاشة Google. افتح التطبيق وحاول مرة أخرى.", "NO_ACTIVITY");return;}
+  if(pendingGoogle!=null){call.reject("تسجيل الدخول جارٍ بالفعل.", "BUSY");return;}
+  try{
+   GoogleSignInOptions opts=new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+     .requestIdToken(web).requestEmail().requestScopes(new Scope(SCOPE)).build();
+   pendingGoogle=call;
+   googleLauncher.launch(GoogleSignIn.getClient(act,opts).getSignInIntent());
+  }catch(Exception e){pendingGoogle=null;call.reject("تعذّر بدء تسجيل الدخول بحساب Google. حاول مرة أخرى.", "AUTH");}
+ }
+
+ /** Called by MainActivity's launcher when the Sign in with Google screen returns. */
+ static void onGoogleSignInResult(ActivityResult result){
+  PluginCall call=pendingGoogle;pendingGoogle=null;DriveBackupPlugin p=instance;
+  if(call==null||p==null)return;
+  Task<GoogleSignInAccount> task=GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+  try{
+   GoogleSignInAccount acc=task.getResult(ApiException.class);
+   final String idToken=acc==null?null:acc.getIdToken();
+   final String email=acc==null?null:acc.getEmail();
+   if(idToken==null||acc.getAccount()==null){
+    p.rememberError("no id token");   // never store the account email in the error log
+    call.reject("لم يكتمل التحقق من حساب Google. حاول مرة أخرى.", "NO_ID_TOKEN");return;
+   }
+   // the Drive half of the same consent, off the main thread: GoogleAuthUtil blocks
+   new Thread(()->{
+    try{
+     String access=GoogleAuthUtil.getToken(p.getContext(),acc.getAccount(),"oauth2:"+SCOPE);
+     p.prefs().edit().putBoolean("linked",true).remove("lastError").apply();
+     JSObject r=new JSObject();r.put("connected",true);r.put("idToken",idToken);r.put("accessToken",access);r.put("email",email);
+     call.resolve(r);
+    }catch(Exception e){p.rememberError("drive token ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
+     call.reject("تم تسجيل الدخول، لكن تصريح Drive لم يكتمل. حاول مرة أخرى.", "DRIVE_TOKEN");}
+   }).start();
+  }catch(ApiException e){
+   int st=e.getStatusCode();
+   p.rememberError("google sign-in ["+st+"] "+brief(e.getStatusMessage()));
+   // 12501: he closed the screen. Everything else is Google's own code, and it is worth reading out.
+   if(st==12501){JSObject r=new JSObject();r.put("connected",p.prefs().getBoolean("linked",false));r.put("cancelled",true);call.resolve(r);return;}
+   call.reject("لم تكتمل موافقة Google. حاول مرة أخرى.", "AUTH");
+  }catch(Exception e){
+   p.rememberError("sign-in ["+e.getClass().getSimpleName()+"] "+brief(e.getMessage()));
+   call.reject("تعذّر إكمال تسجيل الدخول. حاول مرة أخرى.", "AUTH");
+  }
+ }
+
+ /** The last Google failure, kept so the card can show it after the toast is gone. */
+ void rememberError(String detail){try{prefs().edit().putString("lastError",detail==null?null:(detail.length()>300?detail.substring(0,300):detail)).apply();}catch(Exception e){}}
+
 
  @PluginMethod public void connect(PluginCall call){
   if(launcher==null||getActivity()==null){call.reject("تعذّر فتح تسجيل الدخول.","FAILED");return;}
@@ -115,7 +196,10 @@ public class DriveBackupPlugin extends Plugin {
    AuthorizationResult ar=Identity.getAuthorizationClient(p.getContext()).getAuthorizationResultFromIntent(result.getData());
    if(ar.getAccessToken()==null)throw new Exception();
    p.prefs().edit().putBoolean("linked",true).apply();
-   JSObject r=new JSObject();r.put("connected",true);call.resolve(r);
+   JSObject r=new JSObject();r.put("connected",true);
+   // the queue's sign-in: the same token, handed to the app so Firebase can accept it. Never stored here.
+   r.put("accessToken",ar.getAccessToken());
+   call.resolve(r);
   }catch(Exception e){call.reject("لم تكتمل الموافقة على الصلاحية.","AUTH");}
  }
 
@@ -141,8 +225,8 @@ public class DriveBackupPlugin extends Plugin {
      }
      catch(Exception e){fail(call,e);}
     }).start();
-   }).addOnFailureListener(e->call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم أعد المحاولة. ["+e.getClass().getSimpleName()+"]","AUTH"));
-  }catch(Exception e){call.reject("تعذّر بدء الاتصال بـ Google. أعد المحاولة. ["+e.getClass().getSimpleName()+"]","AUTH");}
+   }).addOnFailureListener(e->call.reject("تعذّر الاتصال بخدمات Google. تأكد من الإنترنت وخدمات Google Play ثم حاول مرة أخرى.","AUTH"));
+  }catch(Exception e){call.reject("تعذّر بدء الاتصال بـ Google. حاول مرة أخرى.","AUTH");}
  }
  /** Drive refused the token with 401: drop it from Play services' cache and ask again. A fresh token is used once; if Google needs consent, the card's button now shows the real consent screen. */
  private void dropStaleToken(Activity act,String stale,PluginCall call,Work w,DriveError why){
@@ -151,9 +235,9 @@ public class DriveBackupPlugin extends Plugin {
    try{
     cl.authorize(request()).addOnSuccessListener(res->{
      String fresh=res.hasResolution()?null:res.getAccessToken();
-     if(fresh==null||fresh.equals(stale)){fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" (تم مسح التوكن القديم. اضغط تأكيد الصلاحية لتظهر شاشة موافقة Google.)"));return;}
+     if(fresh==null||fresh.equals(stale)){fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" اضغط تأكيد الصلاحية لتظهر شاشة موافقة Google."));return;}
      new Thread(()->{try{w.run(fresh);}catch(Exception e){fail(call,e);}}).start();
-    }).addOnFailureListener(e->fail(call,new DriveError("NEEDS_CONSENT",why.getMessage()+" ["+e.getClass().getSimpleName()+"]")));
+    }).addOnFailureListener(e->fail(call,new DriveError("NEEDS_CONSENT",why.getMessage())));
    }catch(Exception e){fail(call,why);}
   });
  }
@@ -168,11 +252,11 @@ public class DriveBackupPlugin extends Plugin {
  private void check(HttpURLConnection c)throws Exception{
   int code=c.getResponseCode();if(code>=200&&code<300)return;
   String body="";try(InputStream e=c.getErrorStream()){if(e!=null)body=new String(readAll(e),"UTF-8");}
-  if(code==401)throw new DriveError("NEEDS_CONSENT","الحساب مرتبط لكن Google رفض الصلاحية الحالية (رمز 401: "+brief(body)+"). اضغط تأكيد الصلاحية.");
+  if(code==401)throw new DriveError("NEEDS_CONSENT","الحساب مرتبط، لكن Google رفض الصلاحية الحالية. اضغط تأكيد الصلاحية.");
   if(code==403&&body.contains("storageQuota"))throw new DriveError("QUOTA","مساحة Google Drive ممتلئة.");
   if(code==403&&(body.contains("accessNotConfigured")||body.contains("SERVICE_DISABLED")))throw new DriveError("API_DISABLED","خدمة Google Drive غير مفعّلة للتطبيق.");
   if(code==403)throw new DriveError("DENIED","لم تُمنح الصلاحية المطلوبة.");
-  throw new DriveError("FAILED","تعذّرت العملية مع Google Drive (رمز "+code+").");
+  throw new DriveError("FAILED","تعذّرت العملية مع Google Drive. حاول مرة أخرى.");
  }
  static byte[] readAll(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;while((n=in.read(b))>0)o.write(b,0,n);return o.toByteArray();}
 
@@ -192,14 +276,134 @@ public class DriveBackupPlugin extends Plugin {
   JSObject r=new JSObject();r.put("files",arr);call.resolve(r);
  });}
 
- private JSONObject sendOnce(String token,File f,String name,byte[] head,byte[] tail,String boundary)throws Exception{
-  HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"POST",token);
-  c.setDoOutput(true);c.setRequestProperty("Content-Type","multipart/related; boundary="+boundary);
-  c.setFixedLengthStreamingMode(head.length+f.length()+tail.length);
-  try(OutputStream out=c.getOutputStream();InputStream in=new FileInputStream(f)){out.write(head);byte[] b=new byte[65536];int n;long sent=0,total=f.length();int lastPct=-1;while((n=in.read(b))>0){out.write(b,0,n);sent+=n;int pct=(int)(sent*100/Math.max(1,total));if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",sent);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جاري رفع النسخة إلى Google Drive",pct+"%",pct,false);}}out.write(tail);}
+ // Drive is backup only under protocol 2: the sync packet files (syncPut/syncGet) are gone, and
+ // nothing in the app can write or read them. Sync with the computer is the Firestore exchange.
+
+ /** A resumable chunk must be a multiple of 256 KB (except the last one); 1 MB keeps the request count low. */
+ static final int CHUNK=1024*1024;
+ /** A dropped connection resumes from the last byte Drive confirmed; this is how many consecutive failures we accept. */
+ static final int RESUMABLE_TRIES=6;
+
+ /** The container version the file really is (header JSON "v"), so Drive's appProperties never lie about the format. */
+ private static String formatOf(File f){
+  try(RandomAccessFile raf=new RandomAccessFile(f,"r")){
+   byte[] head=new byte[12];
+   if(raf.read(head)<12||!"MSBAK001".equals(new String(head,0,8,"UTF-8")))return FORMAT;
+   long len=((long)(head[8]&0xff)<<24)|((long)(head[9]&0xff)<<16)|((long)(head[10]&0xff)<<8)|(long)(head[11]&0xff);
+   if(len<2||len>65536)return FORMAT;
+   byte[] hb=new byte[(int)len];
+   if(raf.read(hb)<hb.length)return FORMAT;
+   int v=new JSONObject(new String(hb,"UTF-8")).optInt("v",0);
+   return v==2?"msbak-v2":(v==3?"msbak-v3":FORMAT);
+  }catch(Exception e){return FORMAT;}
+ }
+
+ private JSONObject metadata(String name,String format)throws Exception{
+  return new JSONObject().put("name",PLATFORM+"-"+name).put("parents",new JSONArray().put("appDataFolder"))
+   .put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("format",format));
+ }
+
+ /** Last byte Drive reports for a "Range: bytes=0-N" header, or -1 when there is none. */
+ private static long rangeEnd(String range){
+  if(range==null)return -1;int i=range.lastIndexOf('-');if(i<0)return -1;
+  try{return Long.parseLong(range.substring(i+1).trim());}catch(NumberFormatException e){return -1;}
+ }
+
+ /** Opens a resumable session with the same metadata the single-shot upload used, and returns its URI. */
+ private String startSession(String token,File f,String name,String format)throws Exception{
+  HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"POST",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+  c.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
+  c.setRequestProperty("X-Upload-Content-Length",String.valueOf(f.length()));
+  byte[] body=metadata(name,format).toString().getBytes("UTF-8");
+  c.setFixedLengthStreamingMode(body.length);
+  try(OutputStream out=c.getOutputStream()){out.write(body);}
   check(c);
-  JSONObject made=new JSONObject(new String(readAll(c.getInputStream()),"UTF-8"));
-  return made;
+  String loc=c.getHeaderField("Location");
+  if(loc==null||!loc.startsWith("https://"))throw new DriveError("FAILED","لم يبدأ الرفع المتواصل مع Google Drive. أعد المحاولة.");
+  return loc;
+ }
+
+ /** What Drive already holds for a session: offset>0 = resume from there, made!=null = the file is finished. */
+ static final class Probe{final long offset;final JSONObject made;Probe(long o,JSONObject m){offset=o;made=m;}}
+
+ private Probe probe(String token,String session,long total)throws Exception{
+  HttpURLConnection c=open(session,"PUT",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Range","bytes */"+total);
+  c.setFixedLengthStreamingMode(0);
+  c.getOutputStream().close();
+  int code=c.getResponseCode();
+  if(code==308)return new Probe(Math.max(0,rangeEnd(c.getHeaderField("Range"))+1),null);
+  if(code==404||code==410)throw new DriveError("SESSION_GONE","انتهت جلسة الرفع.");
+  check(c);
+  return new Probe(total,new JSONObject(new String(readAll(c.getInputStream()),"UTF-8")));
+ }
+
+ /** One PUT of the next chunk. Returns null when Drive kept only part of it (probe() then says how much). */
+ private JSONObject putChunk(String token,String session,File f,String name,long from,long total)throws Exception{
+  long to=Math.min(total,from+CHUNK)-1;
+  HttpURLConnection c=open(session,"PUT",token);
+  c.setInstanceFollowRedirects(false);
+  c.setDoOutput(true);
+  c.setRequestProperty("Content-Range","bytes "+from+"-"+to+"/"+total);
+  c.setFixedLengthStreamingMode(to-from+1);
+  long at=from;int lastPct=-1;
+  try(OutputStream out=c.getOutputStream();RandomAccessFile raf=new RandomAccessFile(f,"r")){
+   raf.seek(from);
+   byte[] b=new byte[65536];long left=to-from+1;
+   while(left>0){
+    int n=raf.read(b,0,(int)Math.min(b.length,left));
+    if(n<=0)throw new DriveError("FAILED","تغيّر ملف النسخة أثناء الرفع. أعد المحاولة.");
+    out.write(b,0,n);left-=n;at+=n;
+    int pct=(int)(at*100/Math.max(1,total));
+    if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",at);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جارٍ رفع النسخة الاحتياطية إلى Google Drive",pct+"%",pct,false);}
+   }
+  }
+  int code=c.getResponseCode();
+  if(code==308)return null;
+  check(c);
+  return new JSONObject(new String(readAll(c.getInputStream()),"UTF-8"));
+ }
+
+ /**
+  * Uploads one backup through a resumable session: the file goes up in 1 MB chunks, and after a dropped connection the
+  * session is asked how much it already has so the next chunk starts there instead of at zero. Name, app folder,
+  * appProperties, size verification and the retention rules are unchanged: only the transport is different.
+  */
+ private JSONObject sendResumable(String token,File f,String name,String format)throws Exception{
+  final long total=f.length();
+  String session=startSession(token,f,name,format);
+  long sent=0;int tries=0;
+  while(true){
+   long before=sent;
+   try{
+    if(sent>=total){
+     Probe p=probe(token,session,total);
+     if(p.made!=null)return p.made;
+     sent=p.offset;
+    }else{
+     JSONObject made=putChunk(token,session,f,name,sent,total);
+     if(made!=null)return made;
+     Probe p=probe(token,session,total);
+     if(p.made!=null)return p.made;
+     sent=p.offset;
+    }
+    tries=0;
+   }catch(IOException e){
+    if(++tries>RESUMABLE_TRIES)throw e;
+    Thread.sleep(1500L*tries);
+    try{sent=Math.max(sent,probe(token,session,total).offset);}   // resume where Drive stopped, never rewind
+    catch(DriveError gone){session=startSession(token,f,name,format);sent=0;}
+   }catch(DriveError e){
+    if(!"SESSION_GONE".equals(e.code)||++tries>RESUMABLE_TRIES)throw e;
+    session=startSession(token,f,name,format);sent=0;
+   }
+   if(sent<=before&&sent<total&&++tries>RESUMABLE_TRIES)throw new DriveError("FAILED","لم يتقدّم رفع النسخة. تحقق من الاتصال وأعد المحاولة.");
+  }
  }
 
  @PluginMethod public void backup(PluginCall call){
@@ -210,17 +414,14 @@ public class DriveBackupPlugin extends Plugin {
    File f=new File(new File(getContext().getFilesDir(),"backups"),name);
    if(!f.isFile()||f.length()<=0)throw new DriveError("FAILED","ملف النسخة غير موجود على الجهاز.");
    uploading=true;
-   String boundary="fmb"+System.currentTimeMillis();
-   byte[] head=("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+new JSONObject().put("name",PLATFORM+"-"+name).put("parents",new JSONArray().put("appDataFolder")).put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("format",FORMAT)).toString()+"\r\n--"+boundary+"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes("UTF-8");
-   byte[] tail=("\r\n--"+boundary+"--").getBytes("UTF-8");
    JSONObject made;
-   try{made=sendOnce(token,f,name,head,tail,boundary);}
-   catch(IOException first){Thread.sleep(3000);made=sendOnce(token,f,name,head,tail,boundary);}   // one automatic retry on a network error
+   try{made=sendResumable(token,f,name,formatOf(f));}
+   catch(IOException e){throw new DriveError("FAILED","انقطع الاتصال أثناء رفع النسخة. أعد المحاولة، وسيكمل الرفع من حيث توقف.");}
    if(Long.parseLong(made.optString("size","-1"))!=f.length())throw new DriveError("FAILED","لم يتأكد حجم النسخة بعد الرفع. أعد المحاولة.");
    // Old copies are removed by the app (retention 7 daily + 4 weekly) only after this upload is verified; KEEP is just a safety cap.
    try{List<JSONObject> all=new ArrayList<>();for(JSONObject x:listFiles(token))if(PLATFORM.equals(platformOf(x)))all.add(x);for(int k=KEEP;k<all.size();k++){HttpURLConnection d=open("https://www.googleapis.com/drive/v3/files/"+all.get(k).getString("id"),"DELETE",token);d.getResponseCode();}}catch(Exception ignored){}
    uploading=false;
-   note("تم رفع النسخة","تم حفظ نسخة بياناتك على Google Drive.",100,true);
+   note("تم رفع النسخة الاحتياطية","تم حفظ نسخة بياناتك في Google Drive.",100,true);
    call.resolve(toJs(made));
   });
  }
@@ -260,6 +461,19 @@ public class DriveBackupPlugin extends Plugin {
   catch(Exception e){r.put("started",false);}
   call.resolve(r);
  }
+ /** Foreground service so sync/first transfer continues in the background with progress. */
+ @PluginMethod public void syncKeepAlive(PluginCall call){
+  JSObject r=new JSObject();
+  try{android.content.Intent i=new android.content.Intent(getContext(),SyncKeepAliveService.class);
+   i.putExtra("progress",call.getInt("progress",-1));i.putExtra("text",call.getString("text",""));i.putExtra("title",call.getString("title",""));
+   androidx.core.content.ContextCompat.startForegroundService(getContext(),i);r.put("started",true);}
+  catch(Exception e){r.put("started",false);}
+  call.resolve(r);
+ }
+ @PluginMethod public void syncReleaseKeepAlive(PluginCall call){
+  try{getContext().stopService(new android.content.Intent(getContext(),SyncKeepAliveService.class));}catch(Exception ignored){}
+  call.resolve();
+ }
  @PluginMethod public void releaseKeepAlive(PluginCall call){
   try{getContext().stopService(new android.content.Intent(getContext(),DriveKeepAliveService.class));}catch(Exception ignored){}
   call.resolve();
@@ -272,7 +486,7 @@ public class DriveBackupPlugin extends Plugin {
    HttpURLConnection m=open("https://www.googleapis.com/drive/v3/files/"+id+"?fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"GET",token);check(m);
    JSONObject meta=new JSONObject(new String(readAll(m.getInputStream()),"UTF-8"));
    if(!DRIVE_NAME.matcher(meta.optString("name")).matches())throw new DriveError("FAILED","النسخة المختارة ليست نسخة Fix Manager.");
-   {String pf=platformOf(meta);if(!PLATFORM.equals(pf)&&!"pc".equals(pf))throw new DriveError("UNSUPPORTED","هذه النسخة من إصدار آخر من البرنامج، ولا يدعم هذا الإصدار استعادتها بعد.");}
+   {String pf=platformOf(meta);if(!PLATFORM.equals(pf)&&!"pc".equals(pf))throw new DriveError("UNSUPPORTED","هذه النسخة من إصدار آخر من التطبيق، ولا يدعم هذا الإصدار استعادتها بعد.");}
    long expected=Long.parseLong(meta.optString("size","-1"));
    HttpURLConnection c=open("https://www.googleapis.com/drive/v3/files/"+id+"?alt=media","GET",token);check(c);
    File tmp=new File(getContext().getCacheDir(),"drive-restore.part"),dest=new File(getContext().getCacheDir(),"drive-restore.msbak");

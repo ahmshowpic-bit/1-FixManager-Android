@@ -1,17 +1,17 @@
 import crypto from 'node:crypto';
+import { displayDeviceCode } from '../../../../shared/deviceCode';
 import type { RequestHandler } from 'express';
 import type { ADb } from '../../core/database/adb';
 import type { SettingsRepository } from '../../core/database/coreRepositories';
 import { AppError } from '../../core/errors';
 import { localDateKey, nowIso } from '../../core/utils/dates';
-import { matches, seal, type PinService } from './pin.service';
+import { lockoutMiss, lockoutPass, lockoutWaitMs, matches, seal, type PinService } from './pin.service';
 
 export interface Actor { role: 'manager' | 'technician'; id: number | null; name: string }
 export const MANAGER_NAME = 'المدير';
 const MANAGER: Actor = { role: 'manager', id: null, name: MANAGER_NAME };
 
-const MAX_FAILS = 5;                 // same rule as the manager PIN: 5 misses pause that person for 30 s
-const LOCKOUT_MS = 30_000;
+// Same persisted escalating lockout as the manager PIN (pin.service): 5 misses -> 30 s, then 2 min, then 10 min.
 const LAST_LOGIN_KEY = 'last_manager_login_at';
 const STUCK_AFTER_DAYS = 3;          // keep equal to the sidebar alerts (frontend/src/modules/notifications/lib/alerts.ts)
 const DAY_MS = 86_400_000;
@@ -87,6 +87,28 @@ export function classify(method: string, path: string, body: unknown): { kind: A
   if (method === 'POST' && /^\/repairs\/\d+\/payments$/.test(path)) return { kind: 'payment', amount: Number.isInteger(b.amount) ? (b.amount as number) : null };
   return { kind: null, amount: null };
 }
+// ---------- who last changed a row (the merge's conflict list reads this) ----------
+/** Path → the table whose row the write touched. Ids come from the path, or from the response for a creation. */
+const TOUCH_TARGETS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^\/repairs(?:\/(\d+))?(?:\/|$)/, 'repairs'],
+  [/^\/customers(?:\/(\d+))?(?:\/|$)/, 'customers'],
+  [/^\/inventory\/items(?:\/(\d+))?(?:\/|$)/, 'items'],
+  [/^\/suppliers(?:\/(\d+))?(?:\/|$)/, 'suppliers'],
+  [/^\/settings\/staff(?:\/(\d+))?(?:\/|$)/, 'technicians'],
+];
+
+/** The row a successful write changed, or null when the path is not one of the editable tables. Pure. */
+export function touchTarget(method: string, path: string, createdId: number | null): { table: string; id: number } | null {
+  if (READ.has(method.toUpperCase())) return null;
+  for (const [re, table] of TOUCH_TARGETS) {
+    const m = re.exec(path);
+    if (!m) continue;
+    const id = m[1] ? Number(m[1]) : createdId;
+    return typeof id === 'number' && Number.isInteger(id) && id > 0 ? { table, id } : null;
+  }
+  return null;
+}
+
 /** Shop work = repairs, stock, customers, suppliers, treasury (settings and staff changes are not «work»). */
 export const isShopWork = (path: string): boolean => /^\/(repairs|inventory|customers|suppliers|treasury)(\/|$)/.test(path);
 const isTracked = (path: string): boolean => !path.startsWith('/settings/auth') && !path.startsWith('/settings/pin');
@@ -102,7 +124,6 @@ interface TechRow { id: number; name: string; pin_hash: string; active: number; 
  */
 export class StaffService {
   private readonly sessions = new Map<string, Actor>();
-  private readonly tries = new Map<number, { fails: number; until: number }>();
 
   constructor(private readonly db: ADb, private readonly settings: SettingsRepository, private readonly pin: PinService) {}
 
@@ -118,6 +139,19 @@ export class StaffService {
       else if (!actor && !isOpenPath(method, full)) throw new AppError('UNAUTHORIZED', 'انتهت الجلسة. افتح البرنامج بالرمز', 401, { reason: 'session' });
       if (actor?.role === 'technician' && technicianBlocked(method, full)) throw new AppError('UNAUTHORIZED', 'هذا الإجراء للمدير فقط', 403);
       res.locals.actor = actor;
+      // Every successful write stamps the row with who made it, even with the lock off (then it is the manager):
+      // a row that changed on this device has to be able to say so on the other one. Fire-and-forget, never blocks.
+      if (!READ.has(method)) {
+        const by = actor?.name ?? MANAGER_NAME;
+        let createdId: number | null = null;
+        const json = res.json.bind(res) as (b: unknown) => void;
+        res.json = ((b: unknown) => { const id = (b as { data?: { id?: unknown } } | null)?.data?.id; if (typeof id === 'number') createdId = id; return json(b); }) as typeof res.json;
+        res.once('finish', () => {
+          if (res.statusCode >= 400) return;
+          const t = touchTarget(method, full, createdId);
+          if (t) void this.db.run(`UPDATE "${t.table}" SET updated_by = ? WHERE id = ?`, by, t.id).catch(() => undefined);
+        });
+      }
       if (actor && await this.pin.isEnabled() && !READ.has(method) && isTracked(full)) {
         const who = actor; const body: unknown = req.body;
         // a device that is being created has no id in the URL: take it from the response
@@ -170,20 +204,18 @@ export class StaffService {
   async clearSessions(): Promise<void>{ await this.sessions.clear(); }
 
   private async checkTechnicianPin(row: TechRow, pin: string): Promise<void>{
-    const t = await this.tries.get(row.id) ?? { fails: 0, until: 0 };
-    const wait = t.until - Date.now();
+    const who = `tech:${row.id}`;
+    const wait = await lockoutWaitMs(this.settings, who);
     if (wait > 0) {
       await this.event('locked', row.name);
       throw new AppError('UNAUTHORIZED', `محاولات كثيرة خاطئة. انتظر ${Math.ceil(wait / 1000)} ثانية ثم حاول مرة أخرى`, 429);
     }
     if (!matches(pin, row.pin_hash)) {
-      t.fails += 1;
-      if (t.fails >= MAX_FAILS) { t.fails = 0; t.until = Date.now() + LOCKOUT_MS; }
-      await this.tries.set(row.id, t);
+      await lockoutMiss(this.settings, who);
       await this.event('bad_pin', row.name);
       throw new AppError('UNAUTHORIZED', 'الرمز غير صحيح', 401);
     }
-    await this.tries.delete(row.id);
+    await lockoutPass(this.settings, who);
   }
 
   private async noteFailure(e: unknown, name: string): Promise<void>{
@@ -241,7 +273,7 @@ export class StaffService {
     catch (e) { throw await this.nameTaken(e); }
     if (patch.active === false || patch.pin !== undefined) {
       for (const [tok, a] of this.sessions) if (a.id === id) await this.sessions.delete(tok);       // switched off / new PIN: his open sessions end now
-      await this.tries.delete(id);
+      await lockoutPass(this.settings, `tech:${id}`);
     }
     return (await this.list()).find((t) => t.id === id)!;
   }
@@ -271,8 +303,8 @@ export class StaffService {
     const ids = [...new Set(rows.map(idOf).filter((x): x is number => x !== null))];
     const info = new Map<number, { code: string; model: string | null; customer: string | null }>();
     if (ids.length > 0) {
-      const found = (await this.db.all(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
-      for (const f of found) info.set(f.id, { code: f.device_code, model: f.device_model, customer: f.customer_name });
+      const found = (await this.db.all(`SELECT r.id, r.device_code, r.code_prefix, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; code_prefix: string | null; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { code: displayDeviceCode(f.device_code, f.code_prefix), model: f.device_model, customer: f.customer_name });
     }
     const KIND_ACTION: Partial<Record<ActionKind, string>> = { received: 'الصيانة · استلام جهاز', quick: 'الصيانة · إصلاح سريع (استلام وتسليم)', ready: 'الصيانة · أصلح الجهاز (جاهز)', delivered: 'الصيانة · سلّم الجهاز' };
     return rows.map((r) => {
@@ -315,8 +347,8 @@ export class StaffService {
     const ids = [...new Set(todays.filter((a) => a.repair_id !== null && (a.kind === 'received' || a.kind === 'quick' || a.kind === 'ready' || a.kind === 'delivered')).map((a) => a.repair_id as number))];
     const info = new Map<number, { deviceCode: string; deviceModel: string | null; customerName: string | null }>();
     if (ids.length > 0) {
-      const found = (await this.db.all(`SELECT r.id, r.device_code, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; device_model: string | null; customer_name: string | null }>;
-      for (const f of found) info.set(f.id, { deviceCode: f.device_code, deviceModel: f.device_model, customerName: f.customer_name });
+      const found = (await this.db.all(`SELECT r.id, r.device_code, r.code_prefix, r.device_model, c.name AS customer_name FROM repairs r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id IN (${ids.map(() => '?').join(',')})`, ...ids)) as Array<{ id: number; device_code: string; code_prefix: string | null; device_model: string | null; customer_name: string | null }>;
+      for (const f of found) info.set(f.id, { deviceCode: displayDeviceCode(f.device_code, f.code_prefix), deviceModel: f.device_model, customerName: f.customer_name });
     }
     const addJob = (r: TeamRow, a: RecentRow, action: DeviceJob['action']): void => {
       const d = a.repair_id === null ? undefined : info.get(a.repair_id);

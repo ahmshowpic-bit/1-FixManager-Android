@@ -169,11 +169,11 @@ async function assertCompatible(db: ADb, sourceSchema: string, tables: UserTable
 /** Settings rows bound to THIS device's activation. A restore must never swap in another install's license:
  *  the backup's license is bound to the device code of the install that made it, so after a signing-key or device change
  *  it would send the user back to the activation screen. The current device's rows survive (or stay absent); the backup's are always dropped. */
-export const DEVICE_BOUND_SETTING_KEYS = ['license_text', 'license_last_seen_ms', 'trial_started_ms', 'trial_ended_ms'] as const;
+export const DEVICE_BOUND_SETTING_KEYS = ['license_text', 'license_last_seen_ms', 'license_marker_a', 'license_marker_b', 'trial_started_ms', 'trial_ended_ms'] as const;
 
 /** Settings rows that make up the phone's app lock. Kept (not replaced) when the backup comes from another platform (PC), so a restore
  *  never swaps the phone's lock for the computer's. Same rule as the license rows: this device's value survives, or stays absent. */
-export const PHONE_LOCK_SETTING_KEYS = ['pin_hash', 'pin_recovery_hash', 'auto_lock_minutes', 'lock_teaser'] as const;
+export const PHONE_LOCK_SETTING_KEYS = ['pin_hash', 'pin_recovery_hash', 'pin_lockout_state', 'auto_lock_minutes', 'lock_teaser'] as const;
 
 export async function replaceMainFrom(db: ADb, sourceSchema: string, tables: UserTable[], _opts: { keepPhoneLock?: boolean } = {}): Promise<void> {
   // Each app keeps its OWN login: the app lock, its recovery key and the lock settings are never taken from a backup (any platform, any version).

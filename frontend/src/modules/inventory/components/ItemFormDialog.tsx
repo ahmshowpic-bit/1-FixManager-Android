@@ -131,7 +131,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
     : undefined;
   const extras = (
     <div className="space-y-5">
-      <Field label="الموديلات المتوافقة" htmlFor="it-models" hint="اكتب الموديل واضغط إضافة موديل. يمكنك إضافة أكثر من موديل بالتتابع.">
+      <Field label="الموديلات المتوافقة" htmlFor="it-models" hint="أدخل الموديل ثم اضغط إضافة موديل. يمكنك إضافة أكثر من موديل بالتتابع.">
         {f.models.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {f.models.map((m) => (
@@ -235,7 +235,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
   return (
     <DialogShell
       open onOpenChange={onOpenChange} size="lg" title={editing ? `تعديل: ${item.name}` : 'صنف جديد'}
-      description={editing ? 'الكمية تتغير فقط بالشراء أو الجرد أو الصيانة' : 'اختر التصنيف والشركة، واكتب الاسم والأسعار، وهذا يكفي. الباقي اختياري.'}
+      description={editing ? 'تتغير الكمية فقط بالشراء أو الجرد أو الصيانة.' : 'اختر التصنيف والشركة وأدخل الاسم والأسعار. بقية الحقول اختيارية.'}
       footer={<>
         <Button disabled={save.isPending} onClick={submit}>{save.isPending ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديلات' : 'إضافة الصنف'}</Button>
         <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
@@ -297,7 +297,7 @@ function Inner({ onOpenChange, item }: { onOpenChange: (o: boolean) => void; ite
 
         {more && (
           <div className="space-y-5">
-            <Field label="الموديلات المتوافقة" htmlFor="it-models" hint="اكتب الموديل واضغط إضافة موديل. يمكنك إضافة أكثر من موديل بالتتابع.">
+            <Field label="الموديلات المتوافقة" htmlFor="it-models" hint="أدخل الموديل ثم اضغط إضافة موديل. يمكنك إضافة أكثر من موديل بالتتابع.">
               {f.models.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {f.models.map((m) => (

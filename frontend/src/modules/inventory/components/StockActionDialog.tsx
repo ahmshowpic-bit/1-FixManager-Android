@@ -49,7 +49,7 @@ function Inner({ mode, item, onClose }: { mode: StockMode; item: InventoryItem; 
     <DialogShell
       open onOpenChange={(o) => !o && onClose()} size="md"
       title={mode === 'adjust' ? `جرد: ${itemLabel(item.name, item.brand)}` : `شراء من الدرج: ${itemLabel(item.name, item.brand)}`}
-      description={mode === 'adjust' ? `الكمية المسجلة الآن ${item.quantity}. اكتب الكمية الفعلية الموجودة.` : 'شراء مباشر بدون مورد: يزيد المخزون ويخصم من الدرج.'}
+      description={mode === 'adjust' ? `الكمية المسجلة الآن ${item.quantity}. أدخل الكمية الفعلية الموجودة.` : 'شراء مباشر دون مورد: يزيد المخزون ويُخصم من الدرج.'}
       footer={<>
         <Button disabled={pending} onClick={submit}>{pending ? 'جارٍ الحفظ…' : mode === 'adjust' ? 'حفظ الجرد' : 'تسجيل الشراء'}</Button>
         <Button variant="outline" onClick={onClose}>إلغاء</Button>

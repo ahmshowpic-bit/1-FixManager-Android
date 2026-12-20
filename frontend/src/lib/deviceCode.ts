@@ -1,15 +1,22 @@
 /**
- * The number written on the sticker is the DV code without the zeros: «25» means DV-0025.
- * Same rules as the server's normalizeDeviceCode, so what the owner types here is exactly what the API resolves.
+ * The number written on the sticker is the device code without the zeros: «25» means MB-0025 on the phone and
+ * PC-0025 on the computer. Repairs recorded before the platform prefixes keep their DV- code, and typing «25» still
+ * finds them: the rules themselves live in shared/deviceCode.ts so both apps resolve the same text the same way.
  */
-export const latinDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+import { isAndroidApp } from './isAndroid';
+import {
+  deviceCodeNumber, formatDeviceCode as formatWithPrefix, PREFIX_ANDROID, PREFIX_DESKTOP, type DeviceCodePrefix,
+} from '../../../shared/deviceCode';
 
-export const formatDeviceCode = (n: number): string => `DV-${String(n).padStart(4, '0')}`;
+export { latinDigits, deviceCodeCandidates } from '../../../shared/deviceCode';
 
-/** "25", "dv25", "DV-0025", "٢٥" → { number: 25, code: "DV-0025" }. Anything else (empty, letters, 0) → null. */
+/** The prefix this build stamps on new repairs. */
+export const localDeviceCodePrefix = (): DeviceCodePrefix => (isAndroidApp() ? PREFIX_ANDROID : PREFIX_DESKTOP);
+
+export const formatDeviceCode = (n: number): string => formatWithPrefix(n, localDeviceCodePrefix());
+
+/** "25", "mb25", "PC-25", "DV-0025", "٢٥" → { number: 25, code: "MB-0025" }. Anything else (empty, letters, 0) → null. */
 export function parseDeviceNumber(raw: string): { number: number; code: string } | null {
-  const m = /^(?:DV-?)?(\d{1,9})$/.exec(latinDigits(raw.trim().toUpperCase().replace(/\s+/g, '')));
-  if (!m) return null;
-  const number = Number(m[1]);
-  return number > 0 ? { number, code: formatDeviceCode(number) } : null;
+  const number = deviceCodeNumber(raw);
+  return number === null ? null : { number, code: formatDeviceCode(number) };
 }

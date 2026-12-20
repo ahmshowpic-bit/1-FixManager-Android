@@ -1,11 +1,12 @@
 import appIcon from '@/assets/app-icon.png';
 import {
-  AlertTriangle, ArrowLeft, Bell, Camera, CloudUpload, FileText, Globe, Lock, MessageCircle,
+  AlertTriangle, ArrowLeft, Bell, Camera, CloudUpload, FileText, Globe, Lock, MessageCircle, RefreshCw,
   Package, PackageCheck, Share2, ShieldCheck, TrendingUp, Truck, Users, Wallet, WifiOff, Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LicenseCard } from '@/modules/license/components/LicenseCard';
+import { SignInCard } from '@/modules/settings/components/SignInCard';
 import { useLicense } from '@/modules/license/hooks/useLicense';
 import { cn } from '@/lib/cn';
 import { TONE_INTRO, TONE_LIGHT, useStatusBarTone } from '@/lib/statusBarTone';
@@ -28,19 +29,19 @@ interface Panel { key: string; title: string; subtitle: string; cta?: string; ch
 const PANELS: Panel[] = [
   {
     key: 'welcome',
-    title: 'أهلاً بيك في فيكس مانجر',
-    subtitle: 'كل شغل المحل في مكان واحد، من استلام الجهاز لحد تسليمه للعميل.',
-    cta: 'يلا نبدأ',
+    title: 'مرحبًا بك في FixManager',
+    subtitle: 'كل أعمال المحل في مكان واحد، من استلام الجهاز حتى تسليمه إلى العميل.',
+    cta: 'ابدأ الآن',
     chips: [
-      { icon: WifiOff, label: 'يشتغل بدون إنترنت', tone: 'primary' },
+      { icon: WifiOff, label: 'يعمل دون إنترنت', tone: 'primary' },
       { icon: ShieldCheck, label: 'بياناتك مشفّرة على جهازك', tone: 'primary' },
       { icon: Globe, label: 'عربي بالكامل', tone: 'primary' },
     ],
   },
   {
     key: 'workflow',
-    title: 'من الاستلام للتسليم',
-    subtitle: 'كل جهاز له أمر شغل بحالته، وصوره محفوظة من أول لحظة.',
+    title: 'من الاستلام إلى التسليم',
+    subtitle: 'لكل جهاز أمر عمل بحالته، وصوره محفوظة منذ لحظة الاستلام.',
     cta: 'التالي',
     cards: [
       { icon: Camera, label: 'استلام بالصور', tone: 'primary', step: '١' },
@@ -51,8 +52,8 @@ const PANELS: Panel[] = [
   },
   {
     key: 'whatsapp',
-    title: 'بلّغ عميلك على واتساب',
-    subtitle: 'رسالة واتساب جاهزة أول ما الجهاز يخلص، تذكير بالمتبقي، وتقارير PDF تتشارك في ثانية.',
+    title: 'إبلاغ عميلك عبر واتساب',
+    subtitle: 'رسالة واتساب جاهزة عند اكتمال الجهاز، وتذكير بالمبلغ المتبقي، وتقارير PDF قابلة للمشاركة فورًا.',
     cta: 'التالي',
     cards: [
       { icon: MessageCircle, label: 'إبلاغ واتساب', tone: 'success' },
@@ -63,13 +64,13 @@ const PANELS: Panel[] = [
   },
   {
     key: 'stock',
-    title: 'قطعتك وفلوسك تحت عينك',
-    subtitle: 'المخزون بيتخصم لوحده، والنواقص بتوصل للمورد، والدرج والأرباح محسوبين.',
+    title: 'قطعك وأموالك تحت متابعتك',
+    subtitle: 'يُخصم المخزون تلقائيًا، وتصل النواقص إلى المورد، ويُحسب الدرج والأرباح بدقة.',
     cta: 'التالي',
     cards: [
       { icon: Package, label: 'المخزون', tone: 'primary' },
       { icon: AlertTriangle, label: 'تنبيه النواقص', tone: 'warning' },
-      { icon: Truck, label: 'الموردين', tone: 'info' },
+      { icon: Truck, label: 'الموردون', tone: 'info' },
       { icon: Wallet, label: 'الدرج', tone: 'success' },
       { icon: TrendingUp, label: 'الأرباح', tone: 'primary' },
       { icon: Users, label: 'مديونيات العملاء', tone: 'danger' },
@@ -78,10 +79,12 @@ const PANELS: Panel[] = [
   {
     key: 'safety',
     title: 'بياناتك في أمان',
-    subtitle: 'نسخة احتياطية على جهازك أو Google Drive، وقفل برمز.',
+    subtitle: 'نسخة احتياطية على جهازك أو في Google Drive، ومزامنة مع الكمبيوتر، وقفل برمز.',
     cta: 'التالي',
     cards: [
       { icon: CloudUpload, label: 'نسخة احتياطية', tone: 'primary' },
+      // what it does for him, not how: the same repairs, the same answers, on whichever device is in his hand
+      { icon: RefreshCw, label: 'مزامنة مع الكمبيوتر', tone: 'success' },
       { icon: Lock, label: 'قفل بالرمز', tone: 'info' },
       { icon: WifiOff, label: 'بدون إنترنت', tone: 'warning' },
     ],
@@ -89,7 +92,7 @@ const PANELS: Panel[] = [
   {
     key: 'activation',
     title: 'فعّل التطبيق',
-    subtitle: 'خطوتان لبدء استخدام برنامجك بأمان',
+    subtitle: 'خطوتان لبدء استخدام التطبيق بأمان.',
   },
 ];
 
@@ -178,6 +181,8 @@ export function OnboardingFlow() {
   const cardRef = useRef<HTMLDivElement>(null);
   const panel = PANELS[index] ?? PANELS[0]!;
   const zoom = useFitZoom(cardRef, `${panel.key}:${license.data ? 'ready' : 'loading'}`);
+  /** His order: the link comes AFTER activation, and only once it has gone through. Nothing Google-related before it. */
+  const activated = license.data?.state === 'active';
   // The intro header is what sits at the top of the screen, so the status bar strip takes its indigo and white icons.
   // The plain activation card (returning device) is a light page and takes the light surface with dark icons.
   useStatusBarTone('onboarding', seen ? TONE_LIGHT : TONE_INTRO);
@@ -187,7 +192,14 @@ export function OnboardingFlow() {
   // Reaching the activation step counts as having seen the intro: a relaunch goes straight to the activation card.
   useEffect(() => { if (index === LAST) markOnboardingSeen(); }, [index]);
 
-  if (seen) return <main className="h-full overflow-y-auto bg-background px-3 py-5"><div className="mx-auto w-full max-w-md"><LicenseCard standalone /></div></main>;
+  if (seen) return (
+    <main className="h-full overflow-y-auto bg-background px-3 py-5">
+      <div className="mx-auto w-full max-w-md space-y-3">
+        <LicenseCard standalone />
+        {activated ? <SignInCard /> : null}
+      </div>
+    </main>
+  );
 
   return (
     <main data-onboarding data-onboarding-panel={panel.key} className="flex h-full flex-col overflow-hidden bg-background" aria-label="جولة تعريفية">
@@ -209,6 +221,9 @@ export function OnboardingFlow() {
         ) : panel.key === 'activation' ? (
           <div ref={cardRef} data-onboarding-activation className="ob-activation" style={zoom < 1 ? { zoom } : undefined}>
             <LicenseCard standalone embedded />
+            {/* AFTER activation, and only then: the optional Google link (one consent for identity and Drive, which turns the
+                queue on). Before this the card is not on the screen at all — he tried to link on an unactivated device. */}
+            {activated ? <div className="mt-3"><SignInCard /></div> : null}
           </div>
         ) : (
           <Cards items={panel.cards ?? []} />

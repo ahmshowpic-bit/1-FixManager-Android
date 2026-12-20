@@ -14,8 +14,10 @@ public class MainActivity extends BridgeActivity {
   super.attachBaseContext(base.createConfigurationContext(c));
  }
  @Override public void onCreate(Bundle state){
-  registerPlugin(PhoneFeaturesPlugin.class);registerPlugin(ShortagesPdfPlugin.class);registerPlugin(DocumentFilesPlugin.class);registerPlugin(SecretStorePlugin.class);registerPlugin(DriveBackupPlugin.class);registerPlugin(AppUpdatePlugin.class);
+  registerPlugin(PhoneFeaturesPlugin.class);registerPlugin(ShortagesPdfPlugin.class);registerPlugin(DocumentFilesPlugin.class);registerPlugin(SecretStorePlugin.class);registerPlugin(DriveBackupPlugin.class);registerPlugin(AppUpdatePlugin.class);registerPlugin(DatabaseRecoveryPlugin.class);
   DriveBackupPlugin.launcher=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),DriveBackupPlugin::onConsentResult);
+  // the identity half: Sign in with Google, whose id_token is what the queue signs in with
+  DriveBackupPlugin.googleLauncher=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),DriveBackupPlugin::onGoogleSignInResult);
   super.onCreate(state);
   // Light first frame: the WebView is still empty right now and would otherwise paint black until the page's
   // first frame arrives. This is the «black flash» seen when opening the app.

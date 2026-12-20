@@ -1,7 +1,7 @@
 import { PhoneFeatures, phoneAvailable } from '@/lib/phoneFeatures';
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
 import type { SettingsData } from '@shared/types/settings';
-import { Copy, EyeOff, ShieldCheck, UserRound } from 'lucide-react';
+import { Copy, ShieldCheck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
@@ -36,14 +36,14 @@ export function PinCard({ settings }: { settings: SettingsData }) {
   };
   const submitDisable = () => { if (!isPin(current)) return setErrors({ current: 'اكتب الرمز الحالي' }); setErrors({}); disable.mutate(undefined); };
 
-  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ، انسخه يدوياً'); };
+  const copyKey = async () => { if (await copyText(recoveryKey ?? '')) toast.success('تم نسخ المفتاح'); else toast.error('تعذّر النسخ. انسخه يدويًا.'); };
 
   return (
     <Card className="space-y-2.5 p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">قفل البرنامج</h2>
-          <p className="text-xs text-muted">{enabled ? 'القفل مفعّل: يُطلب الرمز عند كل تشغيل للبرنامج.' : 'القفل غير مفعّل، يفتح البرنامج بدون رمز. يمكنك تفعيله اختياريًا.'}</p>
+          <p className="text-xs text-muted">{enabled ? 'القفل مفعّل.' : 'القفل غير مفعّل.'}</p>
         </div>
         {mode === 'idle' && (
           enabled
@@ -55,20 +55,16 @@ export function PinCard({ settings }: { settings: SettingsData }) {
       {!PERSONAL_ANDROID && <div className="grid gap-3 sm:grid-cols-2" aria-label="الفرق بين وضع المدير ووضع الفني">
         <div className={`rounded-xl border p-3 ${enabled ? 'border-primary/30 bg-primary-soft/50' : 'border-border bg-background'}`}>
           <div className="flex items-center gap-2 text-sm font-bold text-primary"><ShieldCheck size={18} />وضع المدير</div>
-          <p className="mt-1 text-xs text-muted">يدخل بالرمز السري. صلاحيات كاملة: الدرج، الأرباح، التقارير، الإعدادات والنسخ الاحتياطي، وتفاصيل ربح كل عملية.</p>
         </div>
         <div className={`rounded-xl border p-3 ${enabled ? 'border-warning/40 bg-warning-soft/60' : 'border-border bg-background'}`}>
           <div className="flex items-center gap-2 text-sm font-bold text-warning"><UserRound size={18} />وضع الفني</div>
-          <p className="mt-1 text-xs text-muted">يدخل باسمه ورمزه الخاص (تضيفه من «الفنيون» بالأسفل)، أو من زر «دخول كفني» بدون رمز لو لم تضف فنيين. يتعامل مع الصيانة والمخزون والعملاء والموردين بشكل عادي.</p>
-          <p className="mt-1.5 flex items-start gap-1.5 text-xs font-semibold text-warning"><EyeOff size={14} className="mt-0.5 shrink-0" />تُخفى عنه البيانات المالية الحساسة: الدرج والأرباح والتقارير والإعدادات.</p>
         </div>
       </div>}
-      {!enabled && <p className="text-xs text-muted">فعّل القفل لحماية بياناتك عند فتح البرنامج.</p>}
 
       {recoveryKey && (
         <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-warning-soft p-4">
           <p className="text-sm font-bold">احفظ مفتاح الاسترجاع الآن</p>
-          <p className="text-xs">لو نسيت الرمز، هذا المفتاح هو الطريقة الوحيدة لإلغاء القفل. لن يظهر مرة أخرى.</p>
+          <p className="text-xs">لن يظهر مرة أخرى.</p>
           <div className="flex items-center gap-2">
             <code dir="ltr" className="min-w-0 break-all flex-1 rounded-md bg-card px-3 py-2 text-center text-base font-bold tracking-wider select-all">{recoveryKey}</code>
             <Button variant="outline" size="icon" aria-label="نسخ المفتاح" onClick={() => void copyKey()}><Copy size={16} /></Button>

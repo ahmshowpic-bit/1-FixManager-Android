@@ -16,12 +16,18 @@ import { isBackupPin } from '../../../shared/backupPin';
 import { lifecycleCode, type DiagnosticState } from './lifecycleDiagnostics';
 import { copyFailureId } from './backupDiagnostics';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { markSyncInstanceReset } from '@/lib/syncInstanceReset';
+import { resetBootstrapAfterRestore } from '../../../backend/src/bridge/bootstrapGuardAsync';
 import { AppError } from '../../../backend/src/core/errors';
 import {
   packBackupV2, checkBackupV2, readBackupHeaderAny, deriveKeyHex, extractBackupBytes, makeV2Kdf,
+  packBackupV3, openBackupV3,
 } from '../../../backend/src/modules/settings/backupFormat.async';
+import type { BackupHeaderV2, BackupHeaderV3 } from '../../../backend/src/modules/settings/backupFormat.async';
+import { canWriteV3 } from '../../../shared/backupWriter';
+import { ensureIdRange } from '../../../backend/src/core/database/idRange';
 import type { ADb } from '../../../backend/src/core/database/adb';
-import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom } from '../../../backend/src/modules/settings/backupCopy';
+import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
 
 const DIR = 'backups';
 export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
@@ -61,7 +67,12 @@ async function readBackupFile(name: string): Promise<Uint8Array> {
 }
 
 export class AndroidBackupService {
-  constructor(private readonly db: ADb, private readonly cachePath: string) {}
+  /**
+   * `idBase` is this device's row-id block (backend/src/core/database/idRange.ts). After a restore or a pulled
+   * computer backup the imported rows carry another device's ids, which would drag this device's AUTOINCREMENT
+   * counter into that device's range; the counter is re-pinned here and again at every start.
+   */
+  constructor(private readonly db: ADb, private readonly cachePath: string, private readonly idBase?: number) {}
 
   private async diagnosticState(): Promise<DiagnosticState> {
     const db = this.db as ADb & {backupDiagnosticState?: () => Promise<DiagnosticState>};
@@ -108,18 +119,20 @@ export class AndroidBackupService {
   }
 
   /**
-   * Consistent image of the live db in a NEW SQLCipher file keyed by `keyHex`, built with plain SQL
-   * only (no sqlcipher_export — absent from some SQLCipher builds): ATTACH the target, replay the
-   * user-table CREATE statements into it (name-prefixed), copy rows table by table in one transaction.
+   * Consistent image of the live db in a NEW file, built with plain SQL only (no sqlcipher_export — absent from
+   * some SQLCipher builds): ATTACH the target, replay the user-table CREATE statements into it (name-prefixed),
+   * copy rows table by table in one transaction. `keyHex` = null attaches an UNENCRYPTED target (v3 only: the
+   * image is gzipped and encrypted afterwards, so the file itself carries no key).
    * FTS5 shadow tables (_data/_idx/_content/_docsize/_config) are skipped: inserting into the FTS5
    * virtual table rebuilds them. Indexes/triggers/views are not needed in a data-transport image.
    */
-  private async exportDbKeyed(keyHex: string): Promise<Uint8Array> {
+  private async exportDbImage(keyHex: string | null): Promise<Uint8Array> {
     const tmpName = `msbak-export-${Date.now()}.db`;
+    const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
     // Read through the live connection, not the main database file. Committed WAL rows are visible
     // without forcing a checkpoint (which can fail with a busy/active native cursor).
     try {
-      await this.step('BK_ATTACH', 'فتح ملف النسخة المشفّر', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_export KEY "x'${keyHex}'"`));
+      await this.step('BK_ATTACH', keyHex === null ? 'فتح ملف النسخة' : 'فتح ملف النسخة المشفّر', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_export ${keyClause}`));
       let copied = false;
       try {
         // Final image is one file; a separate target WAL must never be needed.
@@ -146,12 +159,13 @@ export class AndroidBackupService {
     }
   }
 
-  /** ATTACH a database image with `keyHex` and prove it opens (wrong password -> not a database). */
-  private async probeOpen(dbBytes: Uint8Array, keyHex: string, includeCounts = false): Promise<BackupRecordCount[] | undefined> {
+  /** ATTACH a database image and prove it opens (wrong password -> not a database). `keyHex` null = unencrypted image (v3). */
+  private async probeOpen(dbBytes: Uint8Array, keyHex: string | null, includeCounts = false): Promise<BackupRecordCount[] | undefined> {
     const tmpName = `msbak-probe-${Date.now()}.db`;
     await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) });
     try {
-      await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_probe KEY "x'${keyHex}'"`);
+      const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
+      await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_probe ${keyClause}`);
       try {
         await this.db.all(`SELECT count(*) AS n FROM msbak_probe.sqlite_master`);
         const checks = await this.db.all<Record<string, unknown>>('PRAGMA msbak_probe.quick_check');
@@ -171,11 +185,12 @@ export class AndroidBackupService {
    * Replace the live database content with the image's, table by table in ONE transaction
    * (delete + reinsert from the attached image; a failure rolls back to the pre-restore state).
    */
-  private async importIntoLive(dbBytes: Uint8Array, keyHex: string, keepPhoneLock = false): Promise<void> {
+  private async importIntoLive(dbBytes: Uint8Array, keyHex: string | null, keepPhoneLock = false): Promise<void> {
     const tmpName = `msbak-restore-${Date.now()}.db`;
+    const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
     await this.restoreStep('BK_RESTORE_WRITE', 'كتابة ملف النسخة المؤقت', () => Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) }));
     try {
-      await this.restoreStep('BK_RESTORE_ATTACH', 'فتح ملف النسخة بالمفتاح', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_restore KEY "x'${keyHex}'"`));
+      await this.restoreStep('BK_RESTORE_ATTACH', 'فتح ملف النسخة بالمفتاح', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_restore ${keyClause}`));
       try {
         const tables = await userTables(this.db, 'msbak_restore');
         await replaceMainFrom(this.db, 'msbak_restore', tables, { keepPhoneLock });
@@ -186,25 +201,87 @@ export class AndroidBackupService {
     } finally {
       await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined);
     }
+    // The imported rows carry the other device's ids, which would drag this device's AUTOINCREMENT counter into that
+    // device's block. Re-pin it here, and again at every start (self-healing, so a failure here never fails a good restore).
+    if (this.idBase !== undefined) await ensureIdRange(this.db, this.idBase).catch(() => undefined);
+  }
+
+  /**
+   * Is the data inside this backup the same as the live data? Opened read-only with the backup's own password (so a wrong
+   * password throws before anything moves), then compared table by table inside SQLite: equal row counts and empty set
+   * differences both ways. The `settings` table is skipped: the phone keeps its own app lock and device keys by design.
+   * No row is ever copied into the live database here.
+   */
+  async sameContent(name: string, password: string): Promise<{ same: boolean; tables: number }> {
+    const bytes = await readBackupFile(name);
+    const { header } = readBackupHeaderAny(bytes);
+    let dbBytes: Uint8Array; let keyHex: string | null;
+    if (header.v === 3) { const o = await openBackupV3(bytes, password); dbBytes = o.plainDbBytes; keyHex = null; }
+    else if (header.v === 2) { dbBytes = checkBackupV2(bytes).dbBytes; keyHex = deriveKeyHex(password, header.kdf); }
+    else {
+      const x = await extractBackupBytes(bytes, password);
+      dbBytes = x.dbBytes; keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    const tmpName = `msbak-same-${Date.now()}.db`;
+    await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) });
+    try {
+      try {
+        await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_same KEY "x'${keyHex}'"`);
+        await this.db.all('SELECT count(*) AS n FROM msbak_same.sqlite_master');
+      } catch {
+        // the engine refuses the key: same words the verify path uses, and nothing was changed
+        throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422);
+      }
+      try {
+        const tables = (await userTables(this.db, 'msbak_same')).filter((t) => t.name !== 'settings');
+        let compared = 0;
+        for (const t of tables) {
+          try {
+            const live = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM main."${q(t.name)}"`);
+            const back = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM msbak_same."${q(t.name)}"`);
+            if (Number(live?.n) !== Number(back?.n)) return { same: false, tables: compared };
+            const extra = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM (SELECT * FROM main."${q(t.name)}" EXCEPT SELECT * FROM msbak_same."${q(t.name)}")`);
+            if (Number(extra?.n) !== 0) return { same: false, tables: compared };
+            const missing = await this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM (SELECT * FROM msbak_same."${q(t.name)}" EXCEPT SELECT * FROM main."${q(t.name)}")`);
+            if (Number(missing?.n) !== 0) return { same: false, tables: compared };
+            compared++;
+          } catch { return { same: false, tables: compared }; }   // a table this build cannot line up (older schema): treat as different
+        }
+        return { same: true, tables: compared };
+      } finally { await this.db.exec('DETACH DATABASE msbak_same').catch(() => undefined); }
+    } finally { await Filesystem.deleteFile({ path: tmpName, directory: Directory.Cache }).catch(() => undefined); }
   }
 
   async create(password: string, now: Date = new Date()): Promise<BackupInfo> {
-    if (!isBackupPin(password)) throw new AppError('VALIDATION_ERROR', 'أدخل ٤ أرقام بالضبط للنسخة الجديدة', 422);
+    // The phone's own backups use a 4-digit number; the safety copy taken before a pulled computer backup uses that
+    // backup's own password, so the same password opens both. Anything shorter than 6 characters that is not 4 digits is refused.
+    if (!isBackupPin(password) && password.length < 6) throw new AppError('VALIDATION_ERROR', 'أدخل ٤ أرقام أو كلمة مرور من ٦ أحرف على الأقل للنسخة الجديدة', 422);
     const name = `backup-${now.toISOString().slice(0, 19).replace(/:/g, '-')}.msbak`;
     await this.step('BK_DIRECTORY', 'الوصول لمجلد النسخ', ensureDir);
     if ((await this.list()).some((b) => b.name === name)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);
     const kdf = await this.step('BK_RANDOM', 'تجهيز التشفير', makeV2Kdf);
-    const keyHex = await this.step('BK_KEY', 'اشتقاق مفتاح النسخة', () => deriveKeyHex(password, kdf));
-    const image = await this.exportDbKeyed(keyHex);
     const schemaVersion = (await this.db.all<{ v: number }>('SELECT COALESCE(MAX(version),0) AS v FROM main.schema_migrations').catch(() => []))[0]?.v;
-    const { bytes, header } = await this.step('BK_PACK', 'تجهيز الملف النهائي', () => packBackupV2({ encryptedDbBytes: image, password, kdf, now, ...(schemaVersion !== undefined ? { schemaVersion } : {}) }));
+    // v3 (gzip before encryption) stays OFF until the Windows app can read it: shared/backupWriter.ts. When it is on,
+    // the image is exported unencrypted, gzipped, and only then sealed, so the stored file is about a quarter of v2.
+    const writeV3 = canWriteV3();
+    const keyHex = writeV3 ? null : await this.step('BK_KEY', 'اشتقاق مفتاح النسخة', () => deriveKeyHex(password, kdf));
+    const image = await this.exportDbImage(keyHex);
+    const pack = async (): Promise<{ bytes: Uint8Array; header: BackupHeaderV2 | BackupHeaderV3 }> => writeV3
+      ? packBackupV3({ plainDbBytes: image, password, kdf, now, ...(schemaVersion !== undefined ? { schemaVersion } : {}) })
+      : packBackupV2({ encryptedDbBytes: image, password, kdf, now, ...(schemaVersion !== undefined ? { schemaVersion } : {}) });
+    const { bytes, header } = await this.step('BK_PACK', 'تجهيز الملف النهائي', pack);
     try {
       await this.step('BK_WRITE', 'حفظ ملف النسخة', () => Filesystem.writeFile({ path: `${DIR}/${name}`, directory: Directory.Data, data: b64(bytes) }));
       await this.step('BK_READBACK', 'قراءة النسخة المحفوظة', async () => {
         try {
           const stored = await readBackupFile(name);
-          const { dbBytes } = checkBackupV2(stored);
-          await this.probeOpen(dbBytes, keyHex);
+          if (writeV3) {
+            const { plainDbBytes } = await openBackupV3(stored, password);
+            await this.probeOpen(plainDbBytes, null);
+          } else {
+            const { dbBytes } = checkBackupV2(stored);
+            await this.probeOpen(dbBytes, keyHex);
+          }
         } catch { throw new Error('saved image verification failed'); }
       });
     } catch (error) {
@@ -226,6 +303,11 @@ export class AndroidBackupService {
   private async verifyNow(name: string, password: string): Promise<BackupVerification> {
     const bytes = await readBackupFile(name);
     const { header } = readBackupHeaderAny(bytes);
+    if (header.v === 3) {
+      const { plainDbBytes } = await openBackupV3(bytes, password);
+      const counts = await this.probeOpen(plainDbBytes, null, true);
+      return { createdAt: header.createdAt, dbBytes: header.dbBytes, counts };
+    }
     if (header.v === 2) {
       const { dbBytes } = checkBackupV2(bytes);
       const counts=await this.probeOpen(dbBytes, deriveKeyHex(password, header.kdf), true);
@@ -268,7 +350,11 @@ export class AndroidBackupService {
   private async restoreNow(name: string, password: string): Promise<{ staged: true; name: string }> {
     const bytes = await readBackupFile(name);
     const { header } = readBackupHeaderAny(bytes);
-    if (header.v === 2) {
+    if (header.v === 3) {
+      const { plainDbBytes } = await openBackupV3(bytes, password); // wrong password -> 422 before anything changes
+      await this.probeOpen(plainDbBytes, null);
+      await this.importIntoLive(plainDbBytes, null);
+    } else if (header.v === 2) {
       const { dbBytes } = checkBackupV2(bytes);
       const keyHex = deriveKeyHex(password, header.kdf);
       await this.probeOpen(dbBytes, keyHex); // wrong password -> 422 before anything changes
@@ -278,6 +364,10 @@ export class AndroidBackupService {
       const keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
       await this.importIntoLive(x.dbBytes, keyHex, true); // v1 = written by the PC: keep this phone's app lock
     }
+    // The database was replaced: it must not inherit the pairing state or device identity inside the
+    // backup (verified or not) — back to unpaired now, and the next start gives the journal a new id.
+    await resetBootstrapAfterRestore(this.db).catch(() => undefined);
+    markSyncInstanceReset();
     return { staged: true, name };
   }
 }

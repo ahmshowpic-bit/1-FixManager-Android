@@ -1,6 +1,6 @@
 import { appHaptic } from '@/lib/haptics';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { customersApi } from '@/api/customers';
 import { inventoryApi } from '@/api/inventory';
 import { repairsApi } from '@/api/repairs';
@@ -12,6 +12,11 @@ import { supKeys } from '@/modules/suppliers/hooks/useSuppliers';
 import { buildAlerts, gotWorse, TONE_RANK, type SmartAlert } from '../lib/alerts';
 import { playChime, saveSoundEnabled, soundEnabled } from '../lib/alertSound';
 import { reportAttention } from '../lib/attention';
+import {
+  alertSignature, dismissAlerts, loadNotificationState, reconcileNotificationState,
+  saveNotificationState, subscribeNotificationState, visibleAlerts,
+} from '../lib/notificationState';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const REFRESH_MS = 60_000;             // data refresh
 const DEBTORS_REFRESH_MS = 5 * 60_000;   // the debtors total scans every repair: refreshed on every write (invalidateQueries) and every 5 min, not every minute
@@ -26,23 +31,41 @@ const repairsQuery = (status: 'in_repair' | 'ready') => {
 let known: Map<string, { count: number; rank: number }> | null = null;
 
 export function useSmartAlerts() {
-  const inRepair = useQuery(repairsQuery('in_repair'));
-  const ready = useQuery(repairsQuery('ready'));
-  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: DEBTORS_REFRESH_MS });
+  const repairsLocked = useFeatureLocked('repairs');
+  const customersLocked = useFeatureLocked('customers');
+  const inventoryLocked = useFeatureLocked('inventory');
+  const shortagesLocked = useFeatureLocked('shortages');
+  const suppliersLocked = useFeatureLocked('suppliers');
+  const inRepair = useQuery({ ...repairsQuery('in_repair'), enabled: !repairsLocked });
+  const ready = useQuery({ ...repairsQuery('ready'), enabled: !repairsLocked });
+  const debtors = useQuery({ queryKey: custKeys.summary, queryFn: customersApi.summary, refetchInterval: DEBTORS_REFRESH_MS, enabled: !customersLocked });
   // stock and suppliers are extras: if they fail (or are slow) the other cards still show
-  const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false });
-  const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false });
-  const loaded = !!inRepair.data && !!ready.data && !!debtors.data;
+  const stats = useQuery({ queryKey: invKeys.stats, queryFn: inventoryApi.stats, refetchInterval: REFRESH_MS, retry: false, enabled: !inventoryLocked });
+  const suppliers = useQuery({ queryKey: supKeys.summary, queryFn: suppliersApi.summary, refetchInterval: REFRESH_MS, retry: false, enabled: !suppliersLocked });
+  const loaded = (repairsLocked || (!!inRepair.data && !!ready.data)) && (customersLocked || !!debtors.data);
 
-  const alerts: SmartAlert[] = useMemo(() => {
-    if (!inRepair.data || !ready.data || !debtors.data) return [];
+  const rawAlerts: SmartAlert[] = useMemo(() => {
+    if (!loaded) return [];
     return buildAlerts({
-      inRepair: inRepair.data.rows, ready: ready.data.rows, readyAllLoaded: ready.data.rows.length === ready.data.total,
-      debtors: { count: debtors.data.owingCount, total: debtors.data.totalRemaining },
-      ...(stats.data ? { stock: { out: stats.data.outOfStock, low: stats.data.lowStock } } : {}),
+      inRepair: inRepair.data?.rows ?? [], ready: ready.data?.rows ?? [], readyAllLoaded: !ready.data || ready.data.rows.length === ready.data.total,
+      debtors: { count: debtors.data?.owingCount ?? 0, total: debtors.data?.totalRemaining ?? 0 },
+      ...(stats.data && !shortagesLocked ? { stock: { out: stats.data.outOfStock, low: stats.data.lowStock } } : {}),
       ...(suppliers.data ? { suppliers: { count: suppliers.data.owingCount, total: suppliers.data.outstanding } } : {}),
     });
-  }, [inRepair.data, ready.data, debtors.data, stats.data, suppliers.data]);
+  }, [loaded, inRepair.data, ready.data, debtors.data, stats.data, suppliers.data, shortagesLocked]);
+
+  const notificationState = useSyncExternalStore(subscribeNotificationState, loadNotificationState, loadNotificationState);
+  useEffect(() => {
+    if (!loaded) return;
+    const next = reconcileNotificationState(rawAlerts, loadNotificationState());
+    if (next !== loadNotificationState()) saveNotificationState(next);
+  }, [loaded, rawAlerts]);
+  const alerts: SmartAlert[] = useMemo(() => visibleAlerts(rawAlerts, notificationState)
+    .map((alert) => ({ ...alert, firstSeenAt: notificationState.firstSeen[alertSignature(alert)] ?? Date.now() })),
+  [rawAlerts, notificationState]);
+  const clearAll = useCallback(() => {
+    saveNotificationState(dismissAlerts(alerts, loadNotificationState()));
+  }, [alerts]);
 
   const [sound, setSound] = useState(soundEnabled);
   const soundRef = useRef(sound); soundRef.current = sound;
@@ -68,5 +91,5 @@ export function useSmartAlerts() {
     reportAttention(needAttention, notice);
   }, [alerts, loaded]);
 
-  return { alerts, loaded, error: inRepair.isError || ready.isError || debtors.isError, sound, toggleSound };
+  return { alerts, clearAll, loaded, error: (!repairsLocked && (inRepair.isError || ready.isError)) || (!customersLocked && debtors.isError), sound, toggleSound };
 }

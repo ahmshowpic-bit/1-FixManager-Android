@@ -2,19 +2,22 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
-import { afterBackupFail, afterBackupOk, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
+import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
+import { syncApi } from '@/api/sync';
+import { backupDayOf } from '../../../shared/backupCoordination';
+import { featureEntitledNow } from '@/modules/license/lib/entitlement';
 
 /**
  * A Drive backup runs as a background job: the dialog closes at once, a small bar shows the progress, and the result
- * (success or the reason it failed) stays visible until dismissed. The encrypted file is first made on the phone and only then uploaded;
+ * Routine background work is silent; only a failure (or a manual backup's result) surfaces. The encrypted file is first made on the phone and only then uploaded;
  * the old Drive copies are removed by the native side only AFTER the new upload is verified, so an interrupted upload never costs an older backup.
  * If the app is killed while uploading, the half-sent upload is simply repeated from the start on the next open (the file on the phone is kept until then).
  */
 export type DriveJobState =
   | { phase: 'idle' }
-  | { phase: 'creating' }
-  | { phase: 'uploading'; percent: number; sent?: number; total?: number }
+  | { phase: 'creating'; auto?: boolean }
+  | { phase: 'uploading'; percent: number; sent?: number; total?: number; auto?: boolean }
   | { phase: 'error'; message: string };
 
 const PENDING_KEY = 'fm-drive-pending';
@@ -32,8 +35,10 @@ const writePending = (name: string | null) => { try { if (name) localStorage.set
 
 export interface DriveJobOptions { /** a scheduled backup (not tapped by the owner): the local copy is removed after a good upload and the failure notice shows once a day */ auto?: boolean }
 
-/** After a verified upload: keep the newest 2 phone copies (older android copies on Drive are removed one by one; PC copies are never touched). */
+/** After a verified upload: keep only this copy (older android copies on Drive are removed one by one; PC copies are never touched). */
 async function applyRetention(keepName: string): Promise<void> {
+  // While the first transfer is pending, retention must not push older real copies out for a seed one.
+  if (await bootstrapPending().catch(() => false)) return;
   try {
     const files = (await DriveBackup.list()).files;
     const keep = files.find((f) => f.localName === keepName);
@@ -42,16 +47,17 @@ async function applyRetention(keepName: string): Promise<void> {
 }
 
 async function upload(name: string, startedAt: number, onDone: () => void, opts: DriveJobOptions): Promise<void> {
-  set({ phase: 'uploading', percent: 0 });
+  set({ phase: 'uploading', percent: 0, auto: !!opts.auto });
   writePending(name);
   const gate = failNoticeAllowed(loadAuto(), Date.now(), !!opts.auto);
-  const sub = await DriveBackup.addListener('progress', (p) => { if (p.name === name) set({ phase: 'uploading', percent: Math.max(0, Math.min(100, Math.round(p.percent))), sent: p.sent, total: p.total }); }).catch(() => null);
+  const sub = await DriveBackup.addListener('progress', (p) => { if (p.name === name) set({ phase: 'uploading', percent: Math.max(0, Math.min(100, Math.round(p.percent))), sent: p.sent, total: p.total, auto: !!opts.auto }); }).catch(() => null);
   try {
     await DriveBackup.backup({ name, notifyFail: gate.allowed });
     writePending(null);
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
-    set({ phase: 'idle' });                               // the dark toast is the one success notice (no banner)
-    toast.success('تم رفع النسخة إلى Google Drive');
+    await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
+    set({ phase: 'idle' });                               // background success is silent; manual backup reports back
+    if (!opts.auto) toast.success('تم حفظ النسخة الاحتياطية في Google Drive.');
     await applyRetention(name);
     if (opts.auto) await settingsApi.remove(name).catch(() => undefined);   // the Drive copy is the backup
     onDone();
@@ -66,10 +72,11 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
 
 /** Makes the encrypted copy on the phone, then uploads it. Returns at once; never throws. A short foreground service keeps Android from freezing the app meanwhile. */
 export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJobOptions = {}): boolean {
-  if (driveJobBusy()) { if (!opts.auto) toast('نسخة قيد الرفع بالفعل'); return false; }
-  set({ phase: 'creating' });
+  if (driveJobBusy()) { if (!opts.auto) toast('يوجد رفع نسخة احتياطية جارٍ بالفعل.'); return false; }
+  set({ phase: 'creating', auto: !!opts.auto });
   void (async () => {
     const startedAt = Date.now();
+    if (!(await featureEntitledNow('backup'))) { set({ phase: 'idle' }); return; }
     await DriveBackup.keepAlive?.().catch(() => undefined);
     try {
       await DriveBackup.ensureNotifications?.().catch(() => undefined);   // system notification for progress/result when the app is closed
@@ -91,6 +98,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
 /** On app open: first check Drive. If the cut-off upload actually landed (native side finished while the app was gone) it is finished here: success toast, retention, notification cleared.
  *  Only when the file is not on Drive is it uploaded again from the copy kept on the phone (once per interruption). A stale progress notification is always cleared. */
 export async function resumeDriveBackup(onDone: () => void): Promise<void> {
+  if (!(await featureEntitledNow('backup'))) return;
   const name = readPending();
   if (!name || driveJobBusy()) { if (!driveJobBusy()) await DriveBackup.clearNotification?.().catch(() => undefined); return; }
   // the pending marker stays until the upload really ends (upload() clears it), so a second interruption still resumes
@@ -101,13 +109,12 @@ export async function resumeDriveBackup(onDone: () => void): Promise<void> {
     writePending(null);
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
-    set({ phase: 'idle' });
-    toast.success('تم رفع النسخة إلى Google Drive');
+    await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
+    set({ phase: 'idle' }); // resumed background backup finishes silently
     await applyRetention(name);
     onDone();
     return;
   }
   await DriveBackup.clearNotification?.().catch(() => undefined);
-  toast('نكمل رفع النسخة اللي اتقطعت');
-  await upload(name, Date.now(), onDone, {});
+  await upload(name, Date.now(), onDone, { auto: true });
 }

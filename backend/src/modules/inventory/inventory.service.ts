@@ -76,7 +76,9 @@ export class InventoryService {
       if (!it) throw NOT_FOUND();
       const diff = a.newQuantity - it.quantity;
       if (diff === 0) throw new AppError('VALIDATION_ERROR', 'الكمية الجديدة مساوية للكمية الحالية', 422);
-      await this.stock.append({ itemId: id, changeQty: diff, reason: 'adjustment', priceAtTime: it.purchasePrice, refType: null, refId: null, note: a.note ?? null });
+      // the row carries what he counted and what the book said when he counted it (migration 044): a count is absolute and
+      // only means anything against that book, so the other device can tell whether it still holds
+      await this.stock.append({ itemId: id, changeQty: diff, reason: 'adjustment', priceAtTime: it.purchasePrice, refType: null, refId: null, note: a.note ?? null, countedQty: a.newQuantity, bookQty: it.quantity });
     });
     return await this.getItem(id);
   }

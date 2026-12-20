@@ -11,6 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../app';
 import { buildContainer } from '../container';
+import { ensureIdRange, idBaseFromDevice } from '../core/database/idRange';
+import { SAFETY_COPY_DIR, safetyCopiesToPrune, takeSafetyCopySync } from '../core/database/safetyCopy';
 import { openDatabase } from '../core/database/connection';
 import { NodeADb } from '../core/database/adb-node';
 import { migrate } from '../core/database/migrator';
@@ -30,8 +32,21 @@ if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, crypto.randomBytes(32).to
 const key = Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'hex');
 
 const database = openDatabase({ path: path.join(dataDir, 'shop.db'), key });
-migrate({ db: database.db, dir: path.join(here, '../migrations'), capabilities: database.capabilities });
+migrate({
+  db: database.db, dir: path.join(here, '../migrations'), capabilities: database.capabilities,
+  // Same rule as the shipped apps: one encrypted copy of the database before a migration touches real data.
+  beforeMigrate: (pending) => {
+    const from = (database.db.prepare('SELECT COALESCE(MAX(version),0) AS v FROM schema_migrations').get() as { v: number }).v;
+    const dir = path.join(dataDir, SAFETY_COPY_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+    takeSafetyCopySync(database.db, { dir, from, to: Math.max(...pending.map((m) => m.version)) });
+    const names = fs.readdirSync(dir);
+    for (const name of safetyCopiesToPrune(names)) fs.rmSync(path.join(dir, name), { force: true });
+  },
+});
 const adb = new NodeADb(database.db);
+// Pin this install's row-id block (the real desktop bootstrap does the same with its own device id).
+await ensureIdRange(adb, await idBaseFromDevice(process.env.DEV_DEVICE_ID ?? 'dev-desktop'));
 const c = buildContainer({ db: adb, androidShopName: process.env.ANDROID_SHOP_NAME === 'true', capabilities: database.capabilities, backup: { dbPath: path.join(dataDir, 'shop.db'), dir: path.join(dataDir, 'backups'), key } });
 
 if ((database.db.prepare('SELECT COUNT(*) n FROM items').get() as { n: number }).n === 0 && seed !== 'none') {

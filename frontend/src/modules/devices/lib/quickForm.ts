@@ -1,6 +1,6 @@
 import type { ItemSearchResult } from '@shared/types/inventory';
 import type { QuickRepairInput } from '@shared/types/repairs';
-import type { Piastres } from '@/lib/money';
+import { formatEgp, type Piastres } from '@/lib/money';
 import { modelFromPart, problemFromPart } from './repairForm';
 
 /** The customer a «طياري» is booked on when the owner gives no name (must match the server's default). */
@@ -69,6 +69,22 @@ export function quickTotals(f: QuickFormState): QuickTotals {
   };
 }
 
+
+/** One id per quick form; retries reuse it so the job registers exactly once. */
+export function newQuickRequestId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `quick-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** Banner lines for the payment summary: paid and remaining are always labelled separately,
+ *  so a fully-paid job never reads as «مدفوع بالكامل 0». */
+export function quickPaymentSummary(t: Pick<QuickTotals, 'paid' | 'remaining'>): { status: string; paidText: string; remainingText: string } {
+  return {
+    status: t.remaining > 0 ? 'المتبقي على العميل (آجل)' : 'مدفوع بالكامل',
+    paidText: `المدفوع ${formatEgp(t.paid)}`,
+    remainingText: `المتبقي ${formatEgp(t.remaining)}`,
+  };
+}
+
 export const phoneDigits = (s: string): string => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
 export const MIN_PHONE_DIGITS = 7;
 
@@ -82,22 +98,22 @@ export const needsCustomer = (f: QuickFormState): boolean => paidChosen(f) && qu
 export function validateQuick(f: QuickFormState): Record<string, string> {
   const e: Record<string, string> = {};
   const t = quickTotals(f);
-  if (!f.price || f.price <= 0) e.price = 'اكتب السعر';
+  if (!f.price || f.price <= 0) e.price = 'أدخل السعر.';
   if (f.part && (!Number.isInteger(f.quantity) || f.quantity < 1)) e.quantity = 'الكمية 1 على الأقل';
   else if (f.part && f.quantity > f.part.quantity) e.quantity = `المتاح ${f.part.quantity} فقط`;
   if (t.extraDiscount > t.price) e.discount = 'الخصم أكبر من السعر';
   else if (t.paid > t.total) e.paidNow = 'المدفوع أكبر من السعر بعد الخصم';
-  if (!paidChosen(f)) e.paidNow = 'اختر: دفع كامل، أو لسه ما دفعش، أو اكتب المبلغ المدفوع';
+  if (!paidChosen(f)) e.paidNow = 'اختر الدفع الكامل أو عدم الدفع بعد أو أدخل المبلغ المدفوع.';
   if (paidChosen(f) && t.remaining > 0) {
     const name = f.customerName.trim();
     if (!name || name === QUICK_CUSTOMER_NAME) e.customerName = 'اسم العميل مطلوب لأن عليه متبقي';
-    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم التليفون مطلوب لأن عليه متبقي';
+    if (phoneDigits(f.customerPhone).length < MIN_PHONE_DIGITS) e.customerPhone = 'رقم الهاتف مطلوب لأن عليه مبلغًا متبقيًا.';
   }
   return e;
 }
 
 /** `matchedCustomerId` = the phone belongs to a customer we already know: link to him instead of creating another. */
-export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | null): QuickRepairInput {
+export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | null, clientRequestId?: string): QuickRepairInput {
   const t = quickTotals(f);
   const name = f.customerName.trim(), phone = f.customerPhone.trim() ? phoneDigits(f.customerPhone) || f.customerPhone.trim() : '';
   const customer: QuickRepairInput['customer'] = matchedCustomerId !== null ? { id: matchedCustomerId }
@@ -109,5 +125,6 @@ export function toQuickPayload(f: QuickFormState, matchedCustomerId: number | nu
     deviceModel: f.deviceModel.trim() || null,
     work: f.work.trim() || null,
     price: t.price, discount: t.extraDiscount, paidNow: t.paid,
+    ...(clientRequestId ? { clientRequestId } : {}),
   };
 }

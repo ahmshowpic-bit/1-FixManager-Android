@@ -35,6 +35,13 @@ function boot(dataDir: string, fts5Trigram: boolean) {
   const adb = new NodeADb(database.db);
   const capabilities = { ...database.capabilities, fts5Trigram };
   const c = buildContainer({ db: adb, capabilities });
+  // This proof dispatches through MiniRouter, so the container must have been built with the mini router factory.
+  // Run it through `npm test` (scripts-android/test.mjs swaps routerFactory.mini.ts in); with Express routers every
+  // path answers 404 and the proof blames the API instead of its runner.
+  if (!(c.routers['/settings'] instanceof MiniRouter)) {
+    console.error('FAIL run this through npm test — the container built Express routers, so every path 404s');
+    process.exit(1);
+  }
   const api = new MiniRouter();
   api.use(sessionTokenGuard(token) as never);
   for (const [prefix, router] of Object.entries(c.routers)) api.use(prefix, router as never);
@@ -84,7 +91,7 @@ const api = (app: MiniRouter, method: string, p: string, body?: unknown) => disp
   const { api: apiRouter } = boot(path.join(os.tmpdir(), 'bridge-smoke-license'), true);
   const storage: AsyncLicenseStorage = {
     readLicense: async () => null, writeLicense: async () => {},
-    readLastSeen: async () => null, writeLastSeen: async () => {},
+    readMarkers: async () => ({ legacy: null, a: null, b: null }), writeMarkers: async () => {},
   };
   const service = await AsyncLicenseService.open({ deviceId: await makeDeviceIdAsync('bridge-smoke-device'), storage, pub: LICENSE_PUBLIC_KEY });
   const guarded = new MiniRouter();

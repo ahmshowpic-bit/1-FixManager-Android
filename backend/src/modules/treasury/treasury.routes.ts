@@ -35,6 +35,10 @@ export function createTreasuryRouter(svc: TreasuryService): AppRouter {
   };
 
   r.get('/summary', h(async (_req, res) => ok(res, await svc.summary())));
+  r.get('/profits/earned', validate(T.profitEarned), h(async (_req, res) => {
+    const { query } = valid<typeof T.profitEarned>(res);
+    ok(res, { earned: await svc.profitEarned(query.from, query.to) });
+  }));
   r.put('/shop-capital', validate(T.shopCapital), h(async (_req, res) => ok(res, await svc.setShopCapital(valid<typeof T.shopCapital>(res).body))));
   r.get('/capital/transactions', validate(T.capitalList), h(page('capital')));
   r.post('/capital/deposit', validate(T.money), h(money((b) => svc.deposit(b))));

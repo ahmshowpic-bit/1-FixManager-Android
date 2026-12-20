@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeystoreAlias = System.getenv('ANDROID_KEYSTORE_ALIAS')
+def releaseKeystoreType = System.getenv('ANDROID_KEYSTORE_TYPE')
+
 android {
     namespace = "com.shop.maintenance"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +12,8 @@ android {
         applicationId "com.shop.maintenance"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 71
-        versionName "1.0.63-launch-R57"
+        versionCode 127
+        versionName "1.0.119-sync2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +21,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            storeFile releaseKeystorePath ? file(releaseKeystorePath) : null
+            storeType releaseKeystoreType
+            storePassword releaseKeystorePassword
+            keyAlias releaseKeystoreAlias
+            // The signing material has one saved password, used for both the keystore and its key.
+            keyPassword releaseKeystorePassword
+        }
+    }
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -32,7 +48,10 @@ repositories {
 
 dependencies {
     implementation 'androidx.biometric:biometric:1.1.0'
-    implementation 'com.google.android.gms:play-services-auth:22.0.0'
+    // 21.6.0, NOT 22.0.0: the 22 line dropped the Google Sign-In classes (com.google.android.gms.auth.api.signin.*) that the
+    // one-consent sign-in needs — I checked the published artifacts: play-services-auth-22.0.0.aar contains no GoogleSignIn at
+    // all, play-services-auth-21.6.0.aar does, and it still carries Identity, which the Drive token path uses.
+    implementation 'com.google.android.gms:play-services-auth:21.6.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

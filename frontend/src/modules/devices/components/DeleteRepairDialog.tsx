@@ -47,14 +47,14 @@ export function DeleteRepairDialog({ details, open, onOpenChange, onDeleted }: {
           <input type="checkbox" className="mt-1 size-4 accent-primary" checked={restoreStock} disabled={!hasParts} onChange={(e) => setRestoreStock(e.target.checked)} />
           <span>
             <strong className="block">إرجاع القطع إلى المخزون</strong>
-            <span className="text-muted">{hasParts ? items.map((i) => `${itemLabel(i.itemName, i.itemBrand)} × ${i.quantity}`).join('، ') : 'مفيش قطع على العملية دي'}</span>
+            <span className="text-muted">{hasParts ? items.map((i) => `${itemLabel(i.itemName, i.itemBrand)} × ${i.quantity}`).join('، ') : 'لا توجد قطع مسجلة على هذه العملية.'}</span>
           </span>
         </label>
         <label className={cn(row, !hasMoney && off)}>
           <input type="checkbox" className="mt-1 size-4 accent-primary" checked={reverseMoney} disabled={!hasMoney} onChange={(e) => setReverseMoney(e.target.checked)} />
           <span>
             <strong className="block">عكس الأموال المحصّلة</strong>
-            <span className="text-muted">{hasMoney ? `سيُخصم ${formatEgp(ledger.capital)} من رأس المال و${formatEgp(ledger.profit)} من الأرباح` : 'مفيش فلوس اتحصّلت على العملية دي، فمفيش حاجة تتعكس'}</span>
+            <span className="text-muted">{hasMoney ? `سيُخصم ${formatEgp(ledger.capital)} من رأس المال و${formatEgp(ledger.profit)} من الأرباح` : 'لم يُحصّل أي مبلغ على هذه العملية، لذلك لن يُعكس شيء.'}</span>
           </span>
         </label>
         {warning && <p className="rounded-lg bg-warning-soft p-3 text-warning">{warning}</p>}

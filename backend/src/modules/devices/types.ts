@@ -5,7 +5,7 @@ import type { ApiWarning, RepairItem } from '../../../../shared/types/repairs';
 // API contract types live in shared/types/repairs.ts (also used by the frontend); re-exported here for the module.
 export type {
   Repair, RepairWithFinancials, RepairItem, RepairPayment, RepairStatusHistoryRow, RepairStats, CustomerBrief,
-  RepairListRow, RepairItemLine, RepairDetails, RepairSummary, RemoveRepairResult,
+  RepairListRow, RepairItemLine, RepairDetails, RepairSummary, RemoveRepairResult, MergeDuplicateResult,
 } from '../../../../shared/types/repairs';
 export type { ApiWarning as Warning } from '../../../../shared/types/repairs';
 export interface Result<T> { data: T; warnings: ApiWarning[] }
@@ -20,7 +20,8 @@ export interface RepairListParams {
   /** Extra customers whose repairs match the free-text query (resolved by the parties service; devices never joins customers). */
   customerIds?: number[];
   /** When the query is just a number ("25", "dv25", "٢٥"): the device code it means ("DV-0025"). That row is listed first. */
-  exactCode?: string;
+  /** The device number a typed text stands for ("25", "mb25"): that repair is listed first. */
+  codeNumber?: number;
   q?: string; owingOnly?: boolean; quickOnly?: boolean; receivedFrom?: string; receivedTo?: string; limit?: number; offset?: number;
 }
 

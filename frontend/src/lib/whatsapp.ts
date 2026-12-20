@@ -1,6 +1,7 @@
 import { AppLauncher } from '@capacitor/app-launcher';
 import { formatEgp, type Piastres } from './money';
 import { isAndroidApp } from './isAndroid';
+import { requireFeature } from '@/modules/license/lib/entitlement';
 
 /**
  * WhatsApp "click to chat" links. Nothing is ever sent by the program: the link opens WhatsApp on the customer's own
@@ -26,13 +27,13 @@ export interface ReadyMessageInput { name: string; device: string | null; total:
 export function readyMessage(i: ReadyMessageInput): string {
   const device = i.device?.trim();
   const lines = [
-    `السلام عليكم ${i.name} 👋`,
-    `جهازك${device ? ` ${device}` : ''} جاهز للاستلام ✅`,
+    `السلام عليكم ${i.name}،`,
+    `جهازك${device ? ` ${device}` : ''} جاهز للاستلام.`,
   ];
-  if (i.remaining > 0) lines.push(`المطلوب: ${formatEgp(i.remaining)}`);
-  else if (i.total > 0) lines.push('الحساب مسدّد بالكامل');
+  if (i.remaining > 0) lines.push(`المبلغ المطلوب: ${formatEgp(i.remaining)}.`);
+  else if (i.total > 0) lines.push('الحساب مسدد بالكامل.');
   if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
-  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
+  lines.push(`شكرًا لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}.`);
   return lines.join('\n');
 }
 
@@ -42,11 +43,11 @@ export interface DebtMessageInput { name: string; device: string | null; remaini
 export function debtMessage(i: DebtMessageInput): string {
   const device = i.device?.trim();
   const lines = [
-    `السلام عليكم ${i.name} 👋`,
-    `بنفكّرك بالمتبقي${device ? ` على ${device}` : ''}: ${formatEgp(i.remaining)}`,
+    `السلام عليكم ${i.name}،`,
+    `نذكّرك بالمبلغ المتبقي${device ? ` على ${device}` : ''}: ${formatEgp(i.remaining)}.`,
   ];
   if (i.shopPhone.trim()) lines.push(`للاستفسار: ${i.shopPhone.trim()}`);
-  lines.push(`شكراً لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}`);
+  lines.push(`شكرًا لثقتك${i.shopName.trim() ? ` — ${i.shopName.trim()}` : ''}.`);
   return lines.join('\n');
 }
 
@@ -76,6 +77,7 @@ declare global {
  * installed, else WhatsApp Web; outside it (dev in a browser) a WhatsApp Web tab opens. Resolves with the route used.
  */
 export async function sendWhatsApp(phone: string | null | undefined, text: string): Promise<'app' | 'web'> {
+  await requireFeature('whatsapp'); // signed entitlement; support/activation chat is a separate path, never gated
   const number = waNumber(phone);
   if (!number) throw new Error('رقم هاتف غير صالح');
   if (window.shopShell) return window.shopShell.openWhatsApp(number, text);

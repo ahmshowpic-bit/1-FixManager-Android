@@ -24,6 +24,11 @@ export const afterWeekly = (s: NudgeState, now: number): NudgeState => ({ ...s, 
 export const autoBackupDue = (s: NudgeState, now: number, lastBackupAt: number | null): boolean =>
   s.autoOn && (lastBackupAt === null || now - lastBackupAt >= 7 * DAY) && now - s.lastAutoTry >= 6 * 3_600_000;
 
+/** Daily Drive backup is on by default once Drive is linked — linking is the consent, no separate switch.
+ *  It only waits for its day, for a change, and for the first transfer from the computer to verify. */
+export const shouldRunDailyDriveBackup = (a: { connected: boolean; due: boolean; bootstrapPending: boolean }): boolean =>
+  a.connected && a.due && !a.bootstrapPending;
+
 const KEY = 'fm.driveNudge.v1';
 export function loadNudge(): NudgeState {
   try { const j = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<NudgeState> | null; return { ...initialNudge(), ...(j ?? {}) }; } catch { return initialNudge(); }

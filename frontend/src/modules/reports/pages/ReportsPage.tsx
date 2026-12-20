@@ -1,4 +1,6 @@
 import { PERSONAL_ANDROID } from '@/lib/personalEdition';
+import { ErrorState } from '@/components/ErrorState';
+import { customerError } from '@/lib/customerMessage';
 import { itemLabel } from '@/lib/itemName';
 import { PERIOD_LABEL, type PeriodKind, PERIOD_KINDS } from '@shared/types/reports';
 import { Download, FileText, MessageCircle, Printer } from 'lucide-react';
@@ -20,6 +22,7 @@ import { useReport } from '../hooks/useReport';
 import { buildReportCsv, downloadCsv } from '../lib/reportCsv';
 import { saveReportPdf } from '../lib/reportPdf';
 import { isAndroidApp } from '@/lib/isAndroid';
+import { FeatureLockedBanner, LockedFeature, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -51,7 +54,10 @@ export function ReportsPage() {
   const to = isDay(params.get('to')) ? params.get('to') : null;
   const set = (changes: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(changes)) (v ? n.set(k, v) : n.delete(k)); return n; }, { replace: true });
 
-  const q = useReport(period, from, to);
+  const reportsLocked = useFeatureLocked('reports');
+  const exportLocked = useFeatureLocked('export');
+  const whatsappLocked = useFeatureLocked('whatsapp');
+  const q = useReport(period, from, to, !reportsLocked);
   const s = q.data;
   const customIncomplete = period === 'custom' && (!from || !to || to < from);
   const settings = useSettings();
@@ -63,12 +69,12 @@ export function ReportsPage() {
     setExporting(true);
     try {
       const saved = await saveReportPdf(s, shop);
-      if (saved) toast.success(`اتحفظ التقرير: ${saved}`, { duration: 8000 });else if(isAndroidApp())toast('تم إلغاء الحفظ؛ لم يُحفظ ملف خارجي');
-    } catch (e) { toast.error(e instanceof Error ? e.message : 'تعذّر إنشاء ملف PDF'); }
+      if (saved) toast.success(`تم حفظ التقرير: ${saved}`, { duration: 8000 });else if(isAndroidApp())toast('تم إلغاء الحفظ. لم يُحفظ أي ملف خارجي.');
+    } catch (e) { toast.error(customerError(e, 'تعذّر إنشاء ملف PDF')); }
     finally { setExporting(false); }
   };
 
-  const view: View = params.get('view') === 'forecast' ? 'forecast' : 'report';
+  const view: View = !reportsLocked && params.get('view') === 'forecast' ? 'forecast' : 'report';
   const setView = (v: View) => set({ view: v === 'forecast' ? 'forecast' : null });
   if (view === 'forecast') {
     return (
@@ -81,17 +87,19 @@ export function ReportsPage() {
   }
 
   return (
+    <LockedFeature locked={reportsLocked}>
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">التقارير</h1>
         <div className="flex flex-wrap gap-2 print:hidden">
-          <Button disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : isAndroidApp()?'حفظ PDF في الملفات':'تصدير PDF'}</Button>
-          <Button variant="outline" disabled={!s || q.isFetching || customIncomplete} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
-          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>)}
-          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exporting || q.isFetching || customIncomplete} onClick={() => { if (isAndroidApp()) { void exportPdf(); } else window.print(); }}><Printer size={16} />طباعة</Button>)}
+          <Button disabled={!s || exporting || q.isFetching || customIncomplete || exportLocked} onClick={() => void exportPdf()}><FileText size={16} />{exporting ? 'جارٍ التجهيز…' : isAndroidApp()?'حفظ PDF في الملفات':'تصدير PDF'}</Button>
+          <Button variant="outline" disabled={!s || q.isFetching || customIncomplete || whatsappLocked || exportLocked} onClick={() => setSending(true)}><MessageCircle size={16} />إرسال واتساب</Button>
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exportLocked} onClick={() => s && downloadCsv(`تقرير-${PERIOD_LABEL[s.period.kind]}.csv`, buildReportCsv(s))}><Download size={16} />تصدير Excel</Button>)}
+          {!PERSONAL_ANDROID && (<Button variant="outline" disabled={!s || exporting || q.isFetching || customIncomplete || exportLocked} onClick={() => { if (isAndroidApp()) { void exportPdf(); } else window.print(); }}><Printer size={16} />طباعة</Button>)}
         </div>
       </div>
 
+      {(exportLocked || whatsappLocked) && <div className="flex justify-center"><FeatureLockedBanner /></div>}
       {PERSONAL_ANDROID&&!shop.name.trim()&&<p role="alert" className="rounded-lg bg-warning-soft p-3 text-sm text-warning">اكتب اسم محلك في <Link to="/settings" className="underline">الإعدادات</Link> أولًا ليظهر على التقرير</p>}
       <div className="print:hidden"><ViewSwitch view={view} onChange={setView} /></div>
 
@@ -106,26 +114,26 @@ export function ReportsPage() {
         )}
       </Card>
 
-      {q.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل التقرير: {q.error.message}</p>
+      {q.isError ? <ErrorState title="تعذّر تحميل التقرير." error={q.error} onRetry={() => void q.refetch()} />
         : !s ? <p className="p-10 text-center text-muted">{customIncomplete ? 'اختر الفترة لعرض التقرير' : 'جارٍ التحميل…'}</p>
         : (
           <>
             <p className="hidden text-sm text-muted print:block">{PERIOD_LABEL[s.period.kind]}</p>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="اتفتحت في الفترة دي" />
-              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="اتسلّمت للعملاء في الفترة دي" />
-              <Stat title="قيمة الفواتير" value={formatEgp(s.repairs.sales)} hint="إجمالي فواتير العمليات المستلمة في الفترة" />
-              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لسه ما اتحصّلتش" tone="text-success" />
-              <Stat title="اتحصّل فعلاً" value={formatEgp(s.repairs.collected)} hint="كل الفلوس اللي دخلت في الفترة، حتى من عمليات قديمة" />
-              <Stat title="الربح اللي دخل الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="اللي زاد عن تكلفة القطع من الفلوس المحصّلة فعلاً" tone="text-success" />
+              <Stat title="عمليات مستلمة" value={String(s.repairs.received)} hint="فُتحت في هذه الفترة." />
+              <Stat title="عمليات مسلّمة" value={String(s.repairs.delivered)} hint="سُلّمت إلى العملاء في هذه الفترة." />
+              <Stat title="قيمة الفواتير" value={formatEgp(s.repairs.sales)} hint="إجمالي فواتير العمليات المستلمة في الفترة." />
+              <Stat title="الربح المتوقع من الفواتير" value={formatEgp(s.repairs.operationProfit)} hint="الفاتورة ناقص تكلفة القطع، حتى لو لم تُحصّل بعد." tone="text-success" />
+              <Stat title="المحصّل فعليًا" value={formatEgp(s.repairs.collected)} hint="كل المبالغ التي دخلت في الفترة، حتى من عمليات قديمة." />
+              <Stat title="الربح المحقق في الأرباح" value={formatEgp(s.treasury.profit.earned)} hint="ما زاد على تكلفة القطع من المبالغ المحصّلة فعليًا." tone="text-success" />
             </div>
             <details className="rounded-xl border border-border bg-card px-4 py-3 text-sm print:hidden">
               <summary className="cursor-pointer font-bold text-primary">ليه «الربح المتوقع» غير «الربح اللي دخل الأرباح»؟</summary>
               <div className="mt-2 space-y-2 leading-relaxed text-muted">
-                <p><b className="text-foreground">الربح المتوقع</b> بيتحسب على الفاتورة كلها أول ما العملية تتفتح: سعر الفاتورة ناقص تكلفة القطع.</p>
-                <p><b className="text-foreground">الربح اللي دخل الأرباح</b> بيدخل بس لما العميل يدفع. أول فلوس بتتدفع بترجّع تمن القطعة، وبعدها كل جنيه ربح.</p>
+                <p><b className="text-foreground">الربح المتوقع</b> يُحسب على الفاتورة كاملة فور فتح العملية: سعر الفاتورة ناقص تكلفة القطع.</p>
+                <p><b className="text-foreground">الربح المحقق</b> يدخل عند دفع العميل فقط. أول مبلغ مدفوع يسترد تكلفة القطعة، وبعدها كل جنيه ربح.</p>
                 <p>مثال: فاتورة 500 والقطعة بـ 200. الربح المتوقع 300. لو العميل دفع 150 بس، الربح اللي دخل صفر، ولو دفع 350 يبقى الربح 150، ولو دفع الـ 500 كلهم يبقى الربح 300.</p>
-                <p>عشان كده الرقمين بيختلفوا لو في فواتير لسه ما اتحصّلتش، أو لو اتحصّلت فلوس من عمليات قديمة في الفترة دي.</p>
+                <p>لذلك يختلف الرقمان عند وجود فواتير لم تُحصّل بعد، أو عند تحصيل مبالغ من عمليات قديمة في هذه الفترة.</p>
               </div>
             </details>
 
@@ -182,5 +190,6 @@ export function ReportsPage() {
         )}
       {s && <SendReportDialog open={sending} onOpenChange={setSending} report={s} shop={shop} />}
     </div>
+    </LockedFeature>
   );
 }

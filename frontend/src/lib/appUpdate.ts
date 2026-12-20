@@ -37,7 +37,7 @@ export function parseManifest(text: string): UpdateManifest | null {
     if (!(url.startsWith(SITE_BASE) || url.startsWith(RELEASES_BASE)) || !url.endsWith('.apk') || url.includes('..') || url.includes('?')) return null;
     if (!/^[0-9a-f]{64}$/.test(sha)) return null;
     const size = Number(j.sizeBytes);
-    const notes = Array.isArray(j.notes) ? j.notes.filter((n): n is string => typeof n === 'string' && n.trim() !== '').slice(0, 8) : [];
+    const notes = Array.isArray(j.notes) ? j.notes.filter((n): n is string => typeof n === 'string' && /[\u0600-\u06FF]/.test(n) && !/sync2|trial|debug|bootstrap|firestore|firebase|queue|listener|supervisor|reconcile|protocol|versionCode|تجريبي|داخلي|طابور|مستمع|بروتوكول/i.test(n)).slice(0, 5) : [];
     return { versionCode: vc, versionName: typeof j.versionName === 'string' ? j.versionName.slice(0, 40) : '', apkUrl: url, sha256: sha, sizeBytes: Number.isFinite(size) && size > 0 ? size : 0, notes };
   } catch { return null; }
 }

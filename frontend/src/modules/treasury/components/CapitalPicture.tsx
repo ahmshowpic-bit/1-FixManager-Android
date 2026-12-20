@@ -36,12 +36,12 @@ export function CapitalPicture({ ov, target, onSet, onDeposit, onWithdraw }: {
       <div className="flex items-center gap-2.5">
         <span className="flex size-9 items-center justify-center rounded-xl bg-info-soft text-info" aria-hidden="true"><Landmark size={18} /></span>
         <span className="text-sm font-bold text-muted">رأس المال</span>
-        <InfoTip label="ما هو رأس المال؟">رأس المال رقم ثابت أنت اللي بتحدده، ومش بيتغير من البيع والشراء. المقارنة بتكون مع اللي موجود فعلاً: الدرج + تمن شراء البضاعة. لو الموجود أقل يظهر عجز، وتحله بإيداع أو بتخفيض رأس المال.</InfoTip>
+        <InfoTip label="ما هو رأس المال؟">رأس المال مبلغ ثابت تحدده أنت، ولا يتغير بالبيع والشراء. تتم المقارنة مع الموجود فعليًا: الدرج + تكلفة شراء البضاعة. إذا كان الموجود أقل ظهر عجز، ويمكن معالجته بإيداعو بتخفيض رأس المال.</InfoTip>
         <Button variant="ghost" size="sm" className="ms-auto" onClick={onSet}><Pencil size={14} />{target === null ? 'تحديد' : 'تعديل'}</Button>
       </div>
 
       <div className="my-2 text-4xl font-extrabold text-primary">{target === null ? (ov ? formatEgp(ov.total) : '—') : formatEgp(target)}</div>
-      {target === null && <p className="-mt-1 mb-1 text-xs font-semibold text-warning">لسه ما حددتش رأس المال: دلوقتي بيظهر مجموع الموجود</p>}
+      {target === null && <p className="-mt-1 mb-1 text-xs font-semibold text-warning">لم تحدد رأس المال بعد؛ يظهر الآن مجموع الموجود.</p>}
 
       <div className="flex h-3 overflow-hidden rounded-full bg-background" role="img" aria-label={`نقدي ${formatEgp(cash)}، بضاعة ${formatEgp(goods)}${shortAmount ? `، عجز ${formatEgp(shortAmount)}` : ''}`}>
         <div className="h-full bg-primary transition-[width]" style={{ width: w(cash) }} />

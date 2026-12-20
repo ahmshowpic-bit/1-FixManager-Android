@@ -3,19 +3,24 @@ import type { AsyncTxManager } from '../../core/database/adb';
 import { nowIso } from '../../core/utils/dates';
 import { formatEgp, type Piastres } from '../../core/utils/money';
 import type { RepairStatus } from '../../../../shared/types/enums';
+import { deviceCodeCandidates, deviceCodeNumber, displayDeviceCode, formatDeviceCode, latinDigits, LEGACY_PREFIX, type DeviceCodePrefix } from '../../../../shared/deviceCode';
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
 import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
-  RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
+  MergeDuplicateResult, RemoveRepairResult, RepairDetails, RepairItem, RepairItemLine, RepairListParams, RepairListRow, RepairSummary, Result, Warning,
 } from './types';
 import type {
-  RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
+  QuickRequestRepository, RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
 } from './devices.repository';
+import type { DuplicateRepository } from './duplicate.repository';
 
 export interface DevicesDeps {
   tx: AsyncTxManager;
+  duplicates: DuplicateRepository;
+  /** The prefix this platform stamps on NEW repairs (MB on Android, PC on Windows). */
+  codePrefix: DeviceCodePrefix;
   repairs: RepairRepository; repairItems: RepairItemRepository;
-  payments: RepairPaymentRepository; history: RepairStatusHistoryRepository;
+  payments: RepairPaymentRepository; history: RepairStatusHistoryRepository; quickRequests: QuickRequestRepository;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
 }
 
@@ -24,21 +29,18 @@ export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 
 interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
 
-/** Arabic-Indic digits → Latin ("٢٥" → "25"), so a number typed on an Arabic keyboard finds the same rows. */
-export function latinDigits(s: string): string {
-  return s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+export { latinDigits };
+
+/** "12", "mb12", "PC-12", "١٢" → "MB-0012" (this platform's prefix), so the owner can type a short number.
+ *  Anything else is returned upper-cased unchanged. */
+export function normalizeDeviceCode(raw: string, prefix: DeviceCodePrefix = LEGACY_PREFIX): string {
+  const n = deviceCodeNumber(raw);
+  return n === null ? raw.trim().toUpperCase() : formatDeviceCode(n, prefix);
 }
 
-/** "12", "dv12", "DV-12", "١٢" → "DV-0012" (so the owner can type a short number). Anything else is returned upper-cased. */
-export function normalizeDeviceCode(raw: string): string {
-  const s = latinDigits(raw.trim().toUpperCase().replace(/\s+/g, ''));
-  const m = /^(?:DV-?)?(\d{1,9})$/.exec(s);
-  return m ? `DV-${(m[1] as string).padStart(4, '0')}` : s;
-}
-
-/** The device code a search text stands for, when the text is only a number ("25", "dv 25", "DV-0025"); otherwise undefined. */
-export function exactCodeOf(q: string): string | undefined {
-  return /^(?:DV-?)?\d{1,9}$/.test(latinDigits(q.trim().toUpperCase().replace(/\s+/g, ''))) ? normalizeDeviceCode(q) : undefined;
+/** The device number a search text stands for ("25", "mb 25", "DV-0025"); undefined when it is not a code. */
+export function codeNumberOf(q: string): number | undefined {
+  return deviceCodeNumber(q) ?? undefined;
 }
 
 /**
@@ -56,7 +58,7 @@ export class DevicesService {
   async list(p: RepairListParams): Promise<{ rows: RepairListRow[]; total: number }>{
     const q = latinDigits((p.q ?? '').trim());
     const customerIds = q ? await this.d.customers.searchIds(q, 200) : undefined;
-    const { rows, total } = await this.d.repairs.list({ ...p, q, customerIds, exactCode: exactCodeOf(q) });
+    const { rows, total } = await this.d.repairs.list({ ...p, q, customerIds, codeNumber: codeNumberOf(q) });
     const names = await this.d.customers.getMany([...new Set(rows.map((r) => r.customerId))]);
     return { rows: rows.map((r) => ({ ...r, customer: names.get(r.customerId) ?? null })), total };
   }
@@ -68,10 +70,12 @@ export class DevicesService {
   async getDetails(id: number): Promise<RepairDetails>{ return await this.loadDetails(id); }
 
   async getByCode(code: string): Promise<RepairDetails> {
-    const normalized = normalizeDeviceCode(code);
-    const r = await this.d.repairs.getByDeviceCode(normalized);
+    // storage keeps the DV-#### shape, so a lookup tries that first and still accepts MB-/PC- rows from another device
+    const candidates = deviceCodeCandidates(code, LEGACY_PREFIX);
+    const normalized = displayDeviceCode(candidates[0] ?? '', this.d.codePrefix);
+    const r = await this.d.repairs.getByDeviceCode(candidates);
     if (!r) {
-      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(normalized) ? `العملية ${normalized} اتحذفت` : `مفيش جهاز بالرقم ${normalized}`, 404);
+      throw new AppError('NOT_FOUND', await this.d.repairs.isDeletedCode(candidates) ? `العملية ${normalized} محذوفة.` : `لا يوجد جهاز بالرقم ${normalized}.`, 404);
     }
     return await this.loadDetails(r.id);
   }
@@ -116,6 +120,11 @@ export class DevicesService {
   async createQuick(input: QuickRepairBody): Promise<Result<RepairDetails>> {
     return await this.d.tx.run(async () => {
       const warnings: Warning[] = [];
+      // Retry / double-submit of the same form returns the job already registered.
+      if (input.clientRequestId) {
+        const existingId = await this.d.quickRequests.findRepairId(input.clientRequestId);
+        if (existingId) return { data: await this.loadDetails(existingId), warnings };
+      }
       if (input.discount > input.price) throw new AppError('VALIDATION_ERROR', 'الخصم أكبر من السعر', 422, { max: input.price });
       const total = input.price - input.discount;
       if (input.paidNow > total) throw new AppError('OVERPAYMENT', 'المدفوع الآن أكبر من السعر بعد الخصم', 409, { total, paidNow: input.paidNow });
@@ -126,7 +135,7 @@ export class DevicesService {
         : { name: (input.customer?.name ?? '').trim() || QUICK_CUSTOMER_NAME, phone: input.customer?.phone ?? null };
       const customer = await this.d.customers.resolve(ref);
       if (remaining > 0 && (customer.name === QUICK_CUSTOMER_NAME || !customer.phone)) {
-        throw new AppError('VALIDATION_ERROR', 'فيه متبقي على العميل: لازم اسمه ورقم تليفونه عشان تقدر تحصّل منه', 422, { remaining });
+        throw new AppError('VALIDATION_ERROR', 'يوجد مبلغ متبقٍ على العميل؛ يلزم اسمه ورقم هاتفه للتحصيل منه.', 422, { remaining });
       }
 
       const parts = input.itemId ? await this.prepareParts([{ itemId: input.itemId, quantity: input.quantity }]) : [];
@@ -147,6 +156,7 @@ export class DevicesService {
       if (remaining > 0) {
         warnings.push({ code: 'DELIVERED_WITH_BALANCE', message: `تم التسليم ويتبقى على العميل ${formatEgp(remaining)}`, amount: remaining });
       }
+      if (input.clientRequestId) await this.d.quickRequests.remember(input.clientRequestId, id);
       return { data: await this.loadDetails(id), warnings };
     });
   }
@@ -314,6 +324,87 @@ export class DevicesService {
         },
         warnings,
       };
+    });
+  }
+
+  // =========================================================== two copies of one repair
+  /**
+   * «ادمجهم»: the same repair entered on both devices becomes one.
+   *
+   * The copy he made first survives (the earlier received day, then the smaller id), because that is the one the customer
+   * was told about. Everything that belongs to the repair but only the duplicate has — parts, payments, status history —
+   * moves to the survivor, so nothing is left pointing at a row that goes. A part or a payment that is the SAME on both
+   * copies counts once: an identical amount at an identical time is one payment, not two. The surviving customer takes the
+   * phone number the duplicate's customer had. Then the duplicate is removed the same way the delete button removes one:
+   * its remaining parts go back to stock and its money is reversed, so the book keeps one of everything.
+   */
+  async mergeDuplicate(pairId: number): Promise<Result<MergeDuplicateResult>> {
+    return await this.d.tx.run(async () => {
+      const warnings: Warning[] = [];
+      const pair = await this.d.duplicates.get(pairId);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'سبق البت في هذا التكرار.', 409);
+      const a = await this.mustGet(pair.a_id);
+      const b = await this.mustGet(pair.b_id);
+      // the old copy keeps its number: DV-0009 survives, the newer duplicate (DV-0172) is removed and reversed
+      const [survivor, other] = a.repairNumber < b.repairNumber || (a.repairNumber === b.repairNumber && a.id < b.id) ? [a, b] : [b, a];
+
+      const copied = survivor.customerId && other.customerId && survivor.customerId !== other.customerId
+        ? await this.d.duplicates.copyMissingContact(survivor.customerId, other.customerId) : [];
+
+      const sParts = await this.d.repairItems.listByRepair(survivor.id);
+      const oParts = await this.d.repairItems.listByRepair(other.id);
+      const partIds: number[] = [];
+      let droppedParts = 0;
+      for (const p of oParts) {
+        if (sParts.some((s) => s.itemId === p.itemId && s.quantity === p.quantity)) droppedParts++;
+        else partIds.push(p.id);
+      }
+      const sPays = (await this.d.payments.listByRepair(survivor.id)).filter((p) => !p.deletedAt);
+      const oPays = (await this.d.payments.listByRepair(other.id)).filter((p) => !p.deletedAt);
+      const payIds: number[] = [];
+      let droppedPayments = 0;
+      for (const p of oPays) {
+        if (sPays.some((s) => s.amount === p.amount && s.paidAt === p.paidAt)) droppedPayments++;
+        else payIds.push(p.id);
+      }
+      const sHist = await this.d.history.listByRepair(survivor.id);
+      const histIds = (await this.d.history.listByRepair(other.id))
+        .filter((h) => !sHist.some((s) => s.toStatus === h.toStatus && s.changedAt === h.changedAt))
+        .map((h) => h.id);
+
+      const movedParts = await this.d.duplicates.moveParts(partIds, survivor.id);
+      const movedPayments = await this.d.duplicates.movePayments(payIds, survivor.id);
+      const movedHistory = await this.d.duplicates.copyHistory(histIds, survivor.id);
+
+      const sums = await this.d.repairItems.sumTotals(survivor.id);
+      await this.d.repairs.updateAmounts(survivor.id, { partsTotal: sums.partsTotal, laborCost: survivor.laborCost, discount: survivor.discount });
+      await this.syncLedger(survivor.id, warnings);
+
+      const removed = await this.remove(other.id, { restoreStock: true, reverseMoney: true });
+      warnings.push(...removed.warnings);
+      await this.d.duplicates.decide(pairId, 'merged');
+
+      return {
+        data: {
+          survivorId: survivor.id, survivorCode: survivor.deviceCode,
+          removedId: other.id, removedCode: other.deviceCode,
+          movedParts, movedPayments, movedHistory, droppedParts, droppedPayments, copied,
+          reversed: removed.data.reversed,
+        },
+        warnings,
+      };
+    });
+  }
+
+  /** «سيبهم»: the pair is answered and never raised again. Nothing is changed. */
+  async leaveDuplicate(pairId: number): Promise<Result<{ left: true }>> {
+    return await this.d.tx.run(async () => {
+      const pair = await this.d.duplicates.get(pairId);
+      if (!pair) throw new AppError('NOT_FOUND', 'هذا التكرار غير موجود.', 404);
+      if (pair.decided_at) throw new AppError('CONFLICT', 'سبق البت في هذا التكرار.', 409);
+      await this.d.duplicates.decide(pairId, 'left');
+      return { data: { left: true as const }, warnings: [] };
     });
   }
 

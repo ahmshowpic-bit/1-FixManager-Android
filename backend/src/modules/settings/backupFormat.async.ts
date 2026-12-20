@@ -75,13 +75,19 @@ export function packBackupV2(a: { encryptedDbBytes: Uint8Array; password: string
   return { bytes: concat(MAGIC, len, hb, a.encryptedDbBytes), header };
 }
 
-export function readBackupHeaderAny(bytes: Uint8Array): { header: BackupHeader | BackupHeaderV2; dataOffset: number } {
+export type AnyBackupHeader = BackupHeader | BackupHeaderV2 | BackupHeaderV3;
+
+export function readBackupHeaderAny(bytes: Uint8Array): { header: AnyBackupHeader; dataOffset: number } {
   const { header, dataOffset } = readBackupHeaderBytes(bytes);
   if (header.v === 1) {
     if (!header.wrap) throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422);
     return { header, dataOffset };
   }
   if (header.v === 2) return { header, dataOffset };
+  if (header.v === 3) {
+    if (header.codec !== 'gzip' || !header.wrap || !Number.isInteger(header.rawBytes)) throw new AppError('VALIDATION_ERROR', 'رأس النسخة الاحتياطية تالف', 422);
+    return { header, dataOffset };
+  }
   throw new AppError('VALIDATION_ERROR', 'إصدار النسخة غير مدعوم', 422);
 }
 
@@ -119,15 +125,15 @@ export async function packBackup(a: { dbBytes: Uint8Array; key: Uint8Array; pass
   return { bytes: concat(MAGIC, len, hb, a.dbBytes), header };
 }
 
-export function readBackupHeaderBytes(bytes: Uint8Array): { header: BackupHeader; dataOffset: number } {
+export function readBackupHeaderBytes(bytes: Uint8Array): { header: AnyBackupHeader; dataOffset: number } {
   const bad = (m: string): never => { throw new AppError('VALIDATION_ERROR', m, 422); };
   if (bytes.length < 12 || !MAGIC.every((b, i) => bytes[i] === b)) bad('الملف ليس نسخة احتياطية صالحة');
   const hlen = new DataView(bytes.buffer, bytes.byteOffset).getUint32(8, false);
   if (hlen < 2 || hlen > 64 * 1024) bad('رأس النسخة الاحتياطية تالف');
   if (bytes.length < 12 + hlen) bad('النسخة الاحتياطية ناقصة');
-  let header: BackupHeader;
-  try { header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + hlen))) as BackupHeader; } catch { return bad('رأس النسخة الاحتياطية تالف'); }
-  if ((header.v !== 1 && header.v !== 2) || header.kdf?.name !== 'scrypt' || !Number.isInteger(header.dbBytes)) bad('إصدار النسخة غير مدعوم');
+  let header: AnyBackupHeader;
+  try { header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + hlen))) as AnyBackupHeader; } catch { return bad('رأس النسخة الاحتياطية تالف'); }
+  if ((header.v !== 1 && header.v !== 2 && header.v !== 3) || header.kdf?.name !== 'scrypt' || !Number.isInteger(header.dbBytes)) bad('إصدار النسخة غير مدعوم');
   assertKdfPinned(header.kdf);
   return { header, dataOffset: 12 + hlen };
 }
@@ -155,4 +161,111 @@ export async function extractBackupBytes(bytes: Uint8Array, password: string): P
   // Windows writes page 1 in SQLite3MC's own layout; sqlcipher-android needs the SQLCipher 4 layout (integrity was checked above, on the original bytes).
   const fixed = await convertMcPage1ToSqlcipher4(new Uint8Array(dbBytes), key);
   return { key, header, dbBytes: fixed.bytes };
+}
+
+/**
+ * v3: the SAME data, gzipped BEFORE it is encrypted. Built, but OFF by default (see shared/backupWriter.ts).
+ *
+ * v2 stores the SQLCipher image as it is, and ciphertext does not compress (measured: gzip keeps 100% of it).
+ * v3 therefore exports a PLAINTEXT image, gzips it (about 27% of its size on real shop data), and only then
+ * seals the gzip stream with AES-256-GCM under scrypt(password) — the same KDF, salt and password rule as v2,
+ * so the owner's password is still the only thing needed to restore.
+ *
+ *   "MSBAK001" | header length (uint32 BE) | header (JSON) | AES-256-GCM( gzip( plaintext image ) )
+ *
+ * Restore = decrypt, gunzip, ATTACH the plaintext image (KEY ''), copy its rows into the live db.
+ * A v1/v2 reader cannot open a v3 file, so the Android app keeps writing v2 until the Windows app ships a
+ * v3 reader: never write a file the other app cannot restore.
+ */
+export interface BackupHeaderV3 {
+  v: 3; createdAt: string;
+  kdf: { name: 'scrypt'; N: number; r: number; p: number; salt: string };
+  codec: 'gzip';
+  /** AES-256-GCM over the gzip stream; the stored payload is the ciphertext, the tag lives here. */
+  wrap: { iv: string; tag: string };
+  /** Size of the plaintext image before gzip (checked after inflating). */
+  rawBytes: number;
+  dbBytes: number; dbSha256: string;
+  platform?: 'android' | 'pc'; schemaVersion?: number;
+}
+
+type GzipStreamCtor = new (format: 'gzip') => { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> };
+const gzipCtor = (): GzipStreamCtor | undefined => (globalThis as unknown as { CompressionStream?: GzipStreamCtor }).CompressionStream;
+const gunzipCtor = (): GzipStreamCtor | undefined => (globalThis as unknown as { DecompressionStream?: GzipStreamCtor }).DecompressionStream;
+
+/** True when this runtime can gzip at all (a v3 file is only written when it can). */
+export const hasGzip = (): boolean => typeof gzipCtor() === 'function' && typeof gunzipCtor() === 'function';
+
+async function streamAll(readable: ReadableStream<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = readable.getReader();
+  const chunks: Uint8Array[] = []; let size = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.length; }
+  const out = new Uint8Array(size); let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+async function gzipBytes(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const C = gzipCtor();
+  if (!C) throw new AppError('VALIDATION_ERROR', 'الضغط غير متاح على هذا الجهاز', 422);
+  const s = new C('gzip');
+  const out = streamAll(s.readable);            // consume while writing, so a large image cannot deadlock on backpressure
+  const w = s.writable.getWriter();
+  await w.write(input); await w.close();
+  return out;
+}
+
+async function gunzipBytes(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const C = gunzipCtor();
+  if (!C) throw new AppError('VALIDATION_ERROR', 'فك الضغط غير متاح على هذا الجهاز', 422);
+  const s = new C('gzip');
+  const out = streamAll(s.readable);
+  const w = s.writable.getWriter();
+  await w.write(input); await w.close();
+  return out;
+}
+
+/** Builds a v3 .msbak around a PLAINTEXT database image (already checkpointed, no key applied). */
+export async function packBackupV3(a: { plainDbBytes: Uint8Array; password: string; kdf?: BackupHeaderV3['kdf']; now?: Date; schemaVersion?: number }): Promise<{ bytes: Uint8Array; header: BackupHeaderV3 }> {
+  const kdf = a.kdf ?? makeV2Kdf();
+  const packed = await gzipBytes(a.plainDbBytes as Uint8Array<ArrayBuffer>);
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, await aesKey(derive(a.password, kdf)), packed));
+  const cipher = sealed.slice(0, -16);           // WebCrypto appends the tag; the header carries it, like v1
+  const header: BackupHeaderV3 = {
+    v: 3, createdAt: (a.now ?? new Date()).toISOString(), kdf, codec: 'gzip',
+    wrap: { iv: b64(iv), tag: b64(sealed.slice(-16)) },
+    rawBytes: a.plainDbBytes.length, dbBytes: cipher.length,
+    dbSha256: [...sha256(cipher)].map((b) => b.toString(16).padStart(2, '0')).join(''),
+    platform: 'android', ...(a.schemaVersion !== undefined ? { schemaVersion: a.schemaVersion } : {}),
+  };
+  const hb = utf8.encode(JSON.stringify(header));
+  const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, hb.length, false);
+  return { bytes: concat(MAGIC, len, hb, cipher), header };
+}
+
+/** Shape + integrity check for a v3 file: the password itself is proven by decrypting (openBackupV3). */
+export function checkBackupV3(bytes: Uint8Array): { header: BackupHeaderV3; cipher: Uint8Array } {
+  const { header, dataOffset } = readBackupHeaderAny(bytes);
+  if (header.v !== 3) throw new AppError('VALIDATION_ERROR', 'هذه ليست نسخة مضغوطة (v3)', 422);
+  const cipher = bytes.subarray(dataOffset);
+  if (cipher.length !== header.dbBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة أو ناقصة', 422);
+  const hex = [...sha256(cipher)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (hex !== header.dbSha256) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422);
+  return { header, cipher: new Uint8Array(cipher) };
+}
+
+/** Wrong password → AES-GCM authentication fails; a damaged stream → gunzip or the size check fails. */
+export async function openBackupV3(bytes: Uint8Array, password: string): Promise<{ header: BackupHeaderV3; plainDbBytes: Uint8Array }> {
+  const { header, cipher } = checkBackupV3(bytes);
+  let packed: Uint8Array<ArrayBuffer>;
+  try {
+    const joined = concat(cipher, unb64(header.wrap.tag)); // WebCrypto wants the tag appended
+    packed = new Uint8Array(await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: unb64(header.wrap.iv) as Uint8Array<ArrayBuffer> }, await aesKey(derive(password, header.kdf)), joined as Uint8Array<ArrayBuffer>));
+  } catch { throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422); }
+  let plain: Uint8Array<ArrayBuffer>;
+  try { plain = await gunzipBytes(packed); } catch { throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فك الضغط)', 422); }
+  if (plain.length !== header.rawBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422);
+  return { header, plainDbBytes: plain };
 }

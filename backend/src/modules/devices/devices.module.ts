@@ -5,13 +5,17 @@ import type { AsyncTxManager } from '../../core/database/adb';
 import { DevicesController } from './devices.controller';
 import type { CustomerPort, InventoryPort, TreasuryPort } from './devices.ports';
 import {
-  RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
+  QuickRequestRepository, RepairItemRepository, RepairPaymentRepository, RepairRepository, RepairStatusHistoryRepository,
 } from './devices.repository';
 import { createDevicesRouter } from './devices.routes';
 import { DevicesService } from './devices.service';
+import { DuplicateRepository } from './duplicate.repository';
+import type { DeviceCodePrefix } from '../../../../shared/deviceCode';
 
 export interface DevicesModuleDeps {
   db: ADb; tx: AsyncTxManager; sequences: SequenceRepository;
+  /** Prefix stamped on NEW device codes: MB on Android, PC on Windows (existing DV- rows are never touched). */
+  codePrefix: DeviceCodePrefix;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
 }
 export interface DevicesModule { service: DevicesService; router: AppRouter }
@@ -20,10 +24,13 @@ export interface DevicesModule { service: DevicesService; router: AppRouter }
 export function createDevicesModule(deps: DevicesModuleDeps): DevicesModule {
   const service = new DevicesService({
     tx: deps.tx,
-    repairs: new RepairRepository(deps.db, deps.sequences),
+    duplicates: new DuplicateRepository(deps.db),
+    codePrefix: deps.codePrefix,
+    repairs: new RepairRepository(deps.db, deps.sequences, deps.codePrefix),
     repairItems: new RepairItemRepository(deps.db),
     payments: new RepairPaymentRepository(deps.db),
     history: new RepairStatusHistoryRepository(deps.db),
+    quickRequests: new QuickRequestRepository(deps.db),
     inventory: deps.inventory, treasury: deps.treasury, customers: deps.customers,
   });
   return { service, router: createDevicesRouter(new DevicesController(service)) };

@@ -9,12 +9,12 @@ const DAY = 86_400_000;
 const DEVICE = 'AAAA-BBBB-CCCC-DDDD-EEEE';
 
 function mem() {
-  const m = { lic: null as string | null, seen: null as number | null };
+  const m = { lic: null as string | null, markers: { legacy: null as string | null, a: null as string | null, b: null as string | null } };
   const st: AsyncLicenseStorage = {
     readLicense: async () => m.lic,
     writeLicense: async (t) => { m.lic = t; },
-    readLastSeen: async () => m.seen,
-    writeLastSeen: async (x) => { m.seen = x; },
+    readMarkers: async () => m.markers,
+    writeMarkers: async (v) => { m.markers = v; },
   };
   return { m, st };
 }
@@ -36,7 +36,7 @@ const t0 = new Date(2026, 11, 5, 10, 0, 0).getTime();
   {
     const { m, st } = mem(); m.lic = 'LIC1.bad.bad';
     const s = await (await AsyncLicenseService.open({ deviceId: DEVICE, storage: st, pub: LICENSE_PUBLIC_KEY, now: () => new Date(t0) })).status();
-    check('stored bad code: invalid, never free days', s.state === 'invalid' && s.daysLeft === null, JSON.stringify(s));
+    check('stored bad code: tamper lock view-only, wiped, never free days', s.state === 'clock' && s.daysLeft === null && !m.lic, JSON.stringify(s));
   }
   {
     const src = ['backend/src/core/license/licenseService.web.ts', 'backend/src/core/middleware/licenseGuard.ts', 'backend/src/bridge/licenseGuardAsync.ts',

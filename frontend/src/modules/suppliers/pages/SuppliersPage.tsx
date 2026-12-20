@@ -1,4 +1,5 @@
 import { ActionMenu } from '@/components/ActionMenu';
+import { ErrorState } from '@/components/ErrorState';
 import { PageLoader } from '@/components/PageLoader';
 import type { SupplierRow } from '@shared/types/parties';
 import { FileText, HandCoins, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { PaymentDialog } from '../components/PaymentDialog';
 import { StatementDialog } from '../components/StatementDialog';
 import { SupplierFormDialog } from '../components/SupplierFormDialog';
 import { useSupplierList, useSupplierSummary } from '../hooks/useSuppliers';
+import { LockedSection, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const th = 'whitespace-nowrap px-3 py-2.5 text-start text-xs font-bold text-muted';
 const td = 'px-3 py-3 align-middle';
@@ -41,51 +43,54 @@ export function SuppliersPage() {
     }, { replace: true });
 
   const [text, setText] = useState(q);
-  const debounced = useDebounced(text, 300);
+  const debounced = useDebounced(text, 150);
   useEffect(() => { if (debounced.trim() !== q) patch({ q: debounced.trim() || null }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [debounced]);
 
-  const summary = useSupplierSummary();
-  const list = useSupplierList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}) });
+  const suppliersLocked = useFeatureLocked('suppliers');
+  const summary = useSupplierSummary(!suppliersLocked);
+  const list = useSupplierList({ ...(q ? { q } : {}), ...(owing ? { owing: true } : {}) }, !suppliersLocked);
   // الأكبر مبلغًا (المتبقي) في الأعلى، ثم الأقل؛ وعند التساوي الأكبر مشتريات ثم الاسم
   const rows = useMemo(
     () => [...(list.data ?? [])].sort((a, b) => b.outstanding - a.outstanding || b.totalPurchases - a.totalPurchases || a.name.localeCompare(b.name, 'ar')),
     [list.data],
   );
   const filtered = !!(q || owing);
+  const searching = text.trim().length > 0;
   const s = summary.data;
   const card = 'flex flex-col gap-1 rounded-xl border bg-card px-4 py-3 text-start shadow-[0_1px_2px_rgba(16,24,40,0.04)]';
 
   // the dialogs hold a snapshot of the row: refresh it from the list after a write so the debt shown is current
   const fresh = (r: SupplierRow | null) => (r ? rows.find((x) => x.id === r.id) ?? r : null);
 
+  if (suppliersLocked) return <LockedSection title="الموردين" hint="فواتير الشراء ودفعات الموردين وكشوف حساباتهم." />;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold">الموردين</h1>
-        <Button onClick={() => setForm(null)}><Plus size={18} />مورد جديد</Button>
+        {!searching && <Button onClick={() => setForm(null)}><Plus size={18} />مورد جديد</Button>}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {!searching && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">عدد الموردين</span><span className="text-2xl font-extrabold">{s ? s.count : '—'}</span></div>
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">إجمالي المشتريات</span><span className="text-xl font-extrabold">{s ? formatEgp(s.totalPurchases) : '—'}</span></div>
         <div className={cn(card, 'border-border')}><span className="text-xs text-muted">المدفوع</span><span className="text-xl font-extrabold text-success">{s ? formatEgp(s.totalPaid) : '—'}</span></div>
         <button type="button" aria-pressed={owing} onClick={() => patch({ owing: owing ? null : '1' })} className={cn(card, owing ? 'border-warning ring-1 ring-warning' : 'border-border hover:border-warning/60')}>
           <span className="text-xs text-muted">مستحقات الموردين ({s ? s.owingCount : '—'})</span><span className="text-xl font-extrabold text-warning">{s ? formatEgp(s.outstanding) : '—'}</span>
         </button>
-      </div>
+      </div>}
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
           <SearchInput aria-label="بحث في الموردين" placeholder="بحث بالاسم أو رقم الهاتف" value={text} onChange={(e) => setText(e.target.value)} />
-          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح الفلاتر</Button>}
+          {filtered && <Button variant="ghost" onClick={() => { setText(''); setParams({}, { replace: true }); }}>مسح عوامل التصفية</Button>}
         </div>
 
-        {list.isError ? <p role="alert" className="p-10 text-center text-danger">تعذّر تحميل الموردين: {list.error.message}</p>
+        {list.isError ? <ErrorState title="تعذّر تحميل الموردين." error={list.error} onRetry={() => void list.refetch()} />
           : list.isPending ? <PageLoader />
           : rows.length === 0 ? (
             <div className="p-12 text-center">
               <p className="font-semibold">{filtered ? 'لا يوجد موردون مطابقون' : 'لا يوجد موردون بعد'}</p>
-              <p className="mt-1 text-sm text-muted">{filtered ? 'جرّب تغيير البحث أو مسح الفلاتر' : 'اضغط «مورد جديد» لإضافة أول مورد'}</p>
+              <p className="mt-1 text-sm text-muted">{filtered ? 'غيّر البحث أو امسح عوامل التصفية.' : 'اضغط «مورد جديد» لإضافة أول مورد.'}</p>
             </div>
           ) : (
             <>

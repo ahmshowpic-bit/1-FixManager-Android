@@ -68,11 +68,11 @@ final class UpdateDownloader {
    } catch (Fail f) { throw f;
    } catch (IOException e) {
     attempt++;
-    if (attempt >= maxAttempts) throw new Fail("NETWORK", "تعذّر تنزيل التحديث. تأكد من الإنترنت وأعد المحاولة، وهيكمّل من حيث وقف. [" + e.getClass().getSimpleName() + "]");
+    if (attempt >= maxAttempts) throw new Fail("NETWORK", "تعذّر تنزيل التحديث. تأكد من الإنترنت وحاول مرة أخرى، وسيستمر التنزيل من حيث توقف.");
     try { Thread.sleep(waitMs); } catch (InterruptedException ie) { throw new Fail("CANCELLED", "تم إلغاء التنزيل."); }
    }
   }
-  if (size > 0 && part.length() != size) { part.delete(); throw new Fail("SIZE", "حجم الملف المنزَّل لا يطابق المتوقع (" + part.length() + " من " + size + "). أعد المحاولة."); }
+  if (size > 0 && part.length() != size) { part.delete(); throw new Fail("SIZE", "حجم الملف المنزَّل لا يطابق المتوقع. حاول مرة أخرى."); }
   String got = sha256Hex(part);
   if (!got.equals(sha)) { part.delete(); throw new Fail("HASH", "تعذّر التحقق من سلامة ملف التحديث. لم يتم تثبيت شيء."); }
   if (!part.renameTo(out)) throw new Fail("FAILED", "تعذّر حفظ ملف التحديث.");

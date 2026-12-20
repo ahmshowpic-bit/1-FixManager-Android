@@ -35,24 +35,46 @@ export class PhotosService {
     if (n >= MAX_PHOTOS) throw new AppError('VALIDATION_ERROR', `الحد الأقصى ${MAX_PHOTOS} صور للجهاز`, 422);
     try { await this.db.run('INSERT INTO repair_photos (repair_id, file_name) VALUES (?, ?)', repairId, fileName); }
     catch { throw new AppError('CONFLICT', 'الصورة مسجلة بالفعل', 409); }
+    await this.syncCount(repairId);
     return (await this.list(repairId)).find((p) => p.fileName === fileName)!;
   }
   async remove(photoId: number): Promise<PhotoRow | null> {
     const row = ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos WHERE id = ?', photoId)) as Array<Parameters<typeof PhotosService.map>[0]>)[0];
     if (!row) return null;
     await this.db.run('DELETE FROM repair_photos WHERE id = ?', photoId);
+    await this.syncCount(row.repair_id);
     return PhotosService.map(row);
+  }
+  /**
+   * The count is what the OTHER device can know: the files stay here (his decision), so the repair row carries how many there
+   * are. Written through the ordinary journal, so it travels with the same updated_at clock as every other edit and an older
+   * copy arriving late cannot put a removed photo back.
+   */
+  private async syncCount(repairId: number): Promise<void> {
+    await this.db.run('UPDATE repairs SET photo_count = (SELECT COUNT(*) FROM repair_photos WHERE repair_id = ?) WHERE id = ?', repairId, repairId);
   }
   async all(): Promise<PhotoRow[]> {
     return ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos ORDER BY id')) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
   }
-  /** Rows whose device was delivered more than 30 days ago, or whose device no longer exists (deleted, or a restore brought a different data set). */
+  /**
+   * His rule, exactly: a picture is removed 30 days after the DELIVERY date — not after the intake, not after the last edit.
+   *   - a device that was never delivered keeps its pictures, whatever its age;
+   *   - a delivery time in the FUTURE is a wrong clock, not a reason to delete: skipped;
+   *   - nothing else (a deleted repair, an index row a restore left behind) is a reason to delete either: the rule is the
+   *     delivery date, and anything else would be us deciding to lose his pictures.
+   * The comparison is a plain "older than", so a phone opened on day 40 cleans just as a phone opened on day 31 does.
+   */
   async expired(now: Date = new Date()): Promise<PhotoRow[]> {
     const cutoff = new Date(now.getTime() - PHOTO_KEEP_DAYS * 86_400_000).toISOString();
+    const current = now.toISOString();
     return ((await this.db.all(
       `SELECT p.id, p.repair_id, p.file_name, p.created_at FROM repair_photos p
        LEFT JOIN repairs r ON r.id = p.repair_id
-       WHERE r.id IS NULL OR r.deleted_at IS NOT NULL OR (r.status = 'delivered' AND r.delivered_at IS NOT NULL AND r.delivered_at < ?)`, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+       WHERE (r.delivered_at IS NOT NULL AND r.delivered_at <= ? AND r.delivered_at < ?)
+          -- …or the device the picture belongs to is not on this phone at all any more (a restore brought a data set
+          -- without it). That is not a clock and not a delivery date: the record it hangs off no longer exists, so the
+          -- file can never be shown again and nothing of his is being decided.
+          OR r.id IS NULL`, current, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
   }
 }
 

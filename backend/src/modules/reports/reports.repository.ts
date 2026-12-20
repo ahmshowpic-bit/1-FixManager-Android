@@ -1,6 +1,7 @@
 import { ABaseRepository, mapRow, mapRows } from '../../core/database/abaseRepository';
 import { isFailedSql } from '../../core/database/repairSql';
 import type { DebtorRow, StockAlertRow, SupplierDebtRow } from '../../../../shared/types/reports';
+import { displayDeviceCode } from '../../../../shared/deviceCode';
 
 /** READ-ONLY queries for the dashboard and the reports (SELECT only; reports may join across modules, nothing here writes). */
 export class ReportRepository extends ABaseRepository {
@@ -56,10 +57,11 @@ export class ReportRepository extends ABaseRepository {
   }
   async recentRepairs(limit: number, from?: string, to?: string) {
     return mapRows<{ id: number; deviceCode: string; customerName: string | null; deviceModel: string | null; deviceType: string; status: 'in_repair' | 'ready' | 'delivered'; isFailed: boolean; total: number; remaining: number; receivedAt: string }>((await this.db.all(`
-      SELECT r.id, r.device_code, c.name AS customer_name, r.device_model, r.device_type, r.status, r.total, f.remaining, r.received_at, ${isFailedSql('r')} AS is_failed
+      SELECT r.id, r.device_code, r.code_prefix, c.name AS customer_name, r.device_model, r.device_type, r.status, r.total, f.remaining, r.received_at, ${isFailedSql('r')} AS is_failed
       FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id LEFT JOIN customers c ON c.id = r.customer_id
       WHERE r.deleted_at IS NULL AND (? IS NULL OR r.received_at >= ?) AND (? IS NULL OR r.received_at < ?)
-      ORDER BY r.received_at DESC, r.id DESC LIMIT ?`, from ?? null, from ?? null, to ?? null, to ?? null, limit)), ['isFailed']);
+      ORDER BY r.received_at DESC, r.id DESC LIMIT ?`, from ?? null, from ?? null, to ?? null, to ?? null, limit)), ['isFailed'])
+      .map((r) => ({ ...r, deviceCode: displayDeviceCode(r.deviceCode, (r as { codePrefix?: string | null }).codePrefix) }));
   }
   async debtors(limit: number, from?: string, to?: string): Promise<DebtorRow[]> {
     // payments summed once per repair (plain GROUP BY) instead of v_repair_financials' correlated subqueries: ~4x faster at 20k repairs

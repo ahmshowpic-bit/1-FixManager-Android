@@ -6,6 +6,9 @@
  * are fetched as assets, not read from a filesystem).
  */
 import { AppError } from '../errors';
+import { APP_SCHEMA_MAX } from '../../../../shared/types/settings';
+
+export { APP_SCHEMA_MAX };
 import type { ADb } from './adb';
 
 export interface AsyncMigrationFile {
@@ -61,6 +64,9 @@ export async function migrateAsync(opts: {
   const versions = opts.files.map((m) => m.version);
   if (new Set(versions).size !== versions.length) throw new AppError('MIGRATION_FAILED', 'Duplicate migration version numbers', 500);
 
+  const tooNew = appliedRows.filter((r) => r.version > APP_SCHEMA_MAX);
+  if (tooNew.length) throw new AppError('DB_TOO_NEW', `Database schema ${tooNew[tooNew.length - 1]!.version} is newer than this program (max ${APP_SCHEMA_MAX})`, 500);
+
   for (const row of appliedRows) {
     const f = known.get(row.version);
     if (!f) throw new AppError('DB_TOO_NEW', `Database has migration ${row.version}_${row.name} unknown to this app version`, 500);
@@ -102,6 +108,7 @@ export async function migrateAsync(opts: {
   if (fk.length) throw new AppError('MIGRATION_FAILED', 'foreign_key_check reported violations after migration', 500, fk);
 
   const currentVersion = (await db.get<{ v: number }>('SELECT COALESCE(MAX(version),0) AS v FROM schema_migrations'))?.v ?? 0;
+  if (currentVersion > APP_SCHEMA_MAX) throw new AppError('DB_TOO_NEW', `Database schema ${currentVersion} is newer than this program (max ${APP_SCHEMA_MAX})`, 500);
   await db.exec(`PRAGMA user_version = ${currentVersion}`);
   return { applied: appliedNow, skipped, currentVersion };
 }
