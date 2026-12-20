@@ -33,6 +33,8 @@ import { createSyncRouter } from './syncRouter';
 import { isFinancialMutation, isSyncWorthyMutation, nudgeInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { bootstrapApplyGate, recoverInterruptedApply } from '../../../backend/src/core/sync/protocol';
 import { resetJournalWindow, rotateInstance } from '../../../backend/src/core/sync/instance';
+import { sweepUnjournaled } from '../../../backend/src/core/sync/merge';
+import { journalWindow } from '../../../backend/src/core/database/changeLog';
 import { consumeSyncInstanceReset } from '../lib/syncInstanceReset';
 import type { LicenseService } from '../../../backend/src/core/license/licenseService';
 
@@ -98,8 +100,14 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
     // back to unpaired, and syncing again means pairing again with a code from the computer.
     await resetBootstrapAfterRestore(db);
   }
-  // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done
+  // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done.
+  // Its heartbeat says how long it had been up, so a stuck flag is a recorded fact rather than a guess.
+  const openWindow = await journalWindow(db).catch(() => ({ applying: false, since: null as string | null }));
   await resetJournalWindow(db);
+  if (openWindow.applying) console.warn('[bridge] the journal was left paused by an earlier run; cleared and swept', openWindow);
+  // and anything recorded while it was open is journaled again: without this the row exists on the phone and nowhere
+  // else, which is how a quick job went missing for days without a single number on the screen disagreeing.
+  await sweepUnjournaled(db).catch(() => ({ journaled: 0, scanned: 0 }));
   // An update/kill mid-apply: clear the stale stage; the exchange on open re-applies
   // the staged batch or clean-restarts by itself.
   await recoverInterruptedApply(db);
