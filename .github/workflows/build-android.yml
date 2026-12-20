@@ -1,0 +1,127 @@
+name: build-android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require the approved source branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/sync-stall-truth" ]]; then
+            echo "::error::Run this workflow from sync-stall-truth only."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set +e
+          yes | sdkmanager --licenses > "$RUNNER_TEMP/sdkmanager-licenses.log" 2>&1
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if [[ "$sdkmanager_status" -ne 0 ]]; then
+            cat "$RUNNER_TEMP/sdkmanager-licenses.log"
+            exit "$sdkmanager_status"
+          fi
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Install Node dependencies
+        run: |
+          npm ci
+          npm ci --prefix frontend
+
+      - name: Build Android web assets and sync Capacitor
+        run: npm run build:android
+
+      - name: Decode signing keystore and discover its format and alias
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Add the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD repository secrets before running this workflow."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/fixmanager-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          if [[ ! -s "$keystore" ]]; then
+            echo "::error::The decoded Android keystore is empty."
+            exit 1
+          fi
+          keytool -list -v -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/keystore-details.txt" 2> "$RUNNER_TEMP/keystore-errors.txt" || {
+            echo "::error::The keystore could not be opened with ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          }
+          mapfile -t aliases < <(sed -n 's/^Alias name: //p' "$RUNNER_TEMP/keystore-details.txt")
+          store_type=$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore-details.txt" | head -n 1)
+          if [[ "${#aliases[@]}" -ne 1 || -z "$store_type" ]]; then
+            echo "::error::Expected a keystore with one signing alias and a detectable store type; refusing to guess."
+            exit 1
+          fi
+          printf 'ANDROID_KEYSTORE_PATH=%s\n' "$keystore" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEYSTORE_ALIAS=%s\n' "${aliases[0]}" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEYSTORE_TYPE=%s\n' "$store_type" >> "$GITHUB_ENV"
+
+      - name: Assemble signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Verify package version and signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -s "$apk" ]]; then
+            echo "::error::Gradle did not produce the release APK at the expected path."
+            exit 1
+          fi
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          badging=$("$aapt" dump badging "$apk")
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='127' versionName='1.0.119-sync2'" <<< "$badging"; then
+            echo "::error::The APK package ID or version does not match the requested release."
+            grep '^package:' <<< "$badging" || true
+            exit 1
+          fi
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-signature.txt"
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt" | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')
+          expected='F81706CB05B02FDE31272C4AF2289370CD0F90ED3D673D6A2BBD30E66F5D6BB9'
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::The APK signing certificate does not match the currently distributed app."
+            exit 1
+          fi
+          echo "Verified com.shop.maintenance versionCode 127 / 1.0.119-sync2 and the existing release signing certificate."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixManager-Android-v127-1.0.119-sync2
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
