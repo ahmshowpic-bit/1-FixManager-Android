@@ -51,6 +51,8 @@ run('../tests-android/uid-identity-proof.ts', root + 'backend');
 run('../tests-android/duplicate-identity-proof.ts', root + 'backend');
 run('../tests-android/journal-repair-proof.ts', root + 'backend');
 run('../tests-android/sync-notification-proof.ts', root);
+run('../tests-android/changes-only-proof.ts', root + 'backend');
+run('../tests-android/loop-responsiveness-proof.ts', root + 'backend');
 run('../tests-android/shift-summary-proof.ts', root + 'backend');
 run('../tests-android/photos-proof.ts', root + 'backend');
 const factory = root + 'backend/src/core/http/routerFactory.ts';
