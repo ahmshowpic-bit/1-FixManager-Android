@@ -113,14 +113,14 @@ export function SyncCard() {
   useEffect(() => {
     const d = status.data;
     if (!d) return;
-    const counts = `${d.conflicts}|${d.notices}|${d.dropped ?? 0}`;
+    // `delivered` moves on every document the feed applied, so an update that changes no count still tells an open
+    // screen to refresh itself. Without it a change that arrived from the computer stayed invisible until he reloaded.
+    const counts = `${d.conflicts}|${d.notices}|${d.dropped ?? 0}|${d.listener?.delivered ?? 0}|${d.listener?.lastAt ?? ''}`;
     if (seenCounts.current === null) { seenCounts.current = counts; return; }
     if (seenCounts.current === counts) return;
     seenCounts.current = counts;
-    void qc.invalidateQueries({ queryKey: key });
-    void qc.invalidateQueries({ queryKey: ['sync', 'notices'] });
-    void qc.invalidateQueries({ queryKey: ['sync', 'dropped'] });
-    void qc.invalidateQueries({ queryKey: ['sync', 'duplicates'] });
+    // Everything, not only the sync lists: the change belongs to whatever screen he has open.
+    void qc.invalidateQueries();
   }, [status.data, qc]);
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices, enabled: !syncLocked });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped, enabled: !syncLocked });
