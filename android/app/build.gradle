@@ -12,8 +12,8 @@ android {
         applicationId "com.shop.maintenance"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 130
-        versionName "1.0.122-sync2"
+        versionCode 131
+        versionName "1.0.123-sync2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
