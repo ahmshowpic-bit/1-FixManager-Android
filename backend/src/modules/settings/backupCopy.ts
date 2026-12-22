@@ -14,6 +14,7 @@
  */
 import type { ADb } from '../../core/database/adb';
 import { AppError } from '../../core/errors';
+import { BACKUP_EXCLUDED_TABLES, isBackupExcludedTable } from '../../core/database/backupSlim';
 
 export interface UserTable { name: string; sql: string }
 
@@ -25,6 +26,17 @@ export async function userTables(db: ADb, schema = 'main'): Promise<UserTable[]>
   const rows = await db.all<UserTable>(
     `SELECT name, sql FROM ${schema}.sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name`);
   return rows.filter((r) => !FTS_SHADOW.test(r.name));
+}
+
+/**
+ * The tables a backup image carries: the shop, not the sync bookkeeping (backupSlim.ts).
+ *
+ * The journal and the display logs are re-derived — the exchange publishes whatever has no agreed baseline — while
+ * identity, baselines, provenance and the queue position stay in the live database (a restore empties the excluded
+ * tables instead, see replaceMainFrom).
+ */
+export function backupTables(tables: UserTable[]): UserTable[] {
+  return tables.filter((t) => !isBackupExcludedTable(t.name));
 }
 
 /** Identifier from an attached (untrusted) file, safe between double quotes. */
@@ -75,10 +87,19 @@ export async function parentsFirst(db: ADb, tables: UserTable[]): Promise<UserTa
  * indexes, views (v_repair_financials etc., in creation order) and triggers as the live database. Indexes go in after the data (faster); triggers after the data so they do not fire during the copy.
  * FTS tables and their sync triggers come with the tables/triggers. Autoindexes (no sql) come from the table DDL.
  */
-export async function copyIndexesAndTriggersInto(db: ADb, targetSchema: string): Promise<void> {
-  const objs = await db.all<{ type: string; name: string; sql: string }>(
-    `SELECT type, name, sql FROM main.sqlite_master WHERE type IN ('index','view','trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'view' THEN 1 ELSE 2 END, rowid`);
+export async function copyIndexesAndTriggersInto(db: ADb, targetSchema: string, tables?: UserTable[]): Promise<void> {
+  const objs = await db.all<{ type: string; name: string; sql: string; tbl_name: string }>(
+    `SELECT type, name, sql, tbl_name FROM main.sqlite_master WHERE type IN ('index','view','trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'view' THEN 1 ELSE 2 END, rowid`);
+  // An image that leaves a table out (backupSlim.ts) must leave that table's indexes and triggers out too, or the
+  // file is not a valid database and every later read of it fails.
+  const present = tables ? new Set(tables.map((t) => t.name)) : null;
+  // A trigger's body is bound to the schema it is created in, so a journal trigger (AFTER INSERT ON items ...
+  // INSERT INTO change_log) cannot be created in an image that has no change_log. Those triggers have nothing to do
+  // there anyway: the image has no journal, and a restore recreates this database's own triggers from main.
+  const excluded = new RegExp(`\\b(${BACKUP_EXCLUDED_TABLES.join('|')})\\b`);
   for (const o of objs) {
+    if (present && !present.has(o.tbl_name)) continue;
+    if (present && o.type === 'trigger' && excluded.test(o.sql)) continue;
     const re = o.type === 'index'
       ? /^(CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?)"?(\w+)"?/i
       : o.type === 'view'
@@ -210,6 +231,13 @@ export async function replaceMainFrom(db: ADb, sourceSchema: string, tables: Use
         const cols = dstCols.map((n) => `"${q(n)}"`).join(', ');
         await db.exec(`DELETE FROM main."${q(t.name)}"`);
         await db.exec(`INSERT INTO main."${q(t.name)}" (${cols}) SELECT ${cols} FROM ${sourceSchema}."${q(t.name)}"`);
+      }
+      // A restore replaces the rows, so every journal entry this device still held points at an id that now means a
+      // different device (or at nothing). Keeping them is how a restore sends the wrong rows to the other side, so the
+      // excluded tables are emptied here: the exchange re-publishes whatever has no agreed baseline, under the new
+      // journal id this restore already rotates.
+      for (const t of BACKUP_EXCLUDED_TABLES) {
+        if (mainNames.has(t)) await db.exec(`DELETE FROM main."${q(t)}"`);
       }
       // A backup from an older app (PC, schema 17) has no repair_photos: the phone's rows would point at repair ids that now mean other devices.
       if (mainNames.has('repair_photos') && !tables.some((t) => t.name === 'repair_photos')) await db.exec('DELETE FROM main."repair_photos"');

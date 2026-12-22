@@ -8,7 +8,7 @@
  *
  * Reading v3 is always allowed (openBackupV3); only writing is gated here.
  */
-export const ANDROID_BACKUP_WRITER: 'v2' | 'v3' = 'v2';
+export const ANDROID_BACKUP_WRITER: 'v2' | 'v3' = 'v3';
 
 /** v3 also needs gzip in this runtime (Android WebView has it; the check keeps an old WebView on v2). */
 export function canWriteV3(): boolean {

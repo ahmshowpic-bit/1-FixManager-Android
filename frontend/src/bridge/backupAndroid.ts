@@ -27,7 +27,7 @@ import type { BackupHeaderV2, BackupHeaderV3 } from '../../../backend/src/module
 import { canWriteV3 } from '../../../shared/backupWriter';
 import { ensureIdRange } from '../../../backend/src/core/database/idRange';
 import type { ADb } from '../../../backend/src/core/database/adb';
-import { userTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
+import { userTables, backupTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
 
 const DIR = 'backups';
 export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
@@ -140,10 +140,11 @@ export class AndroidBackupService {
           const rows = await this.db.all<Record<string, unknown>>('PRAGMA msbak_export.journal_mode = DELETE');
           if (String(Object.values(rows[0] ?? {})[0]).toLowerCase() !== 'delete') throw new Error('standalone journal mode unavailable');
         });
-        const tables = await this.step('BK_SCHEMA_READ', 'قراءة بنية البيانات', () => userTables(this.db));
+        // The shop, not this device's sync bookkeeping (backupSlim.ts): the journal was most of the file.
+        const tables = await this.step('BK_SCHEMA_READ', 'قراءة بنية البيانات', async () => backupTables(await userTables(this.db)));
         for (const t of tables) await this.step('BK_SCHEMA_CREATE', 'تجهيز جداول النسخة', () => this.db.exec(prefixCreate(t.sql, 'msbak_export')));
         await this.step('BK_COPY', 'نسخ السجلات', () => copyTablesInto(this.db, 'msbak_export', tables, async (operation, table, error) => { const id=lifecycleCode('BK_COPY',error,await this.diagnosticState()); throw new AppError('INTERNAL_ERROR', `تعذر إنشاء النسخة: نسخ السجلات (${id} / ${copyFailureId(operation,table,error)}). بياناتك الحالية لم تُحذف. أرسل الكود فقط.`, 500); }));
-        await this.step('BK_OBJECTS', 'فهارس ومحفزات الملف', () => copyIndexesAndTriggersInto(this.db, 'msbak_export'));
+        await this.step('BK_OBJECTS', 'فهارس ومحفزات الملف', () => copyIndexesAndTriggersInto(this.db, 'msbak_export', tables));
         copied = true;
       } finally {
         if (copied) await this.step('BK_DETACH', 'إغلاق ملف النسخة', () => this.db.exec('DETACH DATABASE msbak_export'));
