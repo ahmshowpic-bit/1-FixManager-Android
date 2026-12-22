@@ -50,7 +50,7 @@ try {
   const phone = await svc.create('1234');
   // The phone writes v3 now, so this comparison runs on the compressed container: a plaintext image that must be
   // attached with an empty key. Asserted here so the case cannot silently drift back to v2 and stop covering it.
-  const phoneBytes = await readBackupFile(phone.name);
+  const phoneBytes = new Uint8Array(fs.readFileSync(path.join(root, 'data', 'backups', phone.name)));
   check('the phone backup under comparison is v3', readBackupHeaderAny(phoneBytes).header.v === 3);
   const a = await svc.sameContent(phone.name, '1234');
   check('a fresh phone backup is the same data', a.same === true, JSON.stringify(a));
