@@ -15,6 +15,7 @@ import { migrate } from '../backend/src/core/database/migrator';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { CapacitorADb } from '../frontend/src/bridge/capacitorDb';
 import { AndroidBackupService } from '../frontend/src/bridge/backupAndroid';
+import { readBackupHeaderAny } from '../backend/src/modules/settings/backupFormat.async';
 
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); cond ? pass++ : fail++; };
@@ -47,6 +48,10 @@ try {
 
   // 1. a phone backup of the live data reads as the same data
   const phone = await svc.create('1234');
+  // The phone writes v3 now, so this comparison runs on the compressed container: a plaintext image that must be
+  // attached with an empty key. Asserted here so the case cannot silently drift back to v2 and stop covering it.
+  const phoneBytes = await readBackupFile(phone.name);
+  check('the phone backup under comparison is v3', readBackupHeaderAny(phoneBytes).header.v === 3);
   const a = await svc.sameContent(phone.name, '1234');
   check('a fresh phone backup is the same data', a.same === true, JSON.stringify(a));
   check('the comparison actually walked tables', a.tables > 0, `${a.tables} tables`);

@@ -225,9 +225,13 @@ export class AndroidBackupService {
     }
     const tmpName = `msbak-same-${Date.now()}.db`;
     await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: b64(dbBytes) });
+    // v3 carries a PLAINTEXT image (keyHex === null), so the attached copy is opened with an empty key — the same
+    // clause probeOpen/importIntoLive use. Without this the ATTACH asked for the key "x'null'" and the engine refused
+    // it, which surfaced as «كلمة مرور النسخة الاحتياطية غير صحيحة» for a perfectly good v3 file.
+    const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
     try {
       try {
-        await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_same KEY "x'${keyHex}'"`);
+        await this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_same ${keyClause}`);
         await this.db.all('SELECT count(*) AS n FROM msbak_same.sqlite_master');
       } catch {
         // the engine refuses the key: same words the verify path uses, and nothing was changed
