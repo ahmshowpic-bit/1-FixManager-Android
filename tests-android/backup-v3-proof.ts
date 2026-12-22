@@ -1,7 +1,7 @@
 /**
  * v3 backup proof at Node level, against the EXACT production code:
  *   backend/src/modules/settings/backupFormat.async.ts (packBackupV3 / checkBackupV3 / openBackupV3)
- *   shared/backupWriter.ts        (the writer flag: v3 must stay OFF until the PC app can read it)
+ *   shared/backupWriter.ts        (the writer flag: v3 is ON — the Windows reader ships in the same release)
  *   backend/src/modules/settings/backupCopy.ts (the export / restore steps AndroidBackupService runs)
  *
  * v3 = PLAINTEXT image -> gzip -> AES-256-GCM(scrypt(password)).
@@ -35,9 +35,10 @@ const openKeyed = (p: string, hex: string): Database.Database => {
 const message = (e: unknown) => (e as { message?: string }).message ?? '';
 const ftsCount = (d: Database.Database, q: string) => (d.prepare('SELECT count(*) AS n FROM items_fts WHERE items_fts MATCH ?').get(q) as { n: number }).n;
 
-// 0) THE FLAG: the app must still write v2. A v3 file cannot be restored by the current PC build.
-check('writer flag is v2 (v3 stays off until the Windows app can read it)', ANDROID_BACKUP_WRITER === 'v2');
-check('canWriteV3() is false with the flag off', canWriteV3() === false);
+// 0) THE FLAG: the phone writes v3 in the same build that ships the Windows reader. That is the condition the flag
+//    sets for itself («flip it in the SAME release that ships the PC reader»), and this release is that one.
+check('writer flag is v3: the phone writes the compressed container', ANDROID_BACKUP_WRITER === 'v3');
+check('canWriteV3() is true in this runtime (gzip + WebCrypto present)', canWriteV3() === true);
 
 // 1) A live db with real migrations and enough content that compression is measurable.
 const livePath = path.join(tmp, 'live.db');
