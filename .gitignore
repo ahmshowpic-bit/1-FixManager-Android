@@ -1,6 +1,7 @@
 
 # Dependencies and build output (never commit these)
 node_modules/
+node_modules
 frontend/node_modules/
 dist/
 build/
