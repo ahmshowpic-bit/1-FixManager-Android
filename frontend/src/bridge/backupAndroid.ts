@@ -49,7 +49,6 @@ async function writeIndex(i: Record<string, Meta>): Promise<void> {
 const metaOf = (h: { v: number; platform?: 'android' | 'pc'; schemaVersion?: number }): Meta => ({ platform: h.platform ?? (h.v === 1 ? 'pc' : 'android'), ...(h.schemaVersion !== undefined ? { schemaVersion: h.schemaVersion } : {}) });
 
 const b64 = (b: Uint8Array): string => { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]!); return btoa(s); };
-const unb64 = (s: string): Uint8Array => { const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; };
 
 async function ensureDir(): Promise<void> {
   try { await Filesystem.mkdir({ path: DIR, directory: Directory.Data, recursive: true }); }
