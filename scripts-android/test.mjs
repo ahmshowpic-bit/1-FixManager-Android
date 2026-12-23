@@ -14,6 +14,7 @@ run('../tests-android/backup-v2-proof.ts', root + 'backend');
 run('../tests-android/backup-v3-proof.ts', root + 'backend');
 run('../tests-android/backup-progress-proof.ts', root + 'backend');
 run('../tests-android/backup-keepalive-proof.ts', root);
+run('../tests-android/backup-partial-write-proof.ts', root);
 run('../tests-android/sync-foundation-proof.ts', root + 'backend');
 run('../tests-android/firestore-config-proof.ts', root + 'backend');
 run('../tests-android/firebase-config-injection-proof.ts', root + 'backend');

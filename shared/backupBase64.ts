@@ -18,6 +18,11 @@ export const B64_SLICE = 3 * 1024 * 1024;
 /** base64 characters per slice. A multiple of 4, so every slice decodes on its own. */
 export const B64_CHARS = 4 * 1024 * 1024;
 
+/** The byte ranges a file is written in: every byte once, in order, no gaps and no overlaps. */
+export function* sliceRanges(total: number, size: number = B64_SLICE): Generator<[number, number]> {
+  for (let at = 0; at < total; at += size) yield [at, Math.min(at + size, total)];
+}
+
 export async function b64Async(bytes: Uint8Array, onProgress?: ByteProgress): Promise<string> {
   const parts: string[] = [];
   const total = bytes.length;

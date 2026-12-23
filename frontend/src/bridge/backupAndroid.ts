@@ -26,13 +26,14 @@ import {
 import type { BackupHeaderV2, BackupHeaderV3 } from '../../../backend/src/modules/settings/backupFormat.async';
 import { canWriteV3 } from '../../../shared/backupWriter';
 import type { BackupPhase } from '../../../shared/backupProgress';
-import { b64Async, unb64Async } from '../../../shared/backupBase64';
+import { b64Async, unb64Async, sliceRanges } from '../../../shared/backupBase64';
+import { BACKUP_NAME, isPartialName } from '../../../shared/backupName';
 import { ensureIdRange } from '../../../backend/src/core/database/idRange';
 import type { ADb } from '../../../backend/src/core/database/adb';
 import { userTables, backupTables, prefixCreate, copyTablesInto, copyIndexesAndTriggersInto, replaceMainFrom, q } from '../../../backend/src/modules/settings/backupCopy';
 
 const DIR = 'backups';
-export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.msbak$/;
+export { BACKUP_NAME };
 
 
 export interface BackupInfo { name: string; size: number; createdAt: string; platform?: 'android' | 'pc'; schemaVersion?: number }
@@ -56,6 +57,32 @@ async function ensureDir(): Promise<void> {
     // Only accept an existing readable directory, not a permission/disk failure.
     await Filesystem.readdir({ path: DIR, directory: Directory.Data });
   }
+}
+
+/**
+ * Writes a file in base64 slices, appending each one.
+ *
+ * The plugin takes ONE base64 string, so writing a whole image meant building it and joining its pieces: at 79.8 MB
+ * that was a single 736 ms block, measured (tests-android/backup-progress-proof.ts). Appending 3 MB at a time keeps
+ * every string small and every block short, and it is what lets the copy be written as .part and renamed only once
+ * it has been read back and verified.
+ */
+async function writeInSlices(path: string, directory: Directory, bytes: Uint8Array, onProgress?: (done: number, total: number) => void): Promise<void> {
+  await Filesystem.deleteFile({ path, directory }).catch(() => undefined);
+  let wrote = false;
+  for (const [at, end] of sliceRanges(bytes.length)) {
+    const part = await b64Async(bytes.subarray(at, end));
+    if (wrote) await Filesystem.appendFile({ path, directory, data: part });
+    else { await Filesystem.writeFile({ path, directory, data: part }); wrote = true; }
+    onProgress?.(end, bytes.length);
+  }
+  if (!wrote) await Filesystem.writeFile({ path, directory, data: '' });
+}
+
+/** Bytes of a file in the app's backups directory. The name is checked by the callers that take one from outside. */
+async function readBackupBytes(name: string): Promise<Uint8Array> {
+  const r = await Filesystem.readFile({ path: `${DIR}/${name}`, directory: Directory.Data });
+  return await unb64Async(typeof r.data === 'string' ? r.data : await (r.data as Blob).text());
 }
 
 async function readBackupFile(name: string): Promise<Uint8Array> {
@@ -103,7 +130,12 @@ export class AndroidBackupService {
   async list(): Promise<BackupInfo[]> {
     await ensureDir();
     let names: string[] = [];
-    try { names = (await Filesystem.readdir({ path: DIR, directory: Directory.Data })).files.map((f) => f.name).filter((n) => BACKUP_NAME.test(n)); } catch { return []; }
+    try {
+      const all = (await Filesystem.readdir({ path: DIR, directory: Directory.Data })).files.map((f) => f.name);
+      // A copy killed mid-write leaves its .part behind; it is never a copy and is cleaned the next time the list is read.
+      for (const n of all.filter(isPartialName)) await Filesystem.deleteFile({ path: `${DIR}/${n}`, directory: Directory.Data }).catch(() => undefined);
+      names = all.filter((n) => BACKUP_NAME.test(n));
+    } catch { return []; }
     const out: BackupInfo[] = [];
     const index = await readIndex(); let dirty = false;
     for (const name of names) {
@@ -169,7 +201,7 @@ export class AndroidBackupService {
     const say = (f: number): void => { try { onProgress?.(f); } catch { /* progress never fails a copy */ } };
     say(0);
     const tmpName = `msbak-probe-${Date.now()}.db`;
-    await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: await b64Async(dbBytes, (done, total) => say(0.4 * (total ? done / total : 1))) });
+    await writeInSlices(tmpName, Directory.Cache, dbBytes, (done, total) => say(0.4 * (total ? done / total : 1)));
     say(0.45);
     try {
       const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
@@ -200,7 +232,7 @@ export class AndroidBackupService {
     const tmpName = `msbak-restore-${Date.now()}.db`;
     const keyClause = keyHex === null ? "KEY ''" : `KEY "x'${keyHex}'"`;
     // Slices, like the backup side: a 77 MB image in one pass freezes the WebView's only JS thread during a restore too.
-    await this.restoreStep('BK_RESTORE_WRITE', 'كتابة ملف النسخة المؤقت', async () => Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: await b64Async(dbBytes) }));
+    await this.restoreStep('BK_RESTORE_WRITE', 'كتابة ملف النسخة المؤقت', () => writeInSlices(tmpName, Directory.Cache, dbBytes));
     try {
       await this.restoreStep('BK_RESTORE_ATTACH', 'فتح ملف النسخة بالمفتاح', () => this.db.exec(`ATTACH DATABASE '${this.cachePath.replace(/'/g, "''")}/${tmpName}' AS msbak_restore ${keyClause}`));
       try {
@@ -235,7 +267,7 @@ export class AndroidBackupService {
       dbBytes = x.dbBytes; keyHex = [...x.key].map((b) => b.toString(16).padStart(2, '0')).join('');
     }
     const tmpName = `msbak-same-${Date.now()}.db`;
-    await Filesystem.writeFile({ path: tmpName, directory: Directory.Cache, data: await b64Async(dbBytes) });
+    await writeInSlices(tmpName, Directory.Cache, dbBytes);
     // v3 carries a PLAINTEXT image (keyHex === null), so the attached copy is opened with an empty key — the same
     // clause probeOpen/importIntoLive use. Without this the ATTACH asked for the key "x'null'" and the engine refused
     // it, which surfaced as «كلمة مرور النسخة الاحتياطية غير صحيحة» for a perfectly good v3 file.
@@ -304,16 +336,18 @@ export class AndroidBackupService {
       say('pack', 1); say('seal', 1);
       return packed;
     });
+    // Written as .part and renamed only after it has been read back and verified: a copy killed mid-write must never
+    // appear in the list as a whole one, and the name is the only thing the list trusts.
+    const partName = `${name}.part`;
     try {
       await this.step('BK_WRITE', 'حفظ ملف النسخة', async () => {
         say('save', 0);
-        const data = await b64Async(bytes, (done, total) => say('save', 0.8 * (total ? done / total : 1)));
-        await Filesystem.writeFile({ path: `${DIR}/${name}`, directory: Directory.Data, data });
+        await writeInSlices(`${DIR}/${partName}`, Directory.Data, bytes, (done, total) => say('save', 0.8 * (total ? done / total : 1)));
         say('save', 1);
       });
       await this.step('BK_READBACK', 'قراءة النسخة المحفوظة', async () => {
         try {
-          const stored = await readBackupFile(name);
+          const stored = await readBackupBytes(partName);
           say('verify', 0.15);
           if (writeV3) {
             const { plainDbBytes } = await openBackupV3(stored, password, (stage, done, total) => {
@@ -328,8 +362,10 @@ export class AndroidBackupService {
           say('verify', 1);
         } catch { throw new Error('saved image verification failed'); }
       });
+      await this.step('BK_RENAME', 'إتمام ملف النسخة', () => Filesystem.rename({ from: `${DIR}/${partName}`, to: `${DIR}/${name}`, directory: Directory.Data }));
     } catch (error) {
       // Never leave a file presented as a successful backup if read-back verification failed.
+      await Filesystem.deleteFile({ path: `${DIR}/${partName}`, directory: Directory.Data }).catch(() => undefined);
       await Filesystem.deleteFile({ path: `${DIR}/${name}`, directory: Directory.Data }).catch(() => undefined);
       throw error;
     }

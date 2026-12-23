@@ -82,7 +82,12 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
     try {
       await DriveBackup.ensureNotifications?.().catch(() => undefined);   // system notification for progress/result when the app is closed
       let name: string;
-      try { name = (await settingsApi.createBackup(pin)).name; }
+      try {
+        name = (await settingsApi.createBackup(pin)).name;
+        // Marked the moment the file exists: a process killed between the copy and the upload must still finish that
+        // upload on the next open, and the marker is the only thing that remembers it.
+        writePending(name);
+      }
       catch (e) {
         const m = (e as { message?: string } | null)?.message;
         saveAuto(afterBackupFail(loadAuto(), Date.now()));
