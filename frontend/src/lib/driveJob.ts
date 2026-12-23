@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
 import { backupKeepAlive } from './backupKeepAlive';
 import { planDriveResume } from '../../../shared/driveResume';
+import { clearsPending } from '../../../shared/driveFailure';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
 import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
@@ -65,7 +66,9 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
     if (opts.auto) await settingsApi.remove(name).catch(() => undefined);   // the Drive copy is the backup
     onDone();
   } catch (e) {
-    writePending(null);
+    // A transient failure keeps the debt (this marker and the native one), so it is retried on the next open; a
+    // permanent refusal drops it instead of retrying forever, and the reason is what the card shows.
+    if (clearsPending((e as { code?: string } | null)?.code)) writePending(null);
     saveAuto(afterBackupFail({ ...loadAuto(), failNoticeDay: gate.next.failNoticeDay }, Date.now()));
     const reason = driveErrorMessage(e);
     set({ phase: 'error', message: `لم يكتمل رفع النسخة. ${reason} النسخة المشفّرة موجودة داخل التطبيق.` });

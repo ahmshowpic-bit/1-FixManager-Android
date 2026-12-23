@@ -43,10 +43,11 @@ public class BackupUploadWorker extends Worker {
   if(name==null||!DriveBackupPlugin.NAME.matcher(name).matches())return Result.success();
   File f=new File(new File(ctx.getFilesDir(),"backups"),name);
   if(!f.isFile()||f.length()<=0){prefs.edit().remove("pending").apply();return Result.success();}
-  // Not linked (or the owner unlinked it): park, keep the debt, let the app finish it when there is a link again.
-  if(!prefs.getBoolean("linked",false))return Result.success();
+  // Not linked (or the owner unlinked it): permanent for the background. The native marker goes, with the reason left
+  // where the card can show it; the app keeps its own marker, so re-linking still finishes the debt when it is opened.
+  if(!prefs.getBoolean("linked",false))return permanent(prefs,"unlinked");
   GoogleSignInAccount acc=GoogleSignIn.getLastSignedInAccount(ctx);
-  if(acc==null||acc.getAccount()==null)return Result.success();
+  if(acc==null||acc.getAccount()==null)return permanent(prefs,"no-account");
   String token;
   try{
    token=GoogleAuthUtil.getToken(ctx,acc.getAccount(),"oauth2:"+DriveBackupPlugin.SCOPE);
@@ -62,12 +63,22 @@ public class BackupUploadWorker extends Worker {
    note(ctx,"تم رفع النسخة الاحتياطية","تم حفظ نسخة بياناتك في Google Drive.",100,true);
    return Result.success();
   }catch(DriveBackupPlugin.DriveError e){
-   if("NEEDS_CONSENT".equals(e.code))return Result.success();   // park, same as above
-   if("QUOTA".equals(e.code)||"API_DISABLED".equals(e.code)||"DENIED".equals(e.code))return Result.success();  // retrying cannot fix these
-   return Result.retry();
+   if("NEEDS_CONSENT".equals(e.code))return Result.success();   // consent: park, the app finishes it on open
+   if("QUOTA".equals(e.code)||"API_DISABLED".equals(e.code)||"DENIED".equals(e.code))return permanent(prefs,e.code);
+   return Result.retry();                                       // transient: keep the debt and try again
   }catch(Exception e){
    return Result.retry();
   }
+ }
+
+ /**
+  * A failure that retrying cannot fix: drop the native marker and leave the reason where the app shows it, so nothing
+  * spins in the background forever. The app's own marker is untouched, so the debt still surfaces when it is opened.
+  * The table is shared/driveFailure.ts; this is its background twin.
+  */
+ private static Result permanent(SharedPreferences prefs,String why){
+  prefs.edit().remove("pending").putString("lastError","drive upload parked: "+why).apply();
+  return Result.success();
  }
 
  /** Silent progress, same channel and id as the app's own upload notification so it replaces it rather than piling up. */
