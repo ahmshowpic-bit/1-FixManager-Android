@@ -5,9 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 import com.google.android.gms.auth.GoogleAuthUtil;
@@ -27,11 +29,16 @@ import org.json.JSONObject;
  * The token is minted with the context-based GoogleAuthUtil path (no Activity needed). When Google wants a fresh
  * consent screen the Worker cannot show it, so it PARKS: the pending marker stays, the work ends quietly, and the
  * next time the app is opened the normal resume path finishes the upload. An upload must never vanish silently.
+ *
+ * It runs as a LONG-RUNNING worker: setForegroundAsync on the app's own dataSync type and notification channel, so a
+ * slow line cannot hit the ten-minute window Android gives a plain worker and have the upload stopped exactly when it
+ * is most needed. The notification is the same «جارٍ رفع النسخة» the app shows today.
  */
 public class BackupUploadWorker extends Worker {
  static final String WORK="drive-backup-upload";
  static final String CHANNEL="fixmanager_drive_backup";
- static final int NID=7301;
+ static final int NID=7301;      // the running upload (the foreground notification)
+ static final int RESULT_NID=7302; // the result, on its own id so WorkManager's cleanup cannot take it with it
 
  public BackupUploadWorker(@NonNull Context context,@NonNull WorkerParameters params){super(context,params);}
 
@@ -43,6 +50,11 @@ public class BackupUploadWorker extends Worker {
   if(name==null||!DriveBackupPlugin.NAME.matcher(name).matches())return Result.success();
   File f=new File(new File(ctx.getFilesDir(),"backups"),name);
   if(!f.isFile()||f.length()<=0){prefs.edit().remove("pending").apply();return Result.success();}
+  // Long-running: without this Android gives the worker ten minutes and then asks it to stop, which is the one
+  // failure this whole feature exists to prevent. Not fatal if the platform refuses it - the upload still runs.
+  try{
+   setForegroundAsync(new ForegroundInfo(NID,build(ctx,"جارٍ رفع النسخة الاحتياطية إلى Google Drive","",0,false),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)).get();
+  }catch(Exception notAllowed){}
   // Not linked (or the owner unlinked it): permanent for the background. The native marker goes, with the reason left
   // where the card can show it; the app keeps its own marker, so re-linking still finishes the debt when it is opened.
   if(!prefs.getBoolean("linked",false))return permanent(prefs,"unlinked");
@@ -87,16 +99,24 @@ public class BackupUploadWorker extends Worker {
   note(ctx,"جارٍ رفع النسخة الاحتياطية إلى Google Drive",pct+"%",pct,false);
  }
 
+ private static Notification build(Context ctx,String title,String text,int percent,boolean finished){
+  ensureChannel(ctx);
+  return new NotificationCompat.Builder(ctx,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+    .setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+    .setProgress(100,percent,false).setOngoing(!finished).setAutoCancel(finished).build();
+ }
+
+ private static void ensureChannel(Context ctx){
+  NotificationManager m=(NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+  if(m!=null&&m.getNotificationChannel(CHANNEL)==null)m.createNotificationChannel(new NotificationChannel(CHANNEL,"نسخ Google Drive الاحتياطي",NotificationManager.IMPORTANCE_LOW));
+ }
+
  private static void note(Context ctx,String title,String text,int percent,boolean finished){
   try{
    NotificationManagerCompat nm=NotificationManagerCompat.from(ctx);
    if(!nm.areNotificationsEnabled())return;
-   NotificationManager m=(NotificationManager)ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-   if(m.getNotificationChannel(CHANNEL)==null)m.createNotificationChannel(new NotificationChannel(CHANNEL,"نسخ Google Drive الاحتياطي",NotificationManager.IMPORTANCE_LOW));
-   Notification n=new NotificationCompat.Builder(ctx,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
-     .setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-     .setProgress(100,percent,false).setOngoing(!finished).setAutoCancel(finished).build();
-   nm.notify(NID,n);
+   if(finished)nm.cancel(NID);
+   nm.notify(finished?RESULT_NID:NID,build(ctx,title,text,percent,finished));
   }catch(Exception ignored){}
  }
 }
