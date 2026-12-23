@@ -9,7 +9,7 @@
 import { MiniRouter, dispatch, type MiniRequest, type MiniResponse } from '../../../backend/src/bridge/miniexpress';
 import { AppError } from '../../../backend/src/core/errors';
 import type { AndroidBackupService } from './backupAndroid';
-import { clearBackupRun, finishBackupRun, publishBackupProgress } from '@/lib/backupRun';
+import { clearBackupRun, finishBackupRun, publishBackupProgress } from '../lib/backupRun';
 
 interface BackupMeta { lastBackupAt: string | null }
 

@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from 'react';
 import { overallPercent, type BackupPhase } from '../../../shared/backupProgress';
 
 /**
@@ -21,7 +20,6 @@ const set = (s: BackupRunState): void => { state = s; subs.forEach((f) => f()); 
 
 export const getBackupRun = (): BackupRunState => state;
 export const subscribeBackupRun = (f: () => void): (() => void) => { subs.add(f); return () => { subs.delete(f); }; };
-export const useBackupRun = (): BackupRunState => useSyncExternalStore(subscribeBackupRun, getBackupRun, getBackupRun);
 export const backupRunActive = (): boolean => state.phase !== 'idle' && state.phase !== 'done';
 
 /** The press that starts a copy. */

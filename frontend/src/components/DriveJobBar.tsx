@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { installAutoBackup } from '@/lib/autoBackup';
 import { dismissDriveJob, resumeDriveBackup, useDriveJob } from '@/lib/driveJob';
-import { useBackupRun } from '@/lib/backupRun';
+import { useBackupRun } from '@/lib/useBackupRun';
 
 /** Small non-blocking strip with the progress of a Drive backup (mounted once, in the app layout). */
 export function DriveJobBar() {
