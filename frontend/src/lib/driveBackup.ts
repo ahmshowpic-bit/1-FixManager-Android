@@ -17,6 +17,8 @@ export interface DriveBackupPlugin {
   reconcile?(data: { name: string }): Promise<{ local: boolean; found: boolean; id?: string }>;
   clearNotification?(): Promise<void>;
   keepAlive?(): Promise<{ started: boolean }>;
+  /** The stage of the copy that is running, shown in the system notification while the app is in the background. */
+  backupProgress?(data: { title: string; text: string; percent: number }): Promise<void>;
   releaseKeepAlive?(): Promise<void>;
   addListener(event: 'progress', fn: (p: { name: string; sent: number; total: number; percent: number }) => void): Promise<{ remove: () => Promise<void> }>;
   addListener(event: 'downloadProgress', fn: (p: { id: string; received: number; total: number }) => void): Promise<{ remove: () => Promise<void> }>;
@@ -37,6 +39,7 @@ export const DriveBackup: DriveBackupPlugin = {
   clearNotification: async () => { await impl().clearNotification?.(); },
   keepAlive: async () => (impl().keepAlive ? impl().keepAlive!() : { started: false }),
   releaseKeepAlive: async () => { await impl().releaseKeepAlive?.(); },
+  backupProgress: async (d) => { await impl().backupProgress?.(d); },
   ensureNotifications: async () => (impl().ensureNotifications ? impl().ensureNotifications!() : { granted: false }),
 };
 

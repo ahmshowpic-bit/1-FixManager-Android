@@ -482,6 +482,11 @@ public class DriveBackupPlugin extends Plugin {
   catch(Exception e){r.put("started",false);}
   call.resolve(r);
  }
+ /** The stage of the copy being made (preparing, compressing, encrypting, saving, checking), so the notification tells the truth while the app is in the background and the web view cannot repaint. */
+ @PluginMethod public void backupProgress(PluginCall call){
+  try{note(call.getString("title","جارٍ إنشاء النسخة الاحتياطية"),call.getString("text",""),call.getInt("percent",0),false);}catch(Exception ignored){}
+  call.resolve();
+ }
  /** Foreground service so sync/first transfer continues in the background with progress. */
  @PluginMethod public void syncKeepAlive(PluginCall call){
   JSObject r=new JSObject();

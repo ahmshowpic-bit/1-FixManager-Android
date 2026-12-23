@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
+import { backupKeepAlive } from './backupKeepAlive';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
 import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
@@ -77,7 +78,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
   void (async () => {
     const startedAt = Date.now();
     if (!(await featureEntitledNow('backup'))) { set({ phase: 'idle' }); return; }
-    await DriveBackup.keepAlive?.().catch(() => undefined);
+    await backupKeepAlive.begin();
     try {
       await DriveBackup.ensureNotifications?.().catch(() => undefined);   // system notification for progress/result when the app is closed
       let name: string;
@@ -90,7 +91,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
       }
       onDone();
       await upload(name, startedAt, onDone, opts);
-    } finally { await DriveBackup.releaseKeepAlive?.().catch(() => undefined); }
+    } finally { await backupKeepAlive.end(); }
   })();
   return true;
 }
