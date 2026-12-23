@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
+import { backupKeepAlive } from './backupKeepAlive';
+import { planDriveResume } from '../../../shared/driveResume';
+import { clearsPending } from '../../../shared/driveFailure';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
 import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
@@ -54,6 +57,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
   try {
     await DriveBackup.backup({ name, notifyFail: gate.allowed });
     writePending(null);
+    void DriveBackup.cancelUpload?.().catch(() => undefined);   // verified: nothing is owed any more
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
     set({ phase: 'idle' });                               // background success is silent; manual backup reports back
@@ -62,7 +66,9 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
     if (opts.auto) await settingsApi.remove(name).catch(() => undefined);   // the Drive copy is the backup
     onDone();
   } catch (e) {
-    writePending(null);
+    // A transient failure keeps the debt (this marker and the native one), so it is retried on the next open; a
+    // permanent refusal drops it instead of retrying forever, and the reason is what the card shows.
+    if (clearsPending((e as { code?: string } | null)?.code)) writePending(null);
     saveAuto(afterBackupFail({ ...loadAuto(), failNoticeDay: gate.next.failNoticeDay }, Date.now()));
     const reason = driveErrorMessage(e);
     set({ phase: 'error', message: `لم يكتمل رفع النسخة. ${reason} النسخة المشفّرة موجودة داخل التطبيق.` });
@@ -77,11 +83,19 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
   void (async () => {
     const startedAt = Date.now();
     if (!(await featureEntitledNow('backup'))) { set({ phase: 'idle' }); return; }
-    await DriveBackup.keepAlive?.().catch(() => undefined);
+    await backupKeepAlive.begin();
     try {
       await DriveBackup.ensureNotifications?.().catch(() => undefined);   // system notification for progress/result when the app is closed
       let name: string;
-      try { name = (await settingsApi.createBackup(pin)).name; }
+      try {
+        name = (await settingsApi.createBackup(pin)).name;
+        // Marked the moment the file exists: a process killed between the copy and the upload must still finish that
+        // upload on the next open, and the marker is the only thing that remembers it.
+        writePending(name);
+        // And handed to WorkManager as well, which is the only path that survives a reboot. Unique work with KEEP, so
+        // this never queues a second upload over the one about to run here; it uploads the file that already exists.
+        void DriveBackup.scheduleUpload?.({ name }).catch(() => undefined);
+      }
       catch (e) {
         const m = (e as { message?: string } | null)?.message;
         saveAuto(afterBackupFail(loadAuto(), Date.now()));
@@ -90,7 +104,7 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
       }
       onDone();
       await upload(name, startedAt, onDone, opts);
-    } finally { await DriveBackup.releaseKeepAlive?.().catch(() => undefined); }
+    } finally { await backupKeepAlive.end(); }
   })();
   return true;
 }
@@ -100,13 +114,20 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
 export async function resumeDriveBackup(onDone: () => void): Promise<void> {
   if (!(await featureEntitledNow('backup'))) return;
   const name = readPending();
-  if (!name || driveJobBusy()) { if (!driveJobBusy()) await DriveBackup.clearNotification?.().catch(() => undefined); return; }
-  // the pending marker stays until the upload really ends (upload() clears it), so a second interruption still resumes
-  try { if (!(await DriveBackup.status()).connected) { await DriveBackup.clearNotification?.().catch(() => undefined); return; } } catch { return; }
+  const busy = driveJobBusy();
+  // Drive is asked only when the answer can change what happens (shared/driveResume.ts holds the rule).
+  const connected = name && !busy ? await DriveBackup.status().then((s) => s.connected).catch(() => false) : false;
   let landed = false;
-  try { landed = !!(await DriveBackup.reconcile?.({ name }))?.found; } catch { landed = false; }
-  if (landed) {
+  if (name && !busy && connected) { try { landed = !!(await DriveBackup.reconcile?.({ name }))?.found; } catch { landed = false; } }
+  const action = planDriveResume({ pending: name, busy, connected: !!connected, found: landed });
+  if (action === 'busy') return;
+  if (action === 'nothing') { await DriveBackup.clearNotification?.().catch(() => undefined); return; }
+  // The marker is kept while Drive is unlinked: the debt outlives the link, and linking again must finish it.
+  if (action === 'wait-for-drive') { await DriveBackup.clearNotification?.().catch(() => undefined); return; }
+  if (!name) return;
+  if (action === 'finish') {
     writePending(null);
+    void DriveBackup.cancelUpload?.().catch(() => undefined);
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);

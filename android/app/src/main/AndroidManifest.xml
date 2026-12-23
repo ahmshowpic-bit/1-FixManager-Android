@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="false"
@@ -40,6 +40,13 @@
         <service android:name=".DriveKeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".SyncKeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".UpdateKeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- WorkManager's own foreground service, which carries the long-running upload. On targetSdk 34+ a foreground
+             service must declare a type before it can be started with one, and WorkManager's manifest entry has none,
+             so the type is merged in here. Without it the platform refuses the foreground start and the upload loses
+             its long-running window (a plain worker is stopped after ten minutes). -->
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
     <queries>

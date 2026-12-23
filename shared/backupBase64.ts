@@ -9,6 +9,8 @@
  *
  * Pure (btoa/atob/setTimeout only): tests-android/backup-progress-proof.ts measures it without a phone.
  */
+import { yieldToMacrotask } from './backupYield';
+
 export type ByteProgress = (done: number, total: number) => void;
 
 /** Raw bytes per slice. A multiple of 3, so each slice's base64 has no '=' padding in the middle of the stream. */
@@ -16,7 +18,10 @@ export const B64_SLICE = 3 * 1024 * 1024;
 /** base64 characters per slice. A multiple of 4, so every slice decodes on its own. */
 export const B64_CHARS = 4 * 1024 * 1024;
 
-const yieldToLoop = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+/** The byte ranges a file is written in: every byte once, in order, no gaps and no overlaps. */
+export function* sliceRanges(total: number, size: number = B64_SLICE): Generator<[number, number]> {
+  for (let at = 0; at < total; at += size) yield [at, Math.min(at + size, total)];
+}
 
 export async function b64Async(bytes: Uint8Array, onProgress?: ByteProgress): Promise<string> {
   const parts: string[] = [];
@@ -29,7 +34,7 @@ export async function b64Async(bytes: Uint8Array, onProgress?: ByteProgress): Pr
     }
     parts.push(btoa(s));
     onProgress?.(end, total);
-    if (end < total) await yieldToLoop();
+    if (end < total) await yieldToMacrotask();
   }
   return parts.join('');
 }
@@ -43,7 +48,7 @@ export async function unb64Async(text: string, onProgress?: ByteProgress): Promi
     for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
     pieces.push(u); size += u.length;
     onProgress?.(end, text.length);
-    if (end < text.length) await yieldToLoop();
+    if (end < text.length) await yieldToMacrotask();
   }
   const out = new Uint8Array(size); let o = 0;
   for (const piece of pieces) { out.set(piece, o); o += piece.length; }

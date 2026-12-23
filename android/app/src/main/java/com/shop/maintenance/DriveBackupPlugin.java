@@ -184,7 +184,6 @@ public class DriveBackupPlugin extends Plugin {
  /** The last Google failure, kept so the card can show it after the toast is gone. */
  void rememberError(String detail){try{prefs().edit().putString("lastError",detail==null?null:(detail.length()>300?detail.substring(0,300):detail)).apply();}catch(Exception e){}}
 
-
  @PluginMethod public void connect(PluginCall call){
   if(launcher==null||getActivity()==null){call.reject("تعذّر فتح تسجيل الدخول.","FAILED");return;}
   if(pendingConnect!=null){call.reject("تسجيل الدخول جارٍ بالفعل.","BUSY");return;}
@@ -263,32 +262,13 @@ public class DriveBackupPlugin extends Plugin {
   });
  }
 
- private HttpURLConnection open(String url,String method,String token)throws IOException{
-  HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-  c.setRequestMethod(method);c.setConnectTimeout(20000);c.setReadTimeout(60000);
-  c.setRequestProperty("Authorization","Bearer "+token);return c;
- }
+ private HttpURLConnection open(String url,String method,String token)throws IOException{return DriveUpload.open(url,method,token);}
  /** Drive's own error text, shortened. It never contains our token. */
  static String brief(String body){String b=body==null?"":body.replaceAll("\\s+"," ").trim();return b.isEmpty()?"بدون نص":(b.length()>160?b.substring(0,160):b);}
- private void check(HttpURLConnection c)throws Exception{
-  int code=c.getResponseCode();if(code>=200&&code<300)return;
-  String body="";try(InputStream e=c.getErrorStream()){if(e!=null)body=new String(readAll(e),"UTF-8");}
-  if(code==401)throw new DriveError("NEEDS_CONSENT","الحساب مرتبط، لكن Google رفض الصلاحية الحالية. اضغط تأكيد الصلاحية.");
-  if(code==403&&body.contains("storageQuota"))throw new DriveError("QUOTA","مساحة Google Drive ممتلئة.");
-  if(code==403&&(body.contains("accessNotConfigured")||body.contains("SERVICE_DISABLED")))throw new DriveError("API_DISABLED","خدمة Google Drive غير مفعّلة للتطبيق.");
-  if(code==403)throw new DriveError("DENIED","لم تُمنح الصلاحية المطلوبة.");
-  throw new DriveError("FAILED","تعذّرت العملية مع Google Drive. حاول مرة أخرى.");
- }
- static byte[] readAll(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;while((n=in.read(b))>0)o.write(b,0,n);return o.toByteArray();}
+ private void check(HttpURLConnection c)throws Exception{DriveUpload.check(c);}
+ static byte[] readAll(InputStream in)throws IOException{return DriveUpload.readAll(in);}
 
- private List<JSONObject> listFiles(String token)throws Exception{
-  String url="https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&orderBy="+URLEncoder.encode("createdTime desc","UTF-8")+"&fields="+URLEncoder.encode("files(id,name,size,createdTime,appProperties)","UTF-8");
-  HttpURLConnection c=open(url,"GET",token);check(c);
-  JSONArray a=new JSONObject(new String(readAll(c.getInputStream()),"UTF-8")).getJSONArray("files");
-  List<JSONObject> out=new ArrayList<>();
-  for(int i=0;i<a.length();i++){JSONObject f=a.getJSONObject(i);if(DRIVE_NAME.matcher(f.optString("name")).matches())out.add(f);}
-  return out;
- }
+ private List<JSONObject> listFiles(String token)throws Exception{return DriveUpload.listFiles(token);}
  private static String platformOf(JSONObject f){String n=f.optString("name");JSONObject ap=f.optJSONObject("appProperties");String p=ap!=null?ap.optString("platform",""):"";return p.isEmpty()?(n.startsWith("pc-")?"pc":"android"):p;}
  private JSObject toJs(JSONObject f)throws Exception{JSObject o=new JSObject();o.put("id",f.getString("id"));String n=f.getString("name");o.put("name",n);o.put("localName",n.replaceFirst("^(android|pc)-",""));o.put("platform",platformOf(f));JSONObject ap=f.optJSONObject("appProperties");o.put("format",ap!=null?ap.optString("format",""):"");o.put("size",Long.parseLong(f.optString("size","0")));o.put("createdTime",f.optString("createdTime"));return o;}
 
@@ -306,89 +286,7 @@ public class DriveBackupPlugin extends Plugin {
  static final int RESUMABLE_TRIES=6;
 
  /** The container version the file really is (header JSON "v"), so Drive's appProperties never lie about the format. */
- private static String formatOf(File f){
-  try(RandomAccessFile raf=new RandomAccessFile(f,"r")){
-   byte[] head=new byte[12];
-   if(raf.read(head)<12||!"MSBAK001".equals(new String(head,0,8,"UTF-8")))return FORMAT;
-   long len=((long)(head[8]&0xff)<<24)|((long)(head[9]&0xff)<<16)|((long)(head[10]&0xff)<<8)|(long)(head[11]&0xff);
-   if(len<2||len>65536)return FORMAT;
-   byte[] hb=new byte[(int)len];
-   if(raf.read(hb)<hb.length)return FORMAT;
-   int v=new JSONObject(new String(hb,"UTF-8")).optInt("v",0);
-   return v==2?"msbak-v2":(v==3?"msbak-v3":FORMAT);
-  }catch(Exception e){return FORMAT;}
- }
-
- private JSONObject metadata(String name,String format)throws Exception{
-  return new JSONObject().put("name",PLATFORM+"-"+name).put("parents",new JSONArray().put("appDataFolder"))
-   .put("appProperties",new JSONObject().put("app","fixmanager").put("platform",PLATFORM).put("format",format));
- }
-
- /** Last byte Drive reports for a "Range: bytes=0-N" header, or -1 when there is none. */
- private static long rangeEnd(String range){
-  if(range==null)return -1;int i=range.lastIndexOf('-');if(i<0)return -1;
-  try{return Long.parseLong(range.substring(i+1).trim());}catch(NumberFormatException e){return -1;}
- }
-
- /** Opens a resumable session with the same metadata the single-shot upload used, and returns its URI. */
- private String startSession(String token,File f,String name,String format)throws Exception{
-  HttpURLConnection c=open("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields="+URLEncoder.encode("id,name,size,createdTime,appProperties","UTF-8"),"POST",token);
-  c.setInstanceFollowRedirects(false);
-  c.setDoOutput(true);
-  c.setRequestProperty("Content-Type","application/json; charset=UTF-8");
-  c.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
-  c.setRequestProperty("X-Upload-Content-Length",String.valueOf(f.length()));
-  byte[] body=metadata(name,format).toString().getBytes("UTF-8");
-  c.setFixedLengthStreamingMode(body.length);
-  try(OutputStream out=c.getOutputStream()){out.write(body);}
-  check(c);
-  String loc=c.getHeaderField("Location");
-  if(loc==null||!loc.startsWith("https://"))throw new DriveError("FAILED","لم يبدأ الرفع المتواصل مع Google Drive. أعد المحاولة.");
-  return loc;
- }
-
- /** What Drive already holds for a session: offset>0 = resume from there, made!=null = the file is finished. */
- static final class Probe{final long offset;final JSONObject made;Probe(long o,JSONObject m){offset=o;made=m;}}
-
- private Probe probe(String token,String session,long total)throws Exception{
-  HttpURLConnection c=open(session,"PUT",token);
-  c.setInstanceFollowRedirects(false);
-  c.setDoOutput(true);
-  c.setRequestProperty("Content-Range","bytes */"+total);
-  c.setFixedLengthStreamingMode(0);
-  c.getOutputStream().close();
-  int code=c.getResponseCode();
-  if(code==308)return new Probe(Math.max(0,rangeEnd(c.getHeaderField("Range"))+1),null);
-  if(code==404||code==410)throw new DriveError("SESSION_GONE","انتهت جلسة الرفع.");
-  check(c);
-  return new Probe(total,new JSONObject(new String(readAll(c.getInputStream()),"UTF-8")));
- }
-
- /** One PUT of the next chunk. Returns null when Drive kept only part of it (probe() then says how much). */
- private JSONObject putChunk(String token,String session,File f,String name,long from,long total)throws Exception{
-  long to=Math.min(total,from+CHUNK)-1;
-  HttpURLConnection c=open(session,"PUT",token);
-  c.setInstanceFollowRedirects(false);
-  c.setDoOutput(true);
-  c.setRequestProperty("Content-Range","bytes "+from+"-"+to+"/"+total);
-  c.setFixedLengthStreamingMode(to-from+1);
-  long at=from;int lastPct=-1;
-  try(OutputStream out=c.getOutputStream();RandomAccessFile raf=new RandomAccessFile(f,"r")){
-   raf.seek(from);
-   byte[] b=new byte[65536];long left=to-from+1;
-   while(left>0){
-    int n=raf.read(b,0,(int)Math.min(b.length,left));
-    if(n<=0)throw new DriveError("FAILED","تغيّر ملف النسخة أثناء الرفع. أعد المحاولة.");
-    out.write(b,0,n);left-=n;at+=n;
-    int pct=(int)(at*100/Math.max(1,total));
-    if(pct!=lastPct){lastPct=pct;JSObject pr=new JSObject();pr.put("name",name);pr.put("sent",at);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);if(pct%2==0||pct==100)note("جارٍ رفع النسخة الاحتياطية إلى Google Drive",pct+"%",pct,false);}
-   }
-  }
-  int code=c.getResponseCode();
-  if(code==308)return null;
-  check(c);
-  return new JSONObject(new String(readAll(c.getInputStream()),"UTF-8"));
- }
+ private static String formatOf(File f){return DriveUpload.formatOf(f);}
 
  /**
   * Uploads one backup through a resumable session: the file goes up in 1 MB chunks, and after a dropped connection the
@@ -396,35 +294,10 @@ public class DriveBackupPlugin extends Plugin {
   * appProperties, size verification and the retention rules are unchanged: only the transport is different.
   */
  private JSONObject sendResumable(String token,File f,String name,String format)throws Exception{
-  final long total=f.length();
-  String session=startSession(token,f,name,format);
-  long sent=0;int tries=0;
-  while(true){
-   long before=sent;
-   try{
-    if(sent>=total){
-     Probe p=probe(token,session,total);
-     if(p.made!=null)return p.made;
-     sent=p.offset;
-    }else{
-     JSONObject made=putChunk(token,session,f,name,sent,total);
-     if(made!=null)return made;
-     Probe p=probe(token,session,total);
-     if(p.made!=null)return p.made;
-     sent=p.offset;
-    }
-    tries=0;
-   }catch(IOException e){
-    if(++tries>RESUMABLE_TRIES)throw e;
-    Thread.sleep(1500L*tries);
-    try{sent=Math.max(sent,probe(token,session,total).offset);}   // resume where Drive stopped, never rewind
-    catch(DriveError gone){session=startSession(token,f,name,format);sent=0;}
-   }catch(DriveError e){
-    if(!"SESSION_GONE".equals(e.code)||++tries>RESUMABLE_TRIES)throw e;
-    session=startSession(token,f,name,format);sent=0;
-   }
-   if(sent<=before&&sent<total&&++tries>RESUMABLE_TRIES)throw new DriveError("FAILED","لم يتقدّم رفع النسخة. تحقق من الاتصال وأعد المحاولة.");
-  }
+  return DriveUpload.sendResumable(token,f,name,format,(n,sent,total,pct)->{
+   JSObject pr=new JSObject();pr.put("name",n);pr.put("sent",sent);pr.put("total",total);pr.put("percent",pct);notifyListeners("progress",pr);
+   if(pct%2==0||pct==100)note("جارٍ رفع النسخة الاحتياطية إلى Google Drive",pct+"%",pct,false);
+  });
  }
 
  @PluginMethod public void backup(PluginCall call){
@@ -482,6 +355,11 @@ public class DriveBackupPlugin extends Plugin {
   catch(Exception e){r.put("started",false);}
   call.resolve(r);
  }
+ /** The stage of the copy being made (preparing, compressing, encrypting, saving, checking), so the notification tells the truth while the app is in the background and the web view cannot repaint. */
+ @PluginMethod public void backupProgress(PluginCall call){
+  try{note(call.getString("title","جارٍ إنشاء النسخة الاحتياطية"),call.getString("text",""),call.getInt("percent",0),false);}catch(Exception ignored){}
+  call.resolve();
+ }
  /** Foreground service so sync/first transfer continues in the background with progress. */
  @PluginMethod public void syncKeepAlive(PluginCall call){
   JSObject r=new JSObject();
@@ -493,6 +371,30 @@ public class DriveBackupPlugin extends Plugin {
  }
  @PluginMethod public void syncReleaseKeepAlive(PluginCall call){
   try{getContext().stopService(new android.content.Intent(getContext(),SyncKeepAliveService.class));}catch(Exception ignored){}
+  call.resolve();
+ }
+ /**
+  * The copy exists: hand its upload to WorkManager as well, so it still finishes if this process dies or the phone
+  * restarts. The work is unique with KEEP - a second one is never queued over a running one - and it only ever uploads
+  * the file that is already here.
+  */
+ @PluginMethod public void scheduleUpload(PluginCall call){
+  String name=call.getString("name","");
+  if(name==null||!NAME.matcher(name).matches()){call.reject("اسم النسخة غير صالح.","FAILED");return;}
+  try{
+   prefs().edit().putString("pending",name).apply();
+   androidx.work.Constraints c=new androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build();
+   androidx.work.OneTimeWorkRequest w=new androidx.work.OneTimeWorkRequest.Builder(BackupUploadWorker.class).setConstraints(c)
+    .setInputData(new androidx.work.Data.Builder().putString("name",name).build())
+    .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL,30,java.util.concurrent.TimeUnit.SECONDS).build();
+   androidx.work.WorkManager.getInstance(getContext()).enqueueUniqueWork(BackupUploadWorker.WORK,androidx.work.ExistingWorkPolicy.KEEP,w);
+   call.resolve();
+  }catch(Exception e){call.reject("تعذّر تجهيز رفع النسخة في الخلفية.","FAILED");}
+ }
+ /** The upload is verified: nothing is owed any more, so the queued work and the marker go. */
+ @PluginMethod public void cancelUpload(PluginCall call){
+  try{androidx.work.WorkManager.getInstance(getContext()).cancelUniqueWork(BackupUploadWorker.WORK);}catch(Exception ignored){}
+  prefs().edit().remove("pending").apply();
   call.resolve();
  }
  @PluginMethod public void releaseKeepAlive(PluginCall call){
@@ -520,3 +422,4 @@ public class DriveBackupPlugin extends Plugin {
   });
  }
 }
+

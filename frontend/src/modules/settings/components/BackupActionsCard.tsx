@@ -10,6 +10,7 @@ import { SecretStore } from '@/lib/secretStore';
 import { clearBackupPinNeeded } from '@/lib/autoBackup';
 import { takeOnce } from './backupTake';
 import { beginBackupRun, clearBackupRun } from '@/lib/backupRun';
+import { backupKeepAlive } from '@/lib/backupKeepAlive';
 import { useBackupRun } from '@/lib/useBackupRun';
 import { phaseLabel } from '../../../../../shared/backupProgress';
 import { runPending } from '@/lib/pendingAction';
@@ -96,7 +97,12 @@ export function BackupActionsCard() {
         },
         askPin: askForPin,
         savePin: async (chosen) => { await SecretStore.set(chosen); clearBackupPinNeeded(); },
-        create: (withPin) => { beginBackupRun(); return settingsApi.createBackup(withPin); },
+        // The service is held for exactly as long as the copy runs: leaving the app no longer ends the copy.
+        create: async (withPin) => {
+          beginBackupRun();
+          await backupKeepAlive.begin();
+          try { return await settingsApi.createBackup(withPin); } finally { await backupKeepAlive.end(); }
+        },
         saveOut: (created) => settingsApi.download(created.name),
       });
       if (!result.made) {

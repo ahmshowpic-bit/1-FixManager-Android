@@ -7,6 +7,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { scrypt, scryptAsync } from '@noble/hashes/scrypt.js';
 import { AppError } from '../../core/errors';
+import { yieldToMacrotask } from '../../../../shared/backupYield';
 
 
 import type { BackupHeader } from './backupFormat';
@@ -227,7 +228,6 @@ export type OpenProgress = (stage: OpenStage, done: number, total: number) => vo
  * tests-android/backup-progress-proof.ts asserts the container is byte-identical to the one-shot write.
  */
 const STREAM_CHUNK = 2 * 1024 * 1024;
-const yieldToLoop = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
 
 async function streamAll(readable: ReadableStream<Uint8Array>, onProgress?: ByteProgress): Promise<Uint8Array<ArrayBuffer>> {
   const reader = readable.getReader();
@@ -237,7 +237,7 @@ async function streamAll(readable: ReadableStream<Uint8Array>, onProgress?: Byte
     if (done) break;
     chunks.push(value); size += value.length; sinceYield += value.length;
     onProgress?.(size, 0);
-    if (sinceYield >= STREAM_CHUNK) { sinceYield = 0; await yieldToLoop(); }
+    if (sinceYield >= STREAM_CHUNK) { sinceYield = 0; await yieldToMacrotask(); }
   }
   const out = new Uint8Array(size); let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }
@@ -256,7 +256,7 @@ async function gzipBytes(input: Uint8Array<ArrayBuffer>, onProgress?: ByteProgre
     const end = Math.min(at + STREAM_CHUNK, total);
     await w.write(input.subarray(at, end));
     onProgress?.(end, total);
-    if (end < total) await yieldToLoop();
+    if (end < total) await yieldToMacrotask();
   }
   if (total === 0) onProgress?.(0, 0);
   await w.close();
@@ -273,7 +273,7 @@ async function gunzipBytes(input: Uint8Array<ArrayBuffer>, onProgress?: ByteProg
   for (let at = 0; at < total; at += STREAM_CHUNK) {
     const end = Math.min(at + STREAM_CHUNK, total);
     await w.write(input.subarray(at, end));
-    if (end < total) await yieldToLoop();
+    if (end < total) await yieldToMacrotask();
   }
   await w.close();
   return out;

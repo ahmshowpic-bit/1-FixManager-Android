@@ -207,7 +207,9 @@ export function AppLayout() {
       <ShiftSummaryDialog open={summaryOpen} onLock={() => void doLock()} onCancel={() => setSummaryOpen(false)} />
       <FundShortfallHost />
       {(isPhoneBuild()) && current === 'manager' && <DriveNudge />}
-      {(isPhoneBuild()) && current === 'manager' && <DriveJobBar />}
+      {/* Mounted on every screen, not only the manager one: this is what installs the auto-copy timers and finishes a
+          backup upload that a killed process left owed. On another screen it renders nothing while it is idle. */}
+      {isPhoneBuild() && <DriveJobBar />}
       {isPhoneBuild() && pinPromptOpen ? <BackupPinPrompt onDone={() => setPinPromptOpen(false)} /> : null}
     </div>
     </QuickActionsProvider>
