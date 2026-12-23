@@ -373,6 +373,30 @@ public class DriveBackupPlugin extends Plugin {
   try{getContext().stopService(new android.content.Intent(getContext(),SyncKeepAliveService.class));}catch(Exception ignored){}
   call.resolve();
  }
+ /**
+  * The copy exists: hand its upload to WorkManager as well, so it still finishes if this process dies or the phone
+  * restarts. The work is unique with KEEP - a second one is never queued over a running one - and it only ever uploads
+  * the file that is already here.
+  */
+ @PluginMethod public void scheduleUpload(PluginCall call){
+  String name=call.getString("name","");
+  if(name==null||!NAME.matcher(name).matches()){call.reject("اسم النسخة غير صالح.","FAILED");return;}
+  try{
+   prefs().edit().putString("pending",name).apply();
+   androidx.work.Constraints c=new androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build();
+   androidx.work.OneTimeWorkRequest w=new androidx.work.OneTimeWorkRequest.Builder(BackupUploadWorker.class).setConstraints(c)
+    .setInputData(new androidx.work.Data.Builder().putString("name",name).build())
+    .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL,30,java.util.concurrent.TimeUnit.SECONDS).build();
+   androidx.work.WorkManager.getInstance(getContext()).enqueueUniqueWork(BackupUploadWorker.WORK,androidx.work.ExistingWorkPolicy.KEEP,w);
+   call.resolve();
+  }catch(Exception e){call.reject("تعذّر تجهيز رفع النسخة في الخلفية.","FAILED");}
+ }
+ /** The upload is verified: nothing is owed any more, so the queued work and the marker go. */
+ @PluginMethod public void cancelUpload(PluginCall call){
+  try{androidx.work.WorkManager.getInstance(getContext()).cancelUniqueWork(BackupUploadWorker.WORK);}catch(Exception ignored){}
+  prefs().edit().remove("pending").apply();
+  call.resolve();
+ }
  @PluginMethod public void releaseKeepAlive(PluginCall call){
   try{getContext().stopService(new android.content.Intent(getContext(),DriveKeepAliveService.class));}catch(Exception ignored){}
   call.resolve();

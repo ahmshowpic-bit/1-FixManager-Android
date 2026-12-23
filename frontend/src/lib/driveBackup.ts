@@ -19,6 +19,10 @@ export interface DriveBackupPlugin {
   keepAlive?(): Promise<{ started: boolean }>;
   /** The stage of the copy that is running, shown in the system notification while the app is in the background. */
   backupProgress?(data: { title: string; text: string; percent: number }): Promise<void>;
+  /** Hand this copy's upload to WorkManager, so it still finishes after a process death or a reboot. */
+  scheduleUpload?(data: { name: string }): Promise<void>;
+  /** The upload is verified: cancel the queued work and clear the pending marker. */
+  cancelUpload?(): Promise<void>;
   releaseKeepAlive?(): Promise<void>;
   addListener(event: 'progress', fn: (p: { name: string; sent: number; total: number; percent: number }) => void): Promise<{ remove: () => Promise<void> }>;
   addListener(event: 'downloadProgress', fn: (p: { id: string; received: number; total: number }) => void): Promise<{ remove: () => Promise<void> }>;
@@ -40,6 +44,8 @@ export const DriveBackup: DriveBackupPlugin = {
   keepAlive: async () => (impl().keepAlive ? impl().keepAlive!() : { started: false }),
   releaseKeepAlive: async () => { await impl().releaseKeepAlive?.(); },
   backupProgress: async (d) => { await impl().backupProgress?.(d); },
+  scheduleUpload: async (d) => { await impl().scheduleUpload?.(d); },
+  cancelUpload: async () => { await impl().cancelUpload?.(); },
   ensureNotifications: async () => (impl().ensureNotifications ? impl().ensureNotifications!() : { granted: false }),
 };
 

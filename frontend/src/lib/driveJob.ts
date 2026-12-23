@@ -56,6 +56,7 @@ async function upload(name: string, startedAt: number, onDone: () => void, opts:
   try {
     await DriveBackup.backup({ name, notifyFail: gate.allowed });
     writePending(null);
+    void DriveBackup.cancelUpload?.().catch(() => undefined);   // verified: nothing is owed any more
     saveAuto(afterBackupOk(loadAuto(), startedAt, Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
     set({ phase: 'idle' });                               // background success is silent; manual backup reports back
@@ -88,6 +89,9 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
         // Marked the moment the file exists: a process killed between the copy and the upload must still finish that
         // upload on the next open, and the marker is the only thing that remembers it.
         writePending(name);
+        // And handed to WorkManager as well, which is the only path that survives a reboot. Unique work with KEEP, so
+        // this never queues a second upload over the one about to run here; it uploads the file that already exists.
+        void DriveBackup.scheduleUpload?.({ name }).catch(() => undefined);
       }
       catch (e) {
         const m = (e as { message?: string } | null)?.message;
@@ -120,6 +124,7 @@ export async function resumeDriveBackup(onDone: () => void): Promise<void> {
   if (!name) return;
   if (action === 'finish') {
     writePending(null);
+    void DriveBackup.cancelUpload?.().catch(() => undefined);
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
     await syncApi.backupState(true, backupDayOf(Date.now())).catch(() => undefined);
