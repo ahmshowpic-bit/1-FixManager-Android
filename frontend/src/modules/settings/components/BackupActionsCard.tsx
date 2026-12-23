@@ -9,6 +9,8 @@ import { backupPinDigits, isBackupPin } from '../../../../../shared/backupPin';
 import { SecretStore } from '@/lib/secretStore';
 import { clearBackupPinNeeded } from '@/lib/autoBackup';
 import { takeOnce } from './backupTake';
+import { beginBackupRun, clearBackupRun, useBackupRun } from '@/lib/backupRun';
+import { phaseLabel } from '../../../../../shared/backupProgress';
 import { runPending } from '@/lib/pendingAction';
 import { DriveBackup, readDownloaded, type DriveFile } from '@/lib/driveBackup';
 import { startDriveBackup } from '@/lib/driveJob';
@@ -24,9 +26,29 @@ import { LockedFeature, useFeatureLocked } from '@/modules/license/components/Fe
  * protects the backups is asked here the first time and kept in the device keystore; it is also what the recovery screen
  * asks for if the data ever has to be restored without him opening this card.
  */
+/**
+ * A copy on a phone of his size takes tens of seconds before anything is uploaded: export, gzip, seal, save,
+ * verify. The card showed only a disabled button, so he read the silence as a stuck button («زر النسخ حاسه معلق»).
+ * This is the bound on that silence: past it the card stops pretending and says the copy is not moving.
+ */
+const BACKUP_STALL_MS = 90_000;
+
 export function BackupActionsCard() {
   const backupLocked = useFeatureLocked('backup');
   const [busy, setBusy] = useState<'backup' | 'restore' | 'drive' | null>(null);
+  /** the copy being built right now, stage by stage (lib/backupRun.ts is fed by the Android backup router) */
+  const run = useBackupRun();
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (busy !== 'backup') { setStalled(false); return; }
+    const tick = (): void => {
+      const alive = run.phase !== 'idle' && run.phase !== 'done';
+      setStalled(alive && Date.now() - (run.updatedAt || Date.now()) > BACKUP_STALL_MS);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [busy, run]);
   const [asking, setAsking] = useState<'backup' | 'restore' | 'drive-restore' | null>(null);
   /** Drive linked on this phone: then the daily copy runs by itself, and a manual one is one press. */
   const [driveOn, setDriveOn] = useState(false);
@@ -73,7 +95,7 @@ export function BackupActionsCard() {
         },
         askPin: askForPin,
         savePin: async (chosen) => { await SecretStore.set(chosen); clearBackupPinNeeded(); },
-        create: (withPin) => settingsApi.createBackup(withPin),
+        create: (withPin) => { beginBackupRun(); return settingsApi.createBackup(withPin); },
         saveOut: (created) => settingsApi.download(created.name),
       });
       if (!result.made) {
@@ -82,7 +104,7 @@ export function BackupActionsCard() {
       }
       setSavedName(result.saved ? result.name : null);
       toast.success(result.saved ? 'تم إنشاء النسخة الاحتياطية وحفظها في الملفات.' : 'تم إنشاء النسخة الاحتياطية.');
-    } finally { setBusy(null); }
+    } finally { setBusy(null); clearBackupRun(); }
     });
   };
 
@@ -165,12 +187,29 @@ export function BackupActionsCard() {
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" disabled={busy !== null} onClick={() => void take()}>
-          <DatabaseBackup size={16} aria-hidden="true" />إنشاء نسخة
+          <DatabaseBackup size={16} aria-hidden="true" />{busy === 'backup' ? 'جارٍ إنشاء النسخة…' : 'إنشاء نسخة'}
         </Button>
         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => { setAsking('restore'); setPin(''); }}>
           <RotateCcw size={16} aria-hidden="true" />استعادة
         </Button>
       </div>
+      {busy === 'backup' && run.phase !== 'idle' && run.phase !== 'done' ? (
+        <div data-backup-progress role="status" aria-live="polite"
+          className={`mt-3 rounded-xl border p-3 ${stalled ? 'border-danger' : 'border-border'}`}>
+          <div className="flex items-center justify-between gap-2 text-xs font-bold">
+            <span className="min-w-0">
+              {stalled
+                ? 'التقدم متوقف. إن استمر هذا، أغلق التطبيق وافتحه وأعد المحاولة.'
+                : phaseLabel(run.phase)}
+            </span>
+            <span dir="ltr">{run.percent}%</span>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border">
+            <div className={`h-full rounded-full transition-all ${stalled ? 'bg-danger' : 'bg-primary'}`}
+              style={{ width: `${Math.max(3, run.percent)}%` }} />
+          </div>
+        </div>
+      ) : null}
       {driveOn ? (
         <div className="mt-3 border-t border-border pt-3">
           <div className="mt-2 flex flex-wrap gap-2">

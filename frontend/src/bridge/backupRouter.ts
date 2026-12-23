@@ -9,6 +9,7 @@
 import { MiniRouter, dispatch, type MiniRequest, type MiniResponse } from '../../../backend/src/bridge/miniexpress';
 import { AppError } from '../../../backend/src/core/errors';
 import type { AndroidBackupService } from './backupAndroid';
+import { clearBackupRun, finishBackupRun, publishBackupProgress } from '@/lib/backupRun';
 
 interface BackupMeta { lastBackupAt: string | null }
 
@@ -62,7 +63,16 @@ export function createAndroidBackupRouter(service: AndroidBackupService, contain
     res.json({ success: true, data: { restored: true, ...out } });
   });
   r.post('/backups', async (req: MiniRequest, res: MiniResponse) => {
-    const created = await service.create(passwordOf(req));
+    // Every stage of this copy is drawn by the settings card (lib/backupRun.ts): one number from the export to
+    // the verified file, so the press never looks stuck while the phone packs and compresses.
+    let created;
+    try {
+      created = await service.create(passwordOf(req), undefined, publishBackupProgress);
+    } catch (error) {
+      clearBackupRun();
+      throw error;
+    }
+    finishBackupRun();
     res.status(201).json({ success: true, data: created });
   });
   r.post('/backups/import', async (req: MiniRequest, res: MiniResponse) => {

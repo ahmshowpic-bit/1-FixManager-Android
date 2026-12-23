@@ -112,7 +112,7 @@ export async function copyIndexesAndTriggersInto(db: ADb, targetSchema: string, 
 }
 
 /** main -> attached schema (the attached db must already hold the matching CREATE TABLEs). */
-export async function copyTablesInto(db: ADb, targetSchema: string, tables: UserTable[], onFailure?: (operation: string, table: string | undefined, error: unknown) => never | Promise<never>): Promise<void> {
+export async function copyTablesInto(db: ADb, targetSchema: string, tables: UserTable[], onFailure?: (operation: string, table: string | undefined, error: unknown) => never | Promise<never>, onTable?: (done: number, total: number) => void): Promise<void> {
   let operation = 'BEGIN', table: string | undefined;
   let begun = false;
   try {
@@ -124,7 +124,12 @@ export async function copyTablesInto(db: ADb, targetSchema: string, tables: User
     await db.exec('PRAGMA defer_foreign_keys = ON');
     // Parents before children. The backup file has no indexes while rows are copied, so a child copied first
     // makes every later parent row scan the whole child table (repair_items before repairs: 23 s at 20k devices).
-    for (const t of await parentsFirst(db, tables)) { operation = 'COPY'; table = t.name; await copyOne(db, targetSchema, t); }
+    const ordered = await parentsFirst(db, tables);
+    for (let i = 0; i < ordered.length; i++) {
+      const t = ordered[i]!;
+      operation = 'COPY'; table = t.name; await copyOne(db, targetSchema, t);
+      onTable?.(i + 1, ordered.length);   // the phone's card shows the copy moving table by table
+    }
     operation = 'CHECK'; table = undefined;
     const violations = await db.all<unknown>(`PRAGMA ${targetSchema}.foreign_key_check`);
     if (violations.length) throw new AppError('VALIDATION_ERROR', 'تعذر إنشاء نسخة متسقة. لم تتغير بياناتك.', 422);

@@ -5,7 +5,7 @@
  * Node's AES-256-GCM keeps the tag separate; WebCrypto appends it to the ciphertext — converted at the boundary.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { scrypt } from '@noble/hashes/scrypt.js';
+import { scrypt, scryptAsync } from '@noble/hashes/scrypt.js';
 import { AppError } from '../../core/errors';
 
 
@@ -36,6 +36,18 @@ export function assertKdfPinned(kdf: BackupHeader['kdf'] | undefined): void {
 const derive = (password: string, kdf: BackupHeader['kdf']): Uint8Array<ArrayBuffer> => {
   assertKdfPinned(kdf);
   return scrypt(password.normalize('NFKC'), unb64(kdf.salt), {N:kdf.N,r:kdf.r,p:kdf.p,dkLen:32}) as Uint8Array<ArrayBuffer>;
+};
+
+/**
+ * The same derivation, yielding between its blocks.
+ *
+ * scrypt(N=2^15, r=8) is ~0.1 s here and about a second of pure JS on a phone. Run synchronously it freezes the
+ * WebView's only thread in the middle of a copy, which is exactly the "stuck" the card must not show; scryptAsync
+ * hands the loop back as it goes, so the bar keeps moving through 'seal' and 'verify'.
+ */
+const deriveAsync = async (password: string, kdf: BackupHeader['kdf']): Promise<Uint8Array<ArrayBuffer>> => {
+  assertKdfPinned(kdf);
+  return await scryptAsync(password.normalize('NFKC'), unb64(kdf.salt), { N: kdf.N, r: kdf.r, p: kdf.p, dkLen: 32 }) as Uint8Array<ArrayBuffer>;
 };
 
 /** scrypt(password) as a SQLCipher raw key (hex) — the v2 backup's database image is encrypted with it directly. */
@@ -143,7 +155,7 @@ export async function unwrapKeyAsync(header: BackupHeader, password: string): Pr
   try {
     const joined = concat(unb64(header.wrap.data), unb64(header.wrap.tag)); // WebCrypto wants tag appended
     const key = new Uint8Array(await globalThis.crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: unb64(header.wrap.iv) as Uint8Array<ArrayBuffer> }, await aesKey(derive(password, header.kdf)), joined as Uint8Array<ArrayBuffer>));
+      { name: 'AES-GCM', iv: unb64(header.wrap.iv) as Uint8Array<ArrayBuffer> }, await aesKey(await deriveAsync(password, header.kdf)), joined as Uint8Array<ArrayBuffer>));
     if (key.length !== 32) throw new Error('bad key length');
     return key;
   } catch { throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422); }
@@ -196,41 +208,86 @@ const gunzipCtor = (): GzipStreamCtor | undefined => (globalThis as unknown as {
 /** True when this runtime can gzip at all (a v3 file is only written when it can). */
 export const hasGzip = (): boolean => typeof gzipCtor() === 'function' && typeof gunzipCtor() === 'function';
 
-async function streamAll(readable: ReadableStream<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> {
+/** Bytes moved through one stage, for the card's progress bar (done of total). */
+export type ByteProgress = (done: number, total: number) => void;
+/** packBackupV3 runs two stages: 'pack' = gzip, 'seal' = AES-256-GCM. */
+export type PackStage = 'pack' | 'seal';
+export type PackProgress = (stage: PackStage, done: number, total: number) => void;
+/** openBackupV3 runs two stages: 'open' = scrypt + decrypt, 'inflate' = gunzip. */
+export type OpenStage = 'open' | 'inflate';
+export type OpenProgress = (stage: OpenStage, done: number, total: number) => void;
+
+/**
+ * 2 MB slices, and a turn of the event loop between them.
+ *
+ * A single write of the whole 77.6 MB image into the CompressionStream left the WebView's JS thread inside one
+ * task until the stream had taken everything, so the settings card could not repaint and the press read as a hang
+ * (he reported exactly that on 1.0.124). Slicing costs nothing in size — deflate is streaming, and a write
+ * boundary without a flush does not change the compressed bytes — and it lets the bar move while the work runs.
+ * tests-android/backup-progress-proof.ts asserts the container is byte-identical to the one-shot write.
+ */
+const STREAM_CHUNK = 2 * 1024 * 1024;
+const yieldToLoop = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+async function streamAll(readable: ReadableStream<Uint8Array>, onProgress?: ByteProgress): Promise<Uint8Array<ArrayBuffer>> {
   const reader = readable.getReader();
-  const chunks: Uint8Array[] = []; let size = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.length; }
+  const chunks: Uint8Array[] = []; let size = 0; let sinceYield = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); size += value.length; sinceYield += value.length;
+    onProgress?.(size, 0);
+    if (sinceYield >= STREAM_CHUNK) { sinceYield = 0; await yieldToLoop(); }
+  }
   const out = new Uint8Array(size); let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }
+  onProgress?.(size, size);
   return out;
 }
 
-async function gzipBytes(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+async function gzipBytes(input: Uint8Array<ArrayBuffer>, onProgress?: ByteProgress): Promise<Uint8Array<ArrayBuffer>> {
   const C = gzipCtor();
   if (!C) throw new AppError('VALIDATION_ERROR', 'الضغط غير متاح على هذا الجهاز', 422);
   const s = new C('gzip');
   const out = streamAll(s.readable);            // consume while writing, so a large image cannot deadlock on backpressure
   const w = s.writable.getWriter();
-  await w.write(input); await w.close();
+  const total = input.length;
+  for (let at = 0; at < total; at += STREAM_CHUNK) {
+    const end = Math.min(at + STREAM_CHUNK, total);
+    await w.write(input.subarray(at, end));
+    onProgress?.(end, total);
+    if (end < total) await yieldToLoop();
+  }
+  if (total === 0) onProgress?.(0, 0);
+  await w.close();
   return out;
 }
 
-async function gunzipBytes(input: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+async function gunzipBytes(input: Uint8Array<ArrayBuffer>, onProgress?: ByteProgress): Promise<Uint8Array<ArrayBuffer>> {
   const C = gunzipCtor();
   if (!C) throw new AppError('VALIDATION_ERROR', 'فك الضغط غير متاح على هذا الجهاز', 422);
   const s = new C('gzip');
-  const out = streamAll(s.readable);
+  const out = streamAll(s.readable, onProgress);
   const w = s.writable.getWriter();
-  await w.write(input); await w.close();
+  const total = input.length;
+  for (let at = 0; at < total; at += STREAM_CHUNK) {
+    const end = Math.min(at + STREAM_CHUNK, total);
+    await w.write(input.subarray(at, end));
+    if (end < total) await yieldToLoop();
+  }
+  await w.close();
   return out;
 }
 
 /** Builds a v3 .msbak around a PLAINTEXT database image (already checkpointed, no key applied). */
-export async function packBackupV3(a: { plainDbBytes: Uint8Array; password: string; kdf?: BackupHeaderV3['kdf']; now?: Date; schemaVersion?: number }): Promise<{ bytes: Uint8Array; header: BackupHeaderV3 }> {
+export async function packBackupV3(a: { plainDbBytes: Uint8Array; password: string; kdf?: BackupHeaderV3['kdf']; now?: Date; schemaVersion?: number; onProgress?: PackProgress }): Promise<{ bytes: Uint8Array; header: BackupHeaderV3 }> {
   const kdf = a.kdf ?? makeV2Kdf();
-  const packed = await gzipBytes(a.plainDbBytes as Uint8Array<ArrayBuffer>);
+  const packed = await gzipBytes(a.plainDbBytes as Uint8Array<ArrayBuffer>,
+    a.onProgress ? (done, total) => a.onProgress!('pack', done, total) : undefined);
+  a.onProgress?.('seal', 0, 1);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const sealed = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, await aesKey(derive(a.password, kdf)), packed));
+  const sealed = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, await aesKey(await deriveAsync(a.password, kdf)), packed));
+  a.onProgress?.('seal', 1, 1);
   const cipher = sealed.slice(0, -16);           // WebCrypto appends the tag; the header carries it, like v1
   const header: BackupHeaderV3 = {
     v: 3, createdAt: (a.now ?? new Date()).toISOString(), kdf, codec: 'gzip',
@@ -256,16 +313,20 @@ export function checkBackupV3(bytes: Uint8Array): { header: BackupHeaderV3; ciph
 }
 
 /** Wrong password → AES-GCM authentication fails; a damaged stream → gunzip or the size check fails. */
-export async function openBackupV3(bytes: Uint8Array, password: string): Promise<{ header: BackupHeaderV3; plainDbBytes: Uint8Array }> {
+export async function openBackupV3(bytes: Uint8Array, password: string, onProgress?: OpenProgress): Promise<{ header: BackupHeaderV3; plainDbBytes: Uint8Array }> {
   const { header, cipher } = checkBackupV3(bytes);
+  onProgress?.('open', 0, 1);                    // scrypt (N=2^15, pure JS) is most of this stage on a phone
   let packed: Uint8Array<ArrayBuffer>;
   try {
     const joined = concat(cipher, unb64(header.wrap.tag)); // WebCrypto wants the tag appended
     packed = new Uint8Array(await globalThis.crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: unb64(header.wrap.iv) as Uint8Array<ArrayBuffer> }, await aesKey(derive(password, header.kdf)), joined as Uint8Array<ArrayBuffer>));
+      { name: 'AES-GCM', iv: unb64(header.wrap.iv) as Uint8Array<ArrayBuffer> }, await aesKey(await deriveAsync(password, header.kdf)), joined as Uint8Array<ArrayBuffer>));
   } catch { throw new AppError('VALIDATION_ERROR', 'كلمة مرور النسخة الاحتياطية غير صحيحة', 422); }
+  onProgress?.('open', 1, 1);
   let plain: Uint8Array<ArrayBuffer>;
-  try { plain = await gunzipBytes(packed); } catch { throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فك الضغط)', 422); }
+  try {
+    plain = await gunzipBytes(packed, onProgress ? (done, total) => onProgress('inflate', done, total === 0 ? header.rawBytes : total) : undefined);
+  } catch { throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فك الضغط)', 422); }
   if (plain.length !== header.rawBytes) throw new AppError('VALIDATION_ERROR', 'النسخة الاحتياطية تالفة (فشل فحص السلامة)', 422);
   return { header, plainDbBytes: plain };
 }
