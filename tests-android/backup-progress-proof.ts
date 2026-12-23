@@ -81,7 +81,8 @@ const liveKey = crypto.randomBytes(32);
 const liveRaw = openDatabase({ path: livePath, key: liveKey });
 migrate({ db: liveRaw.db, dir: path.join(process.cwd(), 'src/migrations'), capabilities: liveRaw.capabilities });
 const live = new NodeADb(liveRaw.db);
-const sizeOf = (): number => fs.statSync(livePath).size + (fs.existsSync(`${livePath}-wal`) ? fs.statSync(`${livePath}-wal`).size : 0);
+// Checkpoint first: the image is built from the main file, so a big -wal would fake the size the loop is aiming at.
+const sizeOf = (): number => { liveRaw.db.pragma('wal_checkpoint(TRUNCATE)'); return fs.statSync(livePath).size; };
 liveRaw.db.prepare("INSERT INTO categories (name) VALUES ('قطع غيار')").run();
 const addItem = liveRaw.db.prepare("INSERT INTO items (name, name_norm, category_id, sell_price, purchase_price, quantity, search_text) VALUES (?,?,1,?,?,?,?)");
 const addMove = liveRaw.db.prepare("INSERT INTO stock_movements (item_id, change_qty, reason, price_at_time) VALUES (?,?,'opening_balance',?)");
