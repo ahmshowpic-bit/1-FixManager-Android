@@ -7,7 +7,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { scrypt, scryptAsync } from '@noble/hashes/scrypt.js';
 import { AppError } from '../../core/errors';
-import { yieldToMacrotask } from '../../../shared/backupYield';
+import { yieldToMacrotask } from '../../../../shared/backupYield';
 
 
 import type { BackupHeader } from './backupFormat';

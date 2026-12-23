@@ -8,9 +8,9 @@ import { DriveBackup } from './driveBackup';
  * (DriveKeepAliveService, dataSync, with its own low-importance notification), now held for every copy.
  */
 const nativePort: KeepAlivePort = {
-  start: () => DriveBackup.keepAlive(),
-  stop: () => DriveBackup.releaseKeepAlive(),
-  stage: (stage, percent) => DriveBackup.backupProgress({ title: 'جارٍ إنشاء النسخة الاحتياطية', text: phaseLabel(stage), percent }),
+  start: async () => { await DriveBackup.keepAlive?.(); },
+  stop: async () => { await DriveBackup.releaseKeepAlive?.(); },
+  stage: async (stage, percent) => { await DriveBackup.backupProgress?.({ title: 'جارٍ إنشاء النسخة الاحتياطية', text: phaseLabel(stage), percent }); },
 };
 
 export const backupKeepAlive = createBackupKeepAlive(nativePort);

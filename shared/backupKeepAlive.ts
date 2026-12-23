@@ -40,7 +40,10 @@ export function createBackupKeepAlive(port: KeepAlivePort): BackupKeepAlive {
       }
     },
     async end(): Promise<void> {
-      held = Math.max(0, held - 1);
+      // Only the hold that takes the count to zero stops the service: a stray end() must not stop one this module is
+      // not holding (another part of the app may be relying on it).
+      if (held === 0) return;
+      held -= 1;
       if (held === 0) {
         sent = { stage: null, percent: -100 };
         try { await port.stop(); } catch { /* ignore */ }
