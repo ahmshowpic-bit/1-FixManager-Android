@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { settingsApi } from '@/api/settings';
 import { backupKeepAlive } from './backupKeepAlive';
+import { planDriveResume } from '../../../shared/driveResume';
 import { DriveBackup, driveErrorMessage } from './driveBackup';
 import { afterBackupFail, afterBackupOk, bootstrapPending, failNoticeAllowed, loadAuto, saveAuto } from './autoBackup';
 import { selectToDelete } from './backupRetention';
@@ -106,12 +107,18 @@ export function startDriveBackup(pin: string, onDone: () => void, opts: DriveJob
 export async function resumeDriveBackup(onDone: () => void): Promise<void> {
   if (!(await featureEntitledNow('backup'))) return;
   const name = readPending();
-  if (!name || driveJobBusy()) { if (!driveJobBusy()) await DriveBackup.clearNotification?.().catch(() => undefined); return; }
-  // the pending marker stays until the upload really ends (upload() clears it), so a second interruption still resumes
-  try { if (!(await DriveBackup.status()).connected) { await DriveBackup.clearNotification?.().catch(() => undefined); return; } } catch { return; }
+  const busy = driveJobBusy();
+  // Drive is asked only when the answer can change what happens (shared/driveResume.ts holds the rule).
+  const connected = name && !busy ? await DriveBackup.status().then((s) => s.connected).catch(() => false) : false;
   let landed = false;
-  try { landed = !!(await DriveBackup.reconcile?.({ name }))?.found; } catch { landed = false; }
-  if (landed) {
+  if (name && !busy && connected) { try { landed = !!(await DriveBackup.reconcile?.({ name }))?.found; } catch { landed = false; } }
+  const action = planDriveResume({ pending: name, busy, connected: !!connected, found: landed });
+  if (action === 'busy') return;
+  if (action === 'nothing') { await DriveBackup.clearNotification?.().catch(() => undefined); return; }
+  // The marker is kept while Drive is unlinked: the debt outlives the link, and linking again must finish it.
+  if (action === 'wait-for-drive') { await DriveBackup.clearNotification?.().catch(() => undefined); return; }
+  if (!name) return;
+  if (action === 'finish') {
     writePending(null);
     await DriveBackup.clearNotification?.().catch(() => undefined);
     saveAuto(afterBackupOk(loadAuto(), Date.now(), Date.now()));
