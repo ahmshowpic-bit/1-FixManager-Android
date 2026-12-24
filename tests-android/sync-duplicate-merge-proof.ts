@@ -40,8 +40,12 @@ await phone(); await computer(); await phone();
 const c = buildContainer({ db: ph, capabilities: { fts5Trigram: phDb.capabilities.fts5Trigram } });
 const devices = c.services.devices;
 
+// The same repair typed on both devices carries two identities, so it is NOT a duplicate. This proof is about the
+// merge machinery, so it plants the one thing that makes two rows the same record: a shared identity from the change log.
+const firstUid = (phDb.db.prepare("SELECT uid FROM sync_uid WHERE tbl = 'repairs' ORDER BY local_id LIMIT 1").get() as { uid: string }).uid;
+phDb.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', ?, id FROM repairs ORDER BY id DESC LIMIT 1").run(firstUid);
 const found = await detectDuplicates(ph);
-check('the pair is found on the phone', found === 1, `${found} open`);
+check('the pair is found on the phone once the two rows carry one identity', found === 1, `${found} open`);
 const pair = (await openDuplicates(ph))[0]!;
 const codes = [pair.aLabel, pair.bLabel];
 check('both codes are the ones he sees', codes.includes('DV-0009') && codes.includes('DV-0173'), codes.join(' / '));
@@ -103,6 +107,9 @@ check('merging the same pair twice is refused', !!refused, refused || 'it went t
 //    merge never happens. The client URL itself is proven end to end on the PC side, where the real HTTP stack runs.
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (20,'DV-0020',20,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
 phDb.db.prepare("INSERT INTO repairs (repair_number, device_code, code_number, customer_id, device_model, problem, labor_cost, total, status, received_at) VALUES (21,'DV-0021',21,1,'x689','بطارية',40000,40000,'in_repair','2026-10-18T09:00:00.000Z')").run();
+// same rule here: the pair exists because the two rows carry one identity, not because they look alike
+const uid20 = (phDb.db.prepare("SELECT u.uid FROM sync_uid u JOIN repairs r ON r.id = u.local_id WHERE u.tbl = 'repairs' AND r.device_code = 'DV-0020'").get() as { uid: string }).uid;
+phDb.db.prepare("INSERT INTO sync_uid_peer (tbl, uid, local_id) SELECT 'repairs', ?, id FROM repairs WHERE device_code = 'DV-0021'").run(uid20);
 await detectDuplicates(ph);
 const second = (await openDuplicates(ph)).find((p) => [p.aLabel, p.bLabel].includes('DV-0020'))!;
 check('a second pair is open for the route check', !!second, second ? `${second.aLabel}/${second.bLabel}` : 'none');
