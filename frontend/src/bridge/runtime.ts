@@ -68,6 +68,8 @@ export const bridgeError = (status: number, body: unknown): BridgeError => new B
 let bootStage = 'START';
 /** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
 import { setBootFailure } from './bootState';
+import { createRequestQueue } from './requestQueue';
+import { recordSyncDiag } from '../../../backend/src/core/sync/diagnostics';
 let platform: BridgePlatform | null = null;
 let initPromise: Promise<{ app: MiniRouter; container: Container }> | null = null;
 
@@ -176,6 +178,24 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
 let bridgeToken = '';
 let bridgeDb:ADb|null=null;
 async function syncRepairState():Promise<void>{if(platform?.syncRepairReminders&&bridgeDb){try{await platform.syncRepairReminders(await repairReminderSnapshot(bridgeDb));}catch{await platform.invalidateReminders?.().catch(()=>{});}}}
+/**
+ * The same reminder sync, off the request's critical path. One run pending is enough: it reads the
+ * table when it runs, so a second change before it starts is already included.
+ */
+let repairStatePending = false;
+function scheduleRepairState(): void {
+  if (repairStatePending) return;
+  repairStatePending = true;
+  setTimeout(() => { repairStatePending = false; void syncRepairState(); }, 0);
+}
+/** Rejects a read that overruns, naming the route, so the screen can say what failed instead of spinning. */
+function withReadDeadline<T>(p: Promise<T>, label: string): Promise<T> {
+  let handle: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    handle = setTimeout(() => reject(new BridgeError(504, { success: false, error: { code: 'BRIDGE_TIMEOUT', message: `تعذّر تحميل هذه الشاشة في الوقت المناسب (${label}). أغلق التطبيق ثم افتحه مرة أخرى.` } })), READ_DEADLINE_MS);
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(handle));
+}
 
 async function ready(): Promise<{ app: MiniRouter }> {
   if (!initPromise) initPromise = init();
@@ -194,13 +214,20 @@ async function ready(): Promise<{ app: MiniRouter }> {
 
 // One request at a time: everything runs on a single SQLite connection (like the desktop), so
 // concurrent dispatches would interleave statements inside open transactions. The UI never waits
-// on more than a queued request.
-let requestChain: Promise<unknown> = Promise.resolve();
-function serialized<T>(op: () => Promise<T>): Promise<T> {
-  const p = requestChain.then(op);
-  requestChain = p.catch(() => undefined);
-  return p;
-}
+// on more than a queued request — and no request may hold the queue for ever: a slot that overruns
+// is let go and named in the diagnostic log he can open from «تشخيص المزامنة» (lib/requestQueue).
+const REQUEST_SLOT_MS = 5_000;
+/** A read that has not answered by now is reported as a failure instead of leaving the screen spinning. */
+const READ_DEADLINE_MS = 15_000;
+const requestQueue = createRequestQueue({
+  slotMs: REQUEST_SLOT_MS,
+  onOverrun: (label, ms, settled) => recordSyncDiag({
+    gate: `request ${label}`,
+    outcome: settled ? 'ok' : 'failed',
+    ms,
+    ...(settled ? {} : { error: `still running after ${ms} ms; the queue moved on` }),
+  }),
+});
 
 export async function handleApi(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<BridgeReply> {
   const { app } = await ready();
@@ -212,7 +239,7 @@ export async function handleApi(method: string, path: string, body: unknown, hea
   if (isStartupPath(method, path)) {
     return dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
   }
-  return serialized(async () => {
+  const work = requestQueue(`${method} ${path.split('?')[0]}`, async () => {
     const changesRepairs=method!=='GET'&&(/^\/repairs(?:\/|$)/.test(path)||/\/backups\/.*\/restore/.test(path));
     if(changesRepairs)await platform?.invalidateReminders?.().catch(()=>{});
     try{const reply = await dispatch(app, method, `/api${path}`, body, { ...headers, authorization: `Bearer ${bridgeToken}`, 'content-type': 'application/json' });
@@ -220,8 +247,13 @@ export async function handleApi(method: string, path: string, body: unknown, hea
       // not on the next 5-second tick.
       if (reply.status < 400 && isSyncWorthyMutation(method, path)) nudgeInstantSync(isFinancialMutation(method, path));
       return reply;}
-    finally{if(changesRepairs||method==='GET')await syncRepairState();}
+    // The reminder sync is write-side work and grows with his data: it runs after the answer, never before it.
+    finally{if(changesRepairs||method==='GET')scheduleRepairState();}
   });
+  // A read is idempotent, so a read that has not answered in time is reported rather than left pending:
+  // the screen shows «تعذّر تحميل العملية» and he can act, instead of a sheet that spins for ever.
+  if (method !== 'GET') return work;
+  return withReadDeadline(work, `${method} ${path.split('?')[0]}`);
 }
 
 /** Backup export: dispatcher writes the file bytes out through the platform layer (share sheet). */
