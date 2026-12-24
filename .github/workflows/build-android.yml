@@ -151,7 +151,7 @@ jobs:
           fi
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='136' versionName='1.0.128'" <<< "$badging"; then
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='137' versionName='1.0.129'" <<< "$badging"; then
             echo "::error::The APK package ID or version does not match the requested release."
             grep '^package:' <<< "$badging" || true
             exit 1
@@ -180,11 +180,11 @@ jobs:
             echo "::error::The APK signing certificate does not match the currently distributed app."
             exit 1
           fi
-          echo "Verified com.shop.maintenance versionCode 136 / 1.0.128 and the existing release signing certificate."
+          echo "Verified com.shop.maintenance versionCode 137 / 1.0.129 and the existing release signing certificate."
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Android-v136-1.0.128
+          name: FixManager-Android-v137-1.0.129
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
