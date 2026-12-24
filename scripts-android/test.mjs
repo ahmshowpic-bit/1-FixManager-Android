@@ -92,7 +92,10 @@ function record(name, status, ms) {
 function runNode(file, where) {
   const started = Date.now();
   const cwd = where === 'backend' ? root + 'backend' : root;
-  const r = spawnSync(process.execPath, ['--import', 'tsx', file], { cwd, stdio: 'inherit' });
+  // The proofs import frontend modules through the frontend's '@/' alias, which tsx only
+  // resolves when it reads that tsconfig. Absolute, because cwd differs per unit.
+  const env = { ...process.env, TSX_TSCONFIG_PATH: root + 'frontend/tsconfig.json' };
+  const r = spawnSync(process.execPath, ['--import', 'tsx', file], { cwd, stdio: 'inherit', env });
   if (r.error) throw r.error;
   record(file, r.status ?? 1, Date.now() - started);
 }
