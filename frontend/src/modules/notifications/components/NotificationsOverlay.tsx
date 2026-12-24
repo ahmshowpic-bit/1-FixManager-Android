@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/cn';
+import { useStatusBarTone, type StatusBarTone } from '@/lib/statusBarTone';
 import { useAppUpdate } from '@/modules/updates/hooks/useAppUpdate';
 import { useUpdateState } from '@/modules/updates/hooks/useUpdateState';
 import { openUpdateDialog } from '@/modules/updates/lib/updates';
@@ -39,6 +40,27 @@ const TILE: Record<string, string> = {
 };
 const UPDATE_DISMISSED_KEY = 'fm-notification-update-dismissed';
 const UPDATE_SEEN_KEY = 'fm-notification-update-seen';
+
+/**
+ * The panel's backdrop is the app itself, dimmed. The scrim runs a touch lighter towards the bottom so the cards keep a
+ * floor under them instead of a black void, and it is a plain gradient on purpose: no backdrop-filter, because a live
+ * blur under the list re-renders the whole screen while the cards fly in and while the list scrolls, which is the one
+ * way this change could cost a mid-range phone its smoothness.
+ */
+const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.74) 0%, rgba(9,11,22,.64) 42%, rgba(9,11,22,.56) 100%)';
+/**
+ * White cards on a dark scrim: a drop shadow all but disappears into the dark, so the edge is a 1px ring that stays
+ * crisp where a lighter patch of the app shows through, and the shadow is only there to darken the few pixels under the
+ * card. (On the old light panel the shadow itself was what separated the cards; here the dark does that job.)
+ */
+const CARD_SHADOW = '0 0 0 1px rgba(10,12,24,.10), 0 10px 20px -10px rgba(0,0,0,.90)';
+const CARD_SHADOW_PRESSED = '0 0 0 2px rgba(179,169,255,.55), 0 14px 26px -12px rgba(0,0,0,.95)';
+/**
+ * The strip behind the status bar is painted with what this screen paints along its very top edge: the scrim's first
+ * stop over the app's own page surface (#FAFBFE) = #484952. The icons have to go light, or the clock and the battery
+ * turn dark-on-dark and disappear.
+ */
+const NOTIF_TONE: StatusBarTone = { color: '#484952', darkIcons: false };
 
 const stored = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 const store = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* session only */ } };
@@ -77,6 +99,9 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
   const suppressPop = useRef(false);
   const closing = phase === 'closing';
   const phaseRef = useRef(phase); phaseRef.current = phase;
+  // Newest claim wins in statusBarTone, so the strip goes dark for as long as the panel is up and hands the screen
+  // below it back when the panel unmounts.
+  useStatusBarTone('notifications', NOTIF_TONE);
 
   const items = useMemo<Notice[]>(() => {
     const list: Notice[] = alerts.map((alert) => ({
@@ -227,6 +252,7 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
     return {
       transform: pressed ? 'scale(1.02)' : atBell ? `translate(${offset.x}px, ${offset.y}px) scale(0.16) rotate(-6deg)` : atRest ? 'none' : 'translate(0, 0) scale(1) rotate(0deg)',
       opacity: clearing || atBell ? 0 : 1,
+      boxShadow: pressed ? CARD_SHADOW_PRESSED : CARD_SHADOW,
       transitionProperty: atRest ? 'none' : 'transform, opacity, box-shadow',
       transitionDuration: atRest ? '0ms' : pressed ? '160ms' : `${CARD_FLIGHT_MS}ms`,
       transitionTimingFunction: 'cubic-bezier(0.22, 0.9, 0.28, 1)',
@@ -242,18 +268,18 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
           or the scrim can paint over the cards once its fade settles. */}
       <div aria-hidden="true" data-notifications-scrim
         className="fixed inset-0 z-40 md:hidden"
-        style={{ zIndex: 40, background: 'rgba(0,0,0,0.35)', opacity: closing ? 0 : 1, transitionProperty: closing ? 'opacity' : 'none', transitionDuration: closing ? '180ms' : '0ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
+        style={{ zIndex: 40, background: SCRIM, opacity: closing ? 0 : 1, transitionProperty: closing ? 'opacity' : 'none', transitionDuration: closing ? '180ms' : '0ms', transitionDelay: closing ? `${Math.max(0, closeDurationMs(renderedCount) - 180)}ms` : '0ms' }} />
       <section dir="rtl" role="dialog" aria-modal="true" aria-label="الإشعارات" data-notifications-overlay data-notifications-panel
         style={{ zIndex: 50 }}
-        className="fixed inset-0 z-50 flex flex-col bg-background pt-[env(safe-area-inset-top)] md:hidden">
+        className="fixed inset-0 z-50 flex flex-col pt-[env(safe-area-inset-top)] md:hidden">
         <header className="relative flex items-start justify-between gap-3 px-5 pb-3 pt-5"
           style={{ opacity: 1, pointerEvents: closing ? 'none' : 'auto' }}>
           <div>
-            <h2 className="text-[27px] font-black leading-tight text-foreground">الإشعارات</h2>
-            <p className="mt-0.5 text-[13px] font-semibold text-muted" aria-live="polite">{countLine(items.length)}</p>
+            <h2 className="text-[27px] font-black leading-tight text-[#F4F6FB]">الإشعارات</h2>
+            <p className="mt-0.5 text-[13px] font-semibold text-[#C7CBD8]" aria-live="polite">{countLine(items.length)}</p>
           </div>
           <button type="button" onClick={clear} disabled={items.length === 0 || clearing || closing}
-            className="shrink-0 rounded-full px-2 py-1 text-[13px] font-bold text-primary transition-opacity disabled:opacity-35">
+            className="shrink-0 rounded-full px-2 py-1 text-[13px] font-bold text-[#B3A9FF] transition-opacity disabled:opacity-35">
             مسح الكل
           </button>
         </header>
@@ -267,9 +293,9 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
             }
           }}>
           {!loaded ? (
-            <div className="rounded-2xl bg-card p-5 text-sm font-bold text-muted shadow-lg" role="status">جارٍ التحقق من الإشعارات…</div>
+            <div className="rounded-2xl bg-card p-5 text-sm font-bold text-muted" style={{ boxShadow: CARD_SHADOW }} role="status">جارٍ التحقق من الإشعارات…</div>
           ) : items.length === 0 ? (
-            <div className="flex items-center gap-3 rounded-2xl bg-card p-5 shadow-lg" data-notifications-empty>
+            <div className="flex items-center gap-3 rounded-2xl bg-card p-5" style={{ boxShadow: CARD_SHADOW }} data-notifications-empty>
               <span className="grid size-11 shrink-0 place-items-center rounded-[13px] bg-success-soft text-success"><BadgeCheck size={21} /></span>
               <span>
                 <span className="block text-[16px] font-extrabold">لا توجد إشعارات جديدة</span>
@@ -277,7 +303,7 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
               </span>
             </div>
           ) : (
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-3">
               {rendered.map((item, index) => {
                 const Icon = item.icon;
                 return (
@@ -285,8 +311,7 @@ export function NotificationsOverlay({ phase, onRequestClose, onClosed }: {
                     ref={(el) => { if (el) cardRefs.current.set(item.key, el); else cardRefs.current.delete(item.key); }}
                     onClick={() => pick(item)} disabled={closing}
                     style={cardStyle(item, index)}
-                    className={cn('relative flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-3.5 text-start shadow-lg',
-                      pressedKey === item.key && 'shadow-2xl ring-2 ring-primary/30')}>
+                    className={cn('relative flex w-full items-center gap-3 rounded-2xl bg-card p-3.5 text-start')}>
                     <span className={cn('grid size-11 shrink-0 place-items-center rounded-[13px]', item.tile)} aria-hidden="true">
                       <Icon size={21} />
                     </span>
