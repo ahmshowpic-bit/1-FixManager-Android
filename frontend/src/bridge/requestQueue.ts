@@ -22,7 +22,9 @@ export interface RequestQueueOptions {
 }
 
 export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, op: () => Promise<T>) => Promise<T> {
-  const now = o.now ?? (() => Date.now());
+  // A duration must not come from a wall clock that can jump (an NTP correction once made a 40 ms timer
+  // look like 29 ms): the monotonic clock when there is one, rounded to whole milliseconds.
+  const now = o.now ?? ((): number => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   const setTimer = o.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = o.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
   let tail: Promise<unknown> = Promise.resolve();
@@ -36,7 +38,7 @@ export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, o
     const overrun = new Promise<void>((resolve) => {
       handle = setTimer(() => {
         overran = true;
-        try { o.onOverrun?.(label, now() - startedAt, false); } catch { /* a record must never break a request */ }
+        try { o.onOverrun?.(label, Math.round(now() - startedAt), false); } catch { /* a record must never break a request */ }
         resolve();
       }, o.slotMs);
     });
@@ -45,7 +47,7 @@ export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, o
       if (handle !== null) clearTimer(handle);
       if (!overran) return;
       // It did finish in the end: record the real duration so the log says how long, not just that it overran.
-      try { o.onOverrun?.(label, now() - startedAt, true); } catch { /* ignore */ }
+      try { o.onOverrun?.(label, Math.round(now() - startedAt), true); } catch { /* ignore */ }
     });
     return run;
   };
