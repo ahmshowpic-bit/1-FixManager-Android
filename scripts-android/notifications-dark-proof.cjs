@@ -22,8 +22,8 @@ const { boot, chrome, phone, wait } = require('./lib/harness.cjs');
 const BAR = 24;                       // status bar height on the reference phone (390x844 dp); native applies the real one
 const W = 390, H = 844;
 const SCALE = 2;                      // the owner-facing render is written at 2x, like the mockup he picked
-const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.74) 0%, rgba(9,11,22,.64) 42%, rgba(9,11,22,.56) 100%)';
-const STRIP = '#484952';              // the scrim's first stop over the app's own page surface (#FAFBFE)
+const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.86) 0%, rgba(9,11,22,.80) 42%, rgba(9,11,22,.74) 100%)';
+const STRIP = '#2B2D36';              // the scrim's first stop over the app's own page surface (#FAFBFE)
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const lum = ([r, g, b]) => {
