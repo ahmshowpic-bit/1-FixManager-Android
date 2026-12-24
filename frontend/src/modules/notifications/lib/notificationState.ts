@@ -5,7 +5,6 @@ export interface NotificationState {
   firstSeen: Record<string, number>;
 }
 
-export const EMPTY_NOTIFICATION_STATE: NotificationState = { dismissed: {}, firstSeen: {} };
 const STORAGE_KEY = 'fm-notification-state-v1';
 const listeners = new Set<() => void>();
 let cached: NotificationState | null = null;

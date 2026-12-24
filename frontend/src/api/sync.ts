@@ -15,14 +15,6 @@ export interface LedgerDuplicateReport { groups: LedgerDuplicateGroup[]; rowsBef
 
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
-export interface SyncCompare {
-  device: string; at: string; month: string;
-  money: { profit: number; drawer: number; stockValue: number; customerRemaining: number; supplierDue: number };
-  tables: SyncCompareTable[];
-  owing?: SyncCompareOwing[];
-  queue: { pending: number; conflicts: number; notices: number; dropped: number; rejected: number; waiting?: number };
-}
-
 export interface SyncDuplicate {
   id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;
   score: 'exact' | 'close'; at: string;

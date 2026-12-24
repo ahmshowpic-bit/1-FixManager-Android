@@ -206,9 +206,6 @@ type GzipStreamCtor = new (format: 'gzip') => { readable: ReadableStream<Uint8Ar
 const gzipCtor = (): GzipStreamCtor | undefined => (globalThis as unknown as { CompressionStream?: GzipStreamCtor }).CompressionStream;
 const gunzipCtor = (): GzipStreamCtor | undefined => (globalThis as unknown as { DecompressionStream?: GzipStreamCtor }).DecompressionStream;
 
-/** True when this runtime can gzip at all (a v3 file is only written when it can). */
-export const hasGzip = (): boolean => typeof gzipCtor() === 'function' && typeof gunzipCtor() === 'function';
-
 /** Bytes moved through one stage, for the card's progress bar (done of total). */
 export type ByteProgress = (done: number, total: number) => void;
 /** packBackupV3 runs two stages: 'pack' = gzip, 'seal' = AES-256-GCM. */

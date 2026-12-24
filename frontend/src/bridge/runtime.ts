@@ -63,8 +63,6 @@ export class BridgeError extends Error {
     this.name = 'BridgeError';
   }
 }
-export const bridgeError = (status: number, body: unknown): BridgeError => new BridgeError(status, body);
-
 let bootStage = 'START';
 /** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
 import { setBootFailure } from './bootState';

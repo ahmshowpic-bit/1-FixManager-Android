@@ -4,13 +4,6 @@ import type { Db } from './connection';
 /** True if some caller already opened a transaction on this connection. */
 export const inTransaction = (db: Db): boolean => db.inTransaction;
 
-/** Guard used by every ledger/money write: compound operations MUST be inside one transaction. */
-export function assertInTransaction(db: Db, operation: string): void {
-  if (!db.inTransaction) {
-    throw new AppError('TRANSACTION_REQUIRED', `${operation} must run inside TransactionManager.run()`, 500);
-  }
-}
-
 const isPromiseLike = (v: unknown): boolean =>
   typeof v === 'object' && v !== null && typeof (v as { then?: unknown }).then === 'function';
 

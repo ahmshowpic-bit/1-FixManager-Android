@@ -92,8 +92,6 @@ export const MIN_PHONE_DIGITS = 7;
 /** The owner has said how much was paid (full, nothing yet, or a typed amount). */
 export const paidChosen = (f: QuickFormState): boolean => f.paidMode === 'full' || f.paidMode === 'none' || (f.paidMode === 'amount' && f.paidNow !== null);
 
-export const needsCustomer = (f: QuickFormState): boolean => paidChosen(f) && quickTotals(f).remaining > 0;
-
 /** Same rules the API enforces, shown next to the field. The balance rule only complains once there IS a balance. */
 export function validateQuick(f: QuickFormState): Record<string, string> {
   const e: Record<string, string> = {};

@@ -24,15 +24,6 @@ export class Bytes extends Uint8Array {
   }
 }
 
-export function bytesFrom(data: Uint8Array | number[] | string, enc?: string): Bytes {
-  if (typeof data === 'string') {
-    if (enc === 'hex') { const a = new Bytes(data.length / 2); for (let i = 0; i < a.length; i++) a[i] = parseInt(data.slice(i * 2, i * 2 + 2), 16); return a; }
-    if (enc === 'base64') { const s = atob(data); const a = new Bytes(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
-    return new Bytes(new TextEncoder().encode(data));
-  }
-  return new Bytes(data as ArrayLike<number>);
-}
-
 const u8 = (d: unknown): Uint8Array =>
   d instanceof Uint8Array ? d : typeof d === 'string' ? new TextEncoder().encode(d) : new Uint8Array(d as ArrayBuffer);
 

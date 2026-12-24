@@ -28,7 +28,6 @@ export const queueApp = (): FirebaseApp | null => app;
 let auth: Auth | null = null;
 /** The consent's id_token, kept beside the session: the listener signs in with it, and it is the only way in. */
 let idToken: string | null = null;
-export const queueIdToken = (): string | null => idToken;
 /** The client currently handed to the exchange, so validation can refresh its token in place. */
 let liveClient: FirestoreClient | null = null;
 /**
@@ -46,7 +45,6 @@ let needsReauth = false;
 let needsReauthAt: string | null = null;
 let needsReauthEvidence: string | null = null;
 let tokenRenewedAt: string | null = null;
-export const sessionNeedsReauth = (): boolean => needsReauth;
 export const sessionReauthState = (): { needsReauth: boolean; needsReauthAt: string | null; needsReauthEvidence: string | null; tokenRenewedAt: string | null } => ({ needsReauth, needsReauthAt, needsReauthEvidence, tokenRenewedAt });
 const markNeedsReauth = (evidence: string): void => { needsReauth = true; needsReauthAt = new Date().toISOString(); needsReauthEvidence = evidence; };
 const markTokenRenewed = (): void => { tokenRenewedAt = new Date().toISOString(); needsReauth = false; needsReauthAt = null; needsReauthEvidence = null; };
@@ -64,9 +62,6 @@ const appFor = (cfg: FirestoreConfig): FirebaseApp => {
   app = getApps().length ? getApps()[0]! : initializeApp({ projectId: cfg.projectId, apiKey: cfg.apiKey, authDomain: cfg.authDomain, appId: cfg.appId }, 'fixmanager-auth');
   return app;
 };
-
-/** Who is signed in, or null. The card reads the status route, not this; kept for callers that need the user itself. */
-export const signedInUser = (): User | null => auth?.currentUser ?? null;
 
 /**
  * A session Firebase itself refuses: the grant is gone and only linking again fixes it. A network failure is NOT

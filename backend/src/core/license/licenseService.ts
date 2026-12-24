@@ -202,6 +202,3 @@ export class LicenseService {
     this.verdict = { kind: 'ok', maxMs: ms, maxCounter: counter, maxK };
   }
 }
-
-/** The app may open its data (read-only if expired) once a genuine license for this device exists. */
-export const hasUsableLicense = (s: LicenseStatus): boolean => s.state === 'active' || s.state === 'expired' || s.state === 'clock';
