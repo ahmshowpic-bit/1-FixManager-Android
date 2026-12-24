@@ -1,6 +1,6 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { repairsApi } from '@/api/repairs';
-import { DIR, MAX_PHOTOS, PHOTO_NAME, reindexOrphanPhotosWith, savePhotosWith, type PhotoSaveResult } from './photoIndex';
+import { DIR, MAX_PHOTOS, PHOTO_NAME, reindexOrphanPhotosWith, savePhotosWith, type PhotoSaveResult, type PhotoTarget } from './photoIndex';
 
 /**
  * Device photos (optional, up to 4 per device). Small compressed JPEG files kept next to the app's data; they are NOT part of a
@@ -38,8 +38,11 @@ const filePorts = {
   delete: async (path: string): Promise<void> => { await Filesystem.deleteFile({ path, directory: Directory.Data }); },
 };
 const indexPorts = {
-  addPhoto: (repairId: number, fileName: string) => repairsApi.addPhoto(repairId, fileName),
-  photos: (repairId: number) => repairsApi.photos(repairId),
+  // a device number goes to the by-number routes (small and exact); an old file's row id goes to the id routes
+  addPhoto: (target: PhotoTarget, fileName: string) =>
+    target.kind === 'number' ? repairsApi.addPhotoByNumber(target.value, fileName) : repairsApi.addPhoto(target.value, fileName),
+  photos: (target: PhotoTarget) =>
+    target.kind === 'number' ? repairsApi.photosByNumber(target.value) : repairsApi.photos(target.value),
 };
 
 /**
@@ -47,9 +50,12 @@ const indexPorts = {
  * was not, which step failed and why — the caller shows that reason and logs it. A picture whose index write fails is
  * KEPT on the phone (never deleted) so reindexOrphanPhotos() can adopt it on a later open.
  */
-export async function savePhotos(repairId: number, photos: string[]): Promise<PhotoSaveResult> {
-  return await savePhotosWith(filePorts, indexPorts, repairId, photos);
+export async function savePhotos(deviceNumber: number, photos: string[]): Promise<PhotoSaveResult> {
+  return await savePhotosWith(filePorts, indexPorts, deviceNumber, photos);
 }
+
+/** The device's own number from the code he reads: "MB-0196" → 196. Every intake has one (code_number). */
+export const deviceNumberOf = (deviceCode: string): number => Number(deviceCode.replace(/[^0-9]/g, '')) || 0;
 
 /**
  * Adopts photo files that are on this phone with no index row (a copy saved while the index was unhappy, or a row a

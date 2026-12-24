@@ -26,8 +26,11 @@ export const repairsApi = {
   byCode: async (code: string) => (await request<RepairDetails>({ method: 'GET', url: `${base}/by-code/${encodeURIComponent(code)}` })).data,
 
   /** Device photos: only the index is in the database; the files stay on the phone (see lib/devicePhotos). */
-  photos: async (id: number) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/${id}/photos` })).data,
-  addPhoto: async (id: number, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/${id}/photos`, data: { fileName } })).data,
+  photos: async (id: number | string) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/${id}/photos` })).data,
+  /** By the device's own number (MB-0196 → 196): small and exact, unlike this install's row ids (above 2^53). */
+  photosByNumber: async (n: number) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/by-number/${n}/photos` })).data,
+  addPhotoByNumber: async (n: number, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/by-number/${n}/photos`, data: { fileName } })).data,
+  addPhoto: async (id: number | string, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/${id}/photos`, data: { fileName } })).data,
   removePhoto: async (photoId: number) => (await request<DevicePhoto | null>({ method: 'DELETE', url: `${base}/photos/${photoId}` })).data,
   allPhotos: async () => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/photos/all` })).data,
   expiredPhotos: async () => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/photos/expired` })).data,

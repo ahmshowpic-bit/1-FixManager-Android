@@ -2,7 +2,7 @@ import { ImageOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { repairsApi, type DevicePhoto } from '@/api/repairs';
-import { loadPhoto, type PhotoLoad } from '@/lib/devicePhotos';
+import { deviceNumberOf, loadPhoto, type PhotoLoad } from '@/lib/devicePhotos';
 import { DialogShell } from '@/components/ui/dialog';
 
 function Thumb({ photo, onOpen, onMissing }: { photo: DevicePhoto; onOpen: (src: string) => void; onMissing: (id: number) => void }) {
@@ -21,8 +21,10 @@ function Thumb({ photo, onOpen, onMissing }: { photo: DevicePhoto; onOpen: (src:
  * pictures on the phone and this device has none of the files (the computer, or a phone after a reinstall): then it says how
  * many, because the files stay on the phone and nothing is uploaded.
  */
-export function DevicePhotos({ repairId, photoCount = 0 }: { repairId: number; photoCount?: number }) {
-  const q = useQuery({ queryKey: ['repair-photos', repairId], queryFn: () => repairsApi.photos(repairId) });
+export function DevicePhotos({ deviceCode, photoCount = 0 }: { deviceCode: string; photoCount?: number }) {
+  // read by the device's own number, the same key the save writes with (a row id above 2^53 is not exact in a URL)
+  const number = deviceNumberOf(deviceCode);
+  const q = useQuery({ queryKey: ['repair-photos', number], queryFn: () => repairsApi.photosByNumber(number) });
   const [big, setBig] = useState<string | null>(null);
   const [missingIds, setMissingIds] = useState<number[]>([]);
   const rows = q.data ?? [];
