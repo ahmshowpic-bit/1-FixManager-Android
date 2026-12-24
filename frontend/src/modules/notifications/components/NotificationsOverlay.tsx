@@ -42,12 +42,13 @@ const UPDATE_DISMISSED_KEY = 'fm-notification-update-dismissed';
 const UPDATE_SEEN_KEY = 'fm-notification-update-seen';
 
 /**
- * The panel's backdrop is the app itself, dimmed. The scrim does the dimming on its own - no backdrop-filter, because
+ * The panel's backdrop is the app itself, dimmed until it is context rather than content: nothing behind the panel is meant to
+ * be read. The scrim does the dimming on its own - no backdrop-filter, because
  * a filter samples the backdrop on every frame while the cards fly in and while the list scrolls, which is the one way
  * this change could cost a mid-range phone its smoothness. The stops are dark enough that the white cards own the
  * screen (that was the point of his choice) and light enough at the bottom that the cards keep a floor under them.
  */
-const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.86) 0%, rgba(9,11,22,.80) 42%, rgba(9,11,22,.74) 100%)';
+const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.96) 0%, rgba(9,11,22,.94) 42%, rgba(9,11,22,.90) 100%)';
 /**
  * White cards on a dark scrim: a drop shadow all but disappears into the dark, so the edge is a 1px ring that stays
  * crisp where a lighter patch of the app shows through, and the shadow is only there to darken the few pixels under the
@@ -57,10 +58,10 @@ const CARD_SHADOW = '0 0 0 1px rgba(10,12,24,.10), 0 10px 20px -10px rgba(0,0,0,
 const CARD_SHADOW_PRESSED = '0 0 0 2px rgba(179,169,255,.55), 0 14px 26px -12px rgba(0,0,0,.95)';
 /**
  * The strip behind the status bar is painted with what this screen paints along its very top edge: the scrim's first
- * stop over the app's own page surface (#FAFBFE) = #2B2D36. The icons have to go light, or the clock and the battery
+ * stop over the app's own page surface (#FAFBFE) = #13151F. The icons have to go light, or the clock and the battery
  * turn dark-on-dark and disappear.
  */
-const NOTIF_TONE: StatusBarTone = { color: '#2B2D36', darkIcons: false };
+const NOTIF_TONE: StatusBarTone = { color: '#13151F', darkIcons: false };
 
 const stored = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 const store = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* session only */ } };

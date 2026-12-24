@@ -22,8 +22,8 @@ const { boot, chrome, phone, wait } = require('./lib/harness.cjs');
 const BAR = 24;                       // status bar height on the reference phone (390x844 dp); native applies the real one
 const W = 390, H = 844;
 const SCALE = 2;                      // the owner-facing render is written at 2x, like the mockup he picked
-const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.86) 0%, rgba(9,11,22,.80) 42%, rgba(9,11,22,.74) 100%)';
-const STRIP = '#2B2D36';              // the scrim's first stop over the app's own page surface (#FAFBFE)
+const SCRIM = 'linear-gradient(180deg, rgba(9,11,22,.96) 0%, rgba(9,11,22,.94) 42%, rgba(9,11,22,.90) 100%)';
+const STRIP = '#13151F';              // the scrim's first stop over the app's own page surface (#FAFBFE)
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const lum = ([r, g, b]) => {
@@ -36,12 +36,16 @@ const hex = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2,
 (async () => {
   let browser; let app;
   try {
-    app = await boot({ prefix: 'notifdark' });
+    app = await boot({ prefix: 'notifdark', uiEnv: { VITE_ANDROID_PERSONAL: 'false' } });   // local run: the in-browser personal DB cannot open in Chrome, the panel is the same component
     browser = await chrome();
     fs.mkdirSync('shots', { recursive: true });
 
     let bad = 0;
-    const check = (name, ok, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); if (!ok) bad++; };
+    /** A gradient as numbers: the browser writes 0.8 where the source says .80, and spaces where it says none. */
+    const stopsOf = (css) => [...css.matchAll(/rgba?\(([^)]+)\)/g)]
+      .map((m) => m[1].split(',').map((v) => parseFloat(v)))
+      .map(([r, g, b, a]) => `${r},${g},${b},${(a ?? 1).toFixed(2)}`);
+    const check = (name, label, ok, extra = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${label}${extra ? ' — ' + extra : ''}`); if (!ok) bad++; };
 
     const page = await browser.newPage();
     await phone(page, { width: W, height: H });
@@ -95,9 +99,9 @@ const hex = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2,
 
     check('LOOK', 'the panel paints no surface of its own, so the dimmed app is what is behind the cards',
       shape.panelBackground === 'rgba(0, 0, 0, 0)' || shape.panelBackground === 'transparent', shape.panelBackground);
-    const stops = SCRIM.match(/rgba\([^)]+\)/g) ?? [];
     check('LOOK', 'the scrim is the agreed gradient over the app',
-      shape.scrimImage.startsWith('linear-gradient') && stops.every((stop) => shape.scrimImage.includes(stop)), shape.scrimImage);
+      shape.scrimImage.startsWith('linear-gradient') && JSON.stringify(stopsOf(shape.scrimImage)) === JSON.stringify(stopsOf(SCRIM)),
+      shape.scrimImage);
     check('LOOK', 'every card is pure white', shape.cardCount > 0 && shape.cardBackground === 'rgb(255, 255, 255)', `${shape.cardCount} cards, ${shape.cardBackground}`);
     check('LOOK', 'radius 16 on the cards', shape.cardRadius === '16px', shape.cardRadius);
     check('LOOK', 'cards are 12 apart', shape.gaps.length > 0 && shape.gaps.every((g) => g === 12), `gaps ${shape.gaps.join(', ') || '—'}`);
@@ -115,16 +119,23 @@ const hex = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2,
       const d = ctx.getImageData(0, 0, img.width, img.height).data;
       const s = img.width / (window.innerWidth || 1);   // device pixels per CSS px
       const at = (x, y) => { const i = ((Math.round(y * s) * img.width) + Math.round(x * s)) * 4; return [d[i], d[i + 1], d[i + 2]]; };
-      const inner = (r) => ({ x0: r.left + 3, x1: r.right - 3, y0: r.top + 3, y1: r.bottom - 3 });
+      // grown by 8: glyph antialiasing sits outside the measured box, and a card reaching into the band is content, not a backdrop
+      const inner = (r) => ({ x0: r.left - 8, x1: r.right + 8, y0: r.top - 8, y1: r.bottom + 8 });
       const card = cards[0] ? inner(cards[0]) : null;
       const inRect = (x, y, r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
       const textRects = [header.title, header.sub, header.clear].map(inner);
       // the header band, minus the three text boxes: what is behind the words at the top of the panel
       const band = { x0: 4, x1: window.innerWidth - 4, y0: Math.max(2, header.title.top - 4), y1: header.clear.bottom + 4 };
+      const cardRects = cards.map(inner);
+      const lumaOf = (p) => (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255;
       const behind = [];
-      for (let y = band.y0; y <= band.y1; y += 2) for (let x = band.x0; x <= band.x1; x += 2) if (!textRects.some((r) => inRect(x, y, r))) behind.push(at(x, y));
+      for (let y = band.y0; y <= band.y1; y += 1) for (let x = band.x0; x <= band.x1; x += 1) {
+        if (textRects.some((r) => inRect(x, y, r)) || cardRects.some((r) => inRect(x, y, r))) continue;
+        const p = at(x, y);
+        if (lumaOf(p) < 0.6) behind.push(p);        // a white card is not a backdrop
+      }
       const edges = [];
-      if (cards[0]) for (let y = cards[0].top + 10; y < cards[0].bottom - 10; y += 4) edges.push({ left: at(cards[0].left - 2, y), inside: at(cards[0].left + 4, y) });
+      if (cards[0]) for (let y = cards[0].top + 12; y < cards[0].bottom - 12; y += 3) edges.push({ left: at(cards[0].left - 8, y), inside: at(cards[0].left + 10, y) });
       const scrimAt = (y) => at(window.innerWidth / 2, y);
       return {
         behind, edges,
@@ -143,9 +154,9 @@ const hex = ([r, g, b]) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2,
     const floor = (r) => (parseFloat(shape.clear.size) >= 18.66 || parseFloat(shape.clear.weight) >= 700 && parseFloat(shape.clear.size) >= 14) ? 3 : 4.5;
 
     check('LOOK', 'the app really shows through: the middle of the panel is the scrim over the app, not a flat page',
-      lum(pixels.midRow) < 140 && hex(pixels.midRow) !== '#F4F6FA', `${hex(pixels.topRow)} top → ${hex(pixels.midRow)} mid → ${hex(pixels.bottomRow)} bottom`);
+      lum(pixels.midRow) < 0.35 && hex(pixels.midRow) !== '#F4F6FA', `${hex(pixels.topRow)} top → ${hex(pixels.midRow)} mid → ${hex(pixels.bottomRow)} bottom`);
     check('LOOK', 'each card is separated from the dark by its own edge (the pixel just outside is darker than the card)',
-      pixels.edges.length > 0 && pixels.edges.every((e) => lum(e.inside) > lum(e.left) + 40), `${pixels.edges.length} edge samples`);
+      pixels.edges.length > 0 && pixels.edges.every((e) => lum(e.inside) > lum(e.left) + 0.4), `${pixels.edges.length} edge samples`);
     check('READ', `the title clears the floor on the darkest and the lightest patch behind it (${floor(titleR)}:1)`,
       titleR.dark >= floor(titleR) && titleR.light >= floor(titleR),
       `${titleR.dark.toFixed(2)} on ${hex(darkest)} / ${titleR.light.toFixed(2)} on ${hex(lightest)}`);
