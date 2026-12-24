@@ -61,7 +61,8 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
         const first = r.failures[0]!;
         // the reason is what he sends us when a picture does not appear: which step, which file, and the server's own words
         console.warn(`[photos] ${r.failures.length}/${photos.length} not saved · step=${first.step} · file=${first.fileName} · ${first.message}`);
-        toast.error(r.failures.length === photos.length ? `تعذّر حفظ الصور: ${first.message}` : `تعذّر حفظ بعض الصور: ${first.message}`, { duration: 12000 });
+        // the file name goes in the toast too: it is the one thing that says which name the server refused, and he can read it back to us
+        toast.error(r.failures.length === photos.length ? `تعذّر حفظ الصور: ${first.message} (${first.fileName})` : `تعذّر حفظ بعض الصور: ${first.message} (${first.fileName})`, { duration: 12000 });
       }
       finish();
     }); }

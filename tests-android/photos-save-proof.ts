@@ -133,5 +133,42 @@ const clock = () => 1766500000000;
   check('re-index: an index that refuses is not an error', (await reindexOrphanPhotosWith({ list: async () => ['p-192-1766500000000-0.jpg'], file }, index)) === 0);
 }
 
+// 9) the name is valid BY CONSTRUCTION, whatever the clock or the id does (135 refused a generated name)
+{
+  const normal = photoName(192, 1766500000000, 0);
+  check('name: the ordinary case is unchanged', normal === 'p-192-1766500000000-0.jpg' && PHOTO_NAME.test(normal), normal);
+  check('name: an old file on disk is still recognised', PHOTO_NAME.test('p-192-1766500000000-0.jpg') && repairIdOf('p-192-1766500000000-0.jpg') === 192);
+  const micros = photoName(192, 1766500000000000, 0);
+  check('name: a clock in microseconds is cut to milliseconds and accepted', PHOTO_NAME.test(micros) && repairIdOf(micros) === 192, micros);
+  const seconds = photoName(192, 1766500000, 0);
+  check('name: a clock in seconds is padded and accepted', PHOTO_NAME.test(seconds) && repairIdOf(seconds) === 192, seconds);
+  const asText = photoName(192, '2026-12-24T20:13:45' as unknown as number, 0);
+  check('name: a clock that arrives as text is reduced to digits', PHOTO_NAME.test(asText) && repairIdOf(asText) === 192, asText);
+  const arabic = photoName(192, '١٧٦٦٥٧٥٠٠٠٠٠٠٠' as unknown as number, 0);
+  check('name: non-Latin numerals cannot produce an invalid name', PHOTO_NAME.test(arabic), arabic);
+  const broken = photoName(192, Number.NaN, 0);
+  check('name: a NaN clock still yields an accepted name', PHOTO_NAME.test(broken), broken);
+  const noId = photoName(Number.NaN, 1766500000000, 0);
+  check('name: a missing id still yields an accepted name', PHOTO_NAME.test(noId), noId);
+  for (const at of [1766500000000, 1766500000000000, 1766500000, Number.NaN]) {
+    for (const idx of [0, 3]) {
+      const n = photoName(192, at, idx);
+      check(`name: accepted for clock ${String(at)} slot ${idx}`, PHOTO_NAME.test(n) && repairIdOf(n) === 192, n);
+    }
+  }
+}
+
+// 10) the round trip the sheet depends on: capture → write → index → the row the device sheet reads
+{
+  const file = fakeFiles(), index = fakeIndex();
+  const r = await savePhotosWith(file, index, 192, [photo], () => 1766500000000000);
+  const written = [...file.files.keys()][0] ?? '';
+  const name = written.slice('photos/'.length);
+  check('round trip: one photo saved with a microsecond clock', r.saved === 1 && r.failures.length === 0, r);
+  check('round trip: the file on disk has an accepted name', PHOTO_NAME.test(name) && repairIdOf(name) === 192, name);
+  const rows = await index.photos(192);
+  check('round trip: the index row the device sheet reads is there', rows.length === 1 && rows[0]!.fileName === name, rows);
+}
+
 console.log(fail ? '\nFAILED' : '\nall passed');
 process.exit(fail ? 1 : 0);

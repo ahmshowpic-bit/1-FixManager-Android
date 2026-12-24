@@ -15,7 +15,25 @@ export const DIR = 'photos';
 /** File names are made by the app and checked by the server, so nothing else can ever be read or deleted through the API. */
 export const PHOTO_NAME = /^p-\d{1,9}-\d{10,14}-\d\.jpg$/;
 
-export const photoName = (repairId: number, at: number, index: number): string => `p-${repairId}-${at}-${index}.jpg`;
+/** Only the digits of a value, in Latin numerals whatever the locale: a file name is checked by a machine, not read. */
+const digitsOnly = (v: unknown): string => String(v ?? '').replace(/[^0-9]/g, '');
+
+/**
+ * The photo's file name, valid BY CONSTRUCTION whatever it is given (this is what the server's PHOTO_NAME checks, and a
+ * name it refuses loses the picture):
+ *   - the repair id is kept exactly, because the re-index pass reads it back out of the name;
+ *   - the clock only keeps two photos of one device apart, so it is normalised to 13 digits — a clock in seconds is
+ *     padded, one in microseconds is cut to milliseconds, anything that is not a digit is dropped;
+ *   - the slot is the last digit of the index.
+ */
+export const photoName = (repairId: number, at: number, index: number): string => {
+  const id = digitsOnly(repairId) || '0';
+  const clock = (digitsOnly(at).slice(-13) || '0').padStart(10, '0');
+  const slot = digitsOnly(index).slice(-1) || '0';
+  return `p-${id}-${clock}-${slot}.jpg`;
+};
+/** The raw parts, for the message when a name still cannot be built (a repair id longer than the name allows). */
+export const photoNameParts = (repairId: number, at: number, index: number): string => `id=${String(repairId)} clock=${String(at)} slot=${String(index)}`;
 /** The repair a photo file belongs to, read from its own name (null when the name is not ours). */
 export const repairIdOf = (fileName: string): number | null => {
   const m = /^p-(\d{1,9})-\d{10,14}-\d\.jpg$/.exec(fileName);
@@ -23,7 +41,7 @@ export const repairIdOf = (fileName: string): number | null => {
 };
 
 /** Which step of the save went wrong — the same word reaches the log line the owner can send. */
-export type PhotoStep = 'write' | 'verify' | 'index';
+export type PhotoStep = 'name' | 'write' | 'verify' | 'index';
 export interface PhotoFailure { step: PhotoStep; fileName: string; message: string }
 export interface PhotoSaveResult { saved: number; failures: PhotoFailure[] }
 
@@ -60,8 +78,15 @@ export async function savePhotosWith(
 ): Promise<PhotoSaveResult> {
   const result: PhotoSaveResult = { saved: 0, failures: [] };
   for (let i = 0; i < Math.min(photos.length, MAX_PHOTOS); i++) {
-    const fileName = photoName(repairId, now(), i);
+    const at = now();
+    const fileName = photoName(repairId, at, i);
     const path = `${DIR}/${fileName}`;
+    if (!PHOTO_NAME.test(fileName)) {
+      // cannot happen for a normal repair id; if it ever does, say exactly which parts were refused instead of writing a
+      // file the app could never index or find again
+      result.failures.push({ step: 'name', fileName, message: `اسم غير صالح (${photoNameParts(repairId, at, i)})` });
+      continue;
+    }
     try {
       await file.write(path, photos[i]!);
     } catch (e) {
