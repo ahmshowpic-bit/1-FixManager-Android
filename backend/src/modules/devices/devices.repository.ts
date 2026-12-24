@@ -16,6 +16,8 @@ const FIN_SELECT = `SELECT r.*, f.paid_total, f.remaining, f.parts_cost, f.opera
                     FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id`;
 
 const BOOLS = ['isQuick', 'isFailed'] as const;
+/** The number a query stands for, only when it is written the way SQLite would print it ("25", not "025"). */
+const canonicalInt = (q: string): number | null => (/^\d+$/.test(q) && String(Number(q)) === q ? Number(q) : null);
 /** Reads carry the code as the owner sees it (MB-/PC-/legacy DV-), never the raw storage shape. */
 const shown = <T extends { deviceCode?: string }>(row: T & { codePrefix?: string | null; codeNumber?: number | null }): T => {
   if (typeof row.deviceCode === 'string') row.deviceCode = displayDeviceCode(row.deviceCode, row.codePrefix, row.codeNumber);
@@ -23,7 +25,15 @@ const shown = <T extends { deviceCode?: string }>(row: T & { codePrefix?: string
 };
 
 export class RepairRepository extends ABaseRepository {
-  constructor(db: ADb, private readonly sequences: SequenceRepository, private readonly codePrefix: DeviceCodePrefix = LEGACY_PREFIX) { super(db); }
+  /** FTS5/trigram available in this runtime (probed at open): the search index may be used at all. */
+  private ftsUsable: boolean;
+  /** Whether repairs_fts is actually there. Asked once, then remembered: a database that has not been migrated yet, or
+   *  one whose migration was skipped for lack of FTS5, simply keeps searching with LIKE. */
+  private ftsPresent: boolean | null = null;
+  constructor(
+    db: ADb, private readonly sequences: SequenceRepository, private readonly codePrefix: DeviceCodePrefix = LEGACY_PREFIX,
+    caps: { fts5Trigram: boolean } = { fts5Trigram: false },
+  ) { super(db); this.ftsUsable = caps.fts5Trigram; }
 
   private async computeTotal(a: RepairAmountsPatch): Promise<number> {
     assertPiastres(a.partsTotal, 'partsTotal'); assertPiastres(a.laborCost, 'laborCost'); assertPiastres(a.discount, 'discount');
@@ -116,30 +126,85 @@ export class RepairRepository extends ABaseRepository {
   async list(p: RepairListParams): Promise<{ rows: RepairWithFinancials[]; total: number }>{
     const q = (p.q ?? '').trim();
     const esc = (v: string): string => v.replace(/[\\%_]/g, (c) => `\\${c}`);
-    const where = `r.deleted_at IS NULL
+    const search = await this.searchClause(q, p.codeNumber ?? null);
+    const filters = `r.deleted_at IS NULL
       AND (@status IS NULL OR r.status = @status)
       AND (@customerId IS NULL OR r.customer_id = @customerId)
-      AND (@owingOnly = 0 OR f.remaining > 0)
       AND (@quickOnly = 0 OR r.is_quick = 1)
       AND (@from IS NULL OR r.received_at >= @from)
-      AND (@to IS NULL OR r.received_at < @to)
-      AND (@q = '' OR r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'
-           OR (@codeNumber IS NOT NULL AND CAST(substr(r.device_code, 4) AS INTEGER) = @codeNumber)
-           OR CAST(r.repair_number AS TEXT) = @q
-           OR REPLACE(REPLACE(r.device_model, ' ', ''), '-', '') LIKE '%' || @qCompactLike || '%' ESCAPE '\\'
-           OR r.problem LIKE '%' || @qLike || '%' ESCAPE '\\'
-           OR r.customer_id IN (SELECT value FROM json_each(@customerIdsJson)))`;
+      AND (@to IS NULL OR r.received_at < @to)${search.sql}`;
     const named = {
-      status: p.status ?? null, customerId: p.customerId ?? null, owingOnly: p.owingOnly ? 1 : 0, quickOnly: p.quickOnly ? 1 : 0,
+      status: p.status ?? null, customerId: p.customerId ?? null, quickOnly: p.quickOnly ? 1 : 0,
       from: p.receivedFrom ?? null, to: p.receivedTo ?? null,
       q, qLike: esc(q), qCompactLike: esc(q.replace(/[\s-]+/g, '') || q), customerIdsJson: JSON.stringify(p.customerIds ?? []),
-      codeNumber: p.codeNumber ?? null,
+      codeNumber: p.codeNumber ?? null, qInt: canonicalInt(q),
+      ...search.params,
     };
-    const total = ((await this.db.get(`SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${where}`, named)) as { n: number }).n;
+    // The count no longer walks the financials view: only "owing" needs it, so an ordinary search counts the
+    // repairs that matched and nothing else. With the index serving the text, this is a count over a handful of
+    // ids instead of a scan of every repair.
+    const total = ((await this.db.get(
+      p.owingOnly
+        ? `SELECT COUNT(*) AS n FROM repairs r JOIN v_repair_financials f ON f.repair_id = r.id WHERE ${filters} AND f.remaining > 0`
+        : `SELECT COUNT(*) AS n FROM repairs r WHERE ${filters}`,
+      named)) as { n: number }).n;
     // a query that is just a number ("25", "mb25") puts repair 25 first, ahead of 0125 / 0250 which merely contain it
-    const rows = (await this.db.all(`${FIN_SELECT} WHERE ${where}
-      ORDER BY (@codeNumber IS NOT NULL AND CAST(substr(r.device_code, 4) AS INTEGER) = @codeNumber) DESC, r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`, { ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 }));
+    const rows = (await this.db.all(`${FIN_SELECT} WHERE ${filters}${p.owingOnly ? ' AND f.remaining > 0' : ''}
+      ORDER BY (@codeNumber IS NOT NULL AND CAST(substr(r.device_code, 4) AS INTEGER) = @codeNumber) DESC, r.received_at DESC, r.id DESC LIMIT @limit OFFSET @offset`,
+      { ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 }));
     return { rows: mapRows<RepairWithFinancials & { codePrefix?: string | null; codeNumber?: number | null }>(rows, BOOLS).map(shown), total };
+  }
+
+  /**
+   * The free-text part of the filter, in the same three fields it has always searched, with the same meaning:
+   * device code, fault text, and the model with spaces/dashes removed. Numbers are compared as numbers (the code
+   * number and the repair number are indexed columns; the old CAST/substr form is kept for rows that predate the
+   * column), and matching customers still come in as ids.
+   *
+   * The text uses the trigram index when the runtime has one, matched as a quoted phrase so it stays a substring
+   * search; anything the index cannot answer — a token shorter than three characters, or an index that is missing
+   * or broken — falls back to the LIKE it replaced, so a search can never come back empty because of the index.
+   */
+  private async searchClause(q: string, codeNumber: number | null): Promise<{ sql: string; params: Record<string, unknown> }> {
+    if (!q) return { sql: '', params: {} };
+    const parts: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (codeNumber !== null) {
+      parts.push('(r.code_number = @codeNumber OR (r.code_number IS NULL AND CAST(substr(r.device_code, 4) AS INTEGER) = @codeNumber))');
+    }
+    if (canonicalInt(q) !== null) parts.push('r.repair_number = @qInt');
+    const raw = [...q].length >= 3;
+    const compactQuery = q.replace(/[\s-]+/g, '') || q;
+    const compact = [...compactQuery].length >= 3;
+    const phrase = (v: string): string => `"${v.replace(/"/g, '""')}"`;
+    if ((raw || compact) && await this.indexReady()) {
+      const clauses: string[] = [];
+      // one clause per field, never one over both: FTS5 lets a phrase run across columns inside a column set, and the
+      // LIKE it replaces could not match across the gap between the code and the fault text.
+      if (raw) clauses.push('device_code : ' + phrase(q), 'problem : ' + phrase(q));
+      if (compact) clauses.push('model_compact : ' + phrase(compactQuery));
+      params.ftsMatch = clauses.join(' OR ');
+      try {
+        await this.db.get('SELECT 1 AS ok FROM repairs_fts WHERE repairs_fts MATCH @ftsMatch LIMIT 1', { ftsMatch: params.ftsMatch });
+        parts.push('r.id IN (SELECT rowid FROM repairs_fts WHERE repairs_fts MATCH @ftsMatch)');
+      } catch { this.ftsUsable = false; }   // index missing or broken: stay on LIKE for the rest of this session
+    }
+    if (!this.ftsUsable || !raw) parts.push(`r.device_code LIKE '%' || @qLike || '%' ESCAPE '\\'`, `r.problem LIKE '%' || @qLike || '%' ESCAPE '\\'`);
+    if (!this.ftsUsable || !compact) parts.push(`REPLACE(REPLACE(r.device_model, ' ', ''), '-', '') LIKE '%' || @qCompactLike || '%' ESCAPE '\\'`);
+    parts.push('r.customer_id IN (SELECT value FROM json_each(@customerIdsJson))');
+    return { sql: ` AND (${parts.join(' OR ')})`, params };
+  }
+
+  /** Is the index there and usable? Asked once per session; the first failure turns the index off for good. */
+  private async indexReady(): Promise<boolean> {
+    if (!this.ftsUsable) return false;
+    if (this.ftsPresent === null) {
+      try {
+        this.ftsPresent = !!(await this.db.get("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'repairs_fts'"));
+      } catch { this.ftsPresent = false; }
+      if (!this.ftsPresent) this.ftsUsable = false;
+    }
+    return this.ftsPresent;
   }
 
   /** Rule 1 targets. The service diffs these against treasury sums for ref ('repair', id) and posts the difference. */

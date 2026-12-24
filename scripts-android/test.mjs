@@ -18,6 +18,7 @@ const NODE_UNITS = [
   ['tests-android/drawer-protection-proof.ts', 'root'],
   ['tests-android/capital-setting-proof.ts', 'root'],
   ['tests-android/inventory-pagination-proof.ts', 'root'],
+  ['tests-android/repairs-search-index-proof.ts', 'root'],
   ['tests-android/license-startup-proof.ts', 'root'],
   ['tests-android/entitlements-proof.ts', 'root'],
   ['tests-android/no-trial-proof.ts', 'root'],

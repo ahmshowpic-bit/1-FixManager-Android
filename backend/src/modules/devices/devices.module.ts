@@ -11,12 +11,15 @@ import { createDevicesRouter } from './devices.routes';
 import { DevicesService } from './devices.service';
 import { DuplicateRepository } from './duplicate.repository';
 import type { DeviceCodePrefix } from '../../../../shared/deviceCode';
+import type { DbCapabilities } from '../../core/database/connection';
 
 export interface DevicesModuleDeps {
   db: ADb; tx: AsyncTxManager; sequences: SequenceRepository;
   /** Prefix stamped on NEW device codes: MB on Android, PC on Windows (existing DV- rows are never touched). */
   codePrefix: DeviceCodePrefix;
   inventory: InventoryPort; treasury: TreasuryPort; customers: CustomerPort;
+  /** What this SQLite build can do (fts5Trigram decides whether the repairs search index may be used). */
+  capabilities: Pick<DbCapabilities, 'fts5Trigram'>;
 }
 export interface DevicesModule { service: DevicesService; router: AppRouter }
 
@@ -26,7 +29,7 @@ export function createDevicesModule(deps: DevicesModuleDeps): DevicesModule {
     tx: deps.tx,
     duplicates: new DuplicateRepository(deps.db),
     codePrefix: deps.codePrefix,
-    repairs: new RepairRepository(deps.db, deps.sequences, deps.codePrefix),
+    repairs: new RepairRepository(deps.db, deps.sequences, deps.codePrefix, deps.capabilities),
     repairItems: new RepairItemRepository(deps.db),
     payments: new RepairPaymentRepository(deps.db),
     history: new RepairStatusHistoryRepository(deps.db),
