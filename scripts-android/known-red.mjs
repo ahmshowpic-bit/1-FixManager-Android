@@ -10,8 +10,6 @@
 export const KNOWN_RED = {
   '../tests-android/windows-fixtures.ts':
     'money movements: two identical payments typed on both devices collapse to one on the phone (phone=1 pc=2), plus 9 more checks in the same family',
-    '../tests-android/session-liveness-proof.ts':
-    'check 2: status reports signedIn=false with listenerWhy=no-session, but the status it returns carries why=null, so the card would show him signed out with no reason',
     '../tests-android/sync-recent-proof.ts':
     'the recent list names a repair by its device code instead of the customer name he knows (محمد vs DV-0001)',
   '../tests-android/sync-delete-proof.ts':
