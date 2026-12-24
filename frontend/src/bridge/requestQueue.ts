@@ -1,0 +1,52 @@
+/**
+ * The one queue every bridge request goes through, with a slot it cannot hold for ever.
+ *
+ * Everything runs on a single SQLite connection, so requests are serialized: two dispatches at once could interleave
+ * statements inside an open transaction. That is why this queue exists.
+ *
+ * It is also why one stuck request used to freeze the app. A request that never settled held the queue, and every
+ * read behind it waited indefinitely — the sheet that says «جار التحميل…» and never loads while the network is up.
+ * Now a request holds its slot until it settles OR until `slotMs` passes, whichever comes first. A request that
+ * overruns is named to `onOverrun` with its label and how long it had been running, and the queue moves on: one
+ * stuck request can no longer block the next one, and the record says which request it was.
+ */
+export interface RequestQueueOptions {
+  /** How long one request may hold the queue before the next one is let through. */
+  slotMs: number;
+  /** Called for a request that overran its slot: label, milliseconds it had been running, and whether it has settled since. */
+  onOverrun?: (label: string, ms: number, settled: boolean) => void;
+  /** Injectable clock and timer, so a proof does not have to wait in real time. */
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, op: () => Promise<T>) => Promise<T> {
+  const now = o.now ?? (() => Date.now());
+  const setTimer = o.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimer = o.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let tail: Promise<unknown> = Promise.resolve();
+
+  return <T>(label: string, op: () => Promise<T>): Promise<T> => {
+    const startedAt = now();
+    const run = tail.then(op);
+    const settled = run.then(() => undefined, () => undefined);
+    let overran = false;
+    let handle: unknown = null;
+    const overrun = new Promise<void>((resolve) => {
+      handle = setTimer(() => {
+        overran = true;
+        try { o.onOverrun?.(label, now() - startedAt, false); } catch { /* a record must never break a request */ }
+        resolve();
+      }, o.slotMs);
+    });
+    tail = Promise.race([settled, overrun]);
+    void settled.then(() => {
+      if (handle !== null) clearTimer(handle);
+      if (!overran) return;
+      // It did finish in the end: record the real duration so the log says how long, not just that it overran.
+      try { o.onOverrun?.(label, now() - startedAt, true); } catch { /* ignore */ }
+    });
+    return run;
+  };
+}
