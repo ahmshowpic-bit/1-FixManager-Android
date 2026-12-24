@@ -9,53 +9,167 @@ import { valid, validate } from '../../core/middleware/validate';
 export const MAX_PHOTOS = 4;
 /** Photos are deleted this many days after the device is delivered. */
 export const PHOTO_KEEP_DAYS = 30;
-/** File names are made by the app and checked here, so nothing else can ever be read or deleted through this API. */
-export const PHOTO_NAME = /^p-\d{1,9}-\d{10,14}-\d\.jpg$/;
-export interface PhotoRow { id: number; repairId: number; fileName: string; createdAt: string }
+/**
+ * Names written now include the full sticker code, including the MB/PC/DV prefix. Old files with just c<number> or a
+ * bare row id remain accepted so a previously written file can still be indexed and read. Row ids are kept as text;
+ * they can be larger than JavaScript's exact integer range on an existing install.
+ *
+ * New:    p-c-MB-0196-<clock>-<slot>.jpg
+ * Older:  p-c196-<clock>-<slot>.jpg
+ * Oldest: p-<row-id>-<clock>-<slot>.jpg
+ */
+export const PHOTO_NAME = /^p-(?:c-(?:DV|MB|PC)-\d{1,9}|c\d{1,9}|\d{1,20})-\d{10,14}-\d\.jpg$/;
+export interface PhotoRow { id: string; repairId: string; fileName: string; createdAt: string }
 
-const id = z.coerce.number({ error: 'معرّف غير صالح' }).int().positive();
+type DevicePrefix = 'DV' | 'MB' | 'PC';
+type RepairLookup = { where: string; params: Array<string | number> };
+type RawPhotoRow = { id: string; repair_id: string; file_name: string; created_at: string };
+
+const rowIdText = z.string().regex(/^\d{1,20}$/, 'معرّف غير صالح');
+const deviceCode = z.string().regex(/^(?:DV|MB|PC)-\d{1,9}$/i, 'رقم الجهاز غير صالح');
+const legacyNumber = z.coerce.number({ error: 'رقم الجهاز غير صالح' }).int().positive().max(999_999_999);
+const photoName = z.string().regex(PHOTO_NAME, 'اسم الصورة غير صالح');
 const S = {
-  repair: { params: z.strictObject({ id }) },
-  add: { params: z.strictObject({ id }), body: z.strictObject({ fileName: z.string().regex(PHOTO_NAME, 'اسم الصورة غير صالح') }) },
-  one: { params: z.strictObject({ photoId: id }) },
+  repair: { params: z.strictObject({ id: rowIdText }) },
+  add: { params: z.strictObject({ id: rowIdText }), body: z.strictObject({ fileName: photoName }) },
+  one: { params: z.strictObject({ photoId: rowIdText }) },
+  fileName: { params: z.strictObject({ fileName: photoName }) },
+  byCode: { params: z.strictObject({ deviceCode }) },
+  addByCode: { params: z.strictObject({ deviceCode }), body: z.strictObject({ fileName: photoName }) },
+  byLegacyNumber: { params: z.strictObject({ number: legacyNumber }) },
+  addByLegacyNumber: { params: z.strictObject({ number: legacyNumber }), body: z.strictObject({ fileName: photoName }) },
 };
 
-/** Index of the device photos (files themselves are handled on the phone). */
+const PHOTO_COLUMNS = 'CAST(p.id AS TEXT) AS id, CAST(p.repair_id AS TEXT) AS repair_id, p.file_name, p.created_at';
+const PHOTO_COLUMNS_UNQUALIFIED = 'CAST(id AS TEXT) AS id, CAST(repair_id AS TEXT) AS repair_id, file_name, created_at';
+const mapPhoto = (r: RawPhotoRow): PhotoRow => ({ id: String(r.id), repairId: String(r.repair_id), fileName: r.file_name, createdAt: r.created_at });
+
+function codeLookup(raw: string): RepairLookup {
+  const match = /^(DV|MB|PC)-(\d{1,9})$/i.exec(raw.trim());
+  if (!match) throw new AppError('VALIDATION_ERROR', 'رقم الجهاز غير صالح', 422);
+  const prefix = match[1]!.toUpperCase() as DevicePrefix;
+  const digits = match[2]!;
+  const number = Number(digits); // sticker numbers are limited to nine digits and are safe in JavaScript
+  if (!Number.isSafeInteger(number) || number <= 0) throw new AppError('VALIDATION_ERROR', 'رقم الجهاز غير صالح', 422);
+  if (prefix === 'DV') return { where: 'r.device_code = ?', params: [`DV-${digits}`] };
+  // MB and PC counters can contain the same number. Keep the prefix in the lookup so the two records never cross.
+  return {
+    where: 'r.code_prefix = ? AND COALESCE(r.code_number, CAST(substr(r.device_code, 4) AS INTEGER)) = ?',
+    params: [prefix, number],
+  };
+}
+const rowIdLookup = (idText: string): RepairLookup => ({ where: 'CAST(r.id AS TEXT) = ?', params: [idText] });
+const legacyNumberLookup = (number: number): RepairLookup => ({
+  // p-c<number> names did not record a prefix. Use them only when that number identifies one repair in this database.
+  where: 'COALESCE(r.code_number, CAST(substr(r.device_code, 4) AS INTEGER)) = ?', params: [number],
+});
+
+/** Index of device photos. File bytes stay on the phone; every identifier crossing JS is text or the small sticker code. */
 export class PhotosService {
   constructor(private readonly db: ADb) {}
-  private static map = (r: { id: number; repair_id: number; file_name: string; created_at: string }): PhotoRow => ({ id: r.id, repairId: r.repair_id, fileName: r.file_name, createdAt: r.created_at });
 
-  async list(repairId: number): Promise<PhotoRow[]> {
-    return ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos WHERE repair_id = ? ORDER BY id', repairId)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+  private async matchingRepairs(lookup: RepairLookup): Promise<number> {
+    const row = await this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM repairs r WHERE ${lookup.where} AND r.deleted_at IS NULL`,
+      ...lookup.params,
+    );
+    return Number(row?.n ?? 0);
   }
-  async add(repairId: number, fileName: string): Promise<PhotoRow> {
-    const repair = await this.db.get('SELECT id FROM repairs WHERE id = ? AND deleted_at IS NULL', repairId);
-    if (!repair) throw new AppError('NOT_FOUND', 'العملية غير موجودة', 404);
-    const n = ((await this.db.get('SELECT count(*) AS n FROM repair_photos WHERE repair_id = ?', repairId)) as { n: number }).n;
-    if (n >= MAX_PHOTOS) throw new AppError('VALIDATION_ERROR', `الحد الأقصى ${MAX_PHOTOS} صور للجهاز`, 422);
-    try { await this.db.run('INSERT INTO repair_photos (repair_id, file_name) VALUES (?, ?)', repairId, fileName); }
-    catch { throw new AppError('CONFLICT', 'الصورة مسجلة بالفعل', 409); }
-    await this.syncCount(repairId);
-    return (await this.list(repairId)).find((p) => p.fileName === fileName)!;
+
+  private async listFor(lookup: RepairLookup): Promise<PhotoRow[]> {
+    const matches = await this.matchingRepairs(lookup);
+    if (matches > 1) throw new AppError('CONFLICT', 'رقم الجهاز غير محدد', 409);
+    if (matches === 0) return [];
+    const rows = await this.db.all<RawPhotoRow>(
+      `SELECT ${PHOTO_COLUMNS} FROM repair_photos p
+       JOIN repairs r ON r.id = p.repair_id
+       WHERE ${lookup.where} AND r.deleted_at IS NULL
+       ORDER BY p.id`,
+      ...lookup.params,
+    );
+    return rows.map(mapPhoto);
   }
-  async remove(photoId: number): Promise<PhotoRow | null> {
-    const row = ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos WHERE id = ?', photoId)) as Array<Parameters<typeof PhotosService.map>[0]>)[0];
-    if (!row) return null;
-    await this.db.run('DELETE FROM repair_photos WHERE id = ?', photoId);
-    await this.syncCount(row.repair_id);
-    return PhotosService.map(row);
+
+  private async addFor(lookup: RepairLookup, fileName: string): Promise<PhotoRow> {
+    const matches = await this.matchingRepairs(lookup);
+    if (matches === 0) throw new AppError('NOT_FOUND', 'العملية غير موجودة', 404);
+    if (matches > 1) throw new AppError('CONFLICT', 'رقم الجهاز غير محدد', 409);
+    const count = await this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM repair_photos p
+       JOIN repairs r ON r.id = p.repair_id
+       WHERE ${lookup.where} AND r.deleted_at IS NULL`,
+      ...lookup.params,
+    );
+    if ((count?.n ?? 0) >= MAX_PHOTOS) throw new AppError('VALIDATION_ERROR', `الحد الأقصى ${MAX_PHOTOS} صور للجهاز`, 422);
+    let inserted: { changes: number };
+    try {
+      // Resolve the 64-bit row id inside SQLite. Never select it into JS and never bind it back as a Number.
+      inserted = await this.db.run(
+        `INSERT INTO repair_photos (repair_id, file_name)
+         SELECT r.id, ? FROM repairs r WHERE ${lookup.where} AND r.deleted_at IS NULL`,
+        fileName, ...lookup.params,
+      );
+    } catch {
+      throw new AppError('CONFLICT', 'الصورة مسجلة بالفعل', 409);
+    }
+    if (inserted.changes !== 1) throw new AppError('NOT_FOUND', 'العملية غير موجودة', 404);
+    await this.db.run(
+      `UPDATE repairs SET photo_count = (SELECT COUNT(*) FROM repair_photos p WHERE p.repair_id = repairs.id)
+       WHERE id IN (SELECT r.id FROM repairs r WHERE ${lookup.where} AND r.deleted_at IS NULL)`,
+      ...lookup.params,
+    );
+    const saved = (await this.listFor(lookup)).find((p) => p.fileName === fileName);
+    if (!saved) throw new AppError('INTERNAL_ERROR', 'تعذّر قراءة فهرس الصورة', 500);
+    return saved;
   }
-  /**
-   * The count is what the OTHER device can know: the files stay here (his decision), so the repair row carries how many there
-   * are. Written through the ordinary journal, so it travels with the same updated_at clock as every other edit and an older
-   * copy arriving late cannot put a removed photo back.
-   */
-  private async syncCount(repairId: number): Promise<void> {
-    await this.db.run('UPDATE repairs SET photo_count = (SELECT COUNT(*) FROM repair_photos WHERE repair_id = ?) WHERE id = ?', repairId, repairId);
-  }
+
+  /** The whole sticker code is the identity: MB-0196 and PC-0196 may share code_number 196. */
+  listByCode(code: string): Promise<PhotoRow[]> { return this.listFor(codeLookup(code)); }
+  addByCode(code: string, fileName: string): Promise<PhotoRow> { return this.addFor(codeLookup(code), fileName); }
+
+  /** Old p-c<number> filenames did not carry a prefix. Refuse ambiguity rather than attach a file to the wrong repair. */
+  listByLegacyNumber(number: number): Promise<PhotoRow[]> { return this.listFor(legacyNumberLookup(number)); }
+  addByLegacyNumber(number: number, fileName: string): Promise<PhotoRow> { return this.addFor(legacyNumberLookup(number), fileName); }
+
+  /** Old bare-row-id filenames are retained as text and resolved by an exact SQLite text comparison. */
+  listByIdText(idText: string): Promise<PhotoRow[]> { return this.listFor(rowIdLookup(idText)); }
+  addByIdText(idText: string, fileName: string): Promise<PhotoRow> { return this.addFor(rowIdLookup(idText), fileName); }
+
   async all(): Promise<PhotoRow[]> {
-    return ((await this.db.all('SELECT id, repair_id, file_name, created_at FROM repair_photos ORDER BY id')) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+    const rows = await this.db.all<RawPhotoRow>(`SELECT ${PHOTO_COLUMNS_UNQUALIFIED} FROM repair_photos ORDER BY id`);
+    return rows.map(mapPhoto);
   }
+
+  /** Delete by the unique filename, not the large AUTOINCREMENT photo-row id. */
+  async removeByFileName(fileName: string): Promise<{ removed: number }> {
+    const row = await this.db.get<{ file_name: string }>('SELECT file_name FROM repair_photos WHERE file_name = ?', fileName);
+    if (!row) return { removed: 0 };
+    await this.db.run(
+      `UPDATE repairs SET photo_count = (
+         SELECT COUNT(*) FROM repair_photos p WHERE p.repair_id = repairs.id AND p.file_name <> ?
+       ) WHERE id IN (SELECT repair_id FROM repair_photos WHERE file_name = ?)`,
+      fileName, fileName,
+    );
+    const result = await this.db.run('DELETE FROM repair_photos WHERE file_name = ?', fileName);
+    return { removed: result.changes };
+  }
+
+  /** Text-safe compatibility route for older clients which used the photo-row id. */
+  async removeByIdText(idText: string): Promise<PhotoRow | null> {
+    const row = (await this.db.all<RawPhotoRow>(
+      `SELECT ${PHOTO_COLUMNS_UNQUALIFIED} FROM repair_photos WHERE CAST(id AS TEXT) = ?`, idText,
+    ))[0];
+    if (!row) return null;
+    await this.db.run(
+      `UPDATE repairs SET photo_count = (
+         SELECT COUNT(*) FROM repair_photos p WHERE p.repair_id = repairs.id AND CAST(p.id AS TEXT) <> ?
+       ) WHERE id IN (SELECT repair_id FROM repair_photos WHERE CAST(id AS TEXT) = ?)`,
+      idText, idText,
+    );
+    await this.db.run('DELETE FROM repair_photos WHERE CAST(id AS TEXT) = ?', idText);
+    return mapPhoto(row);
+  }
+
   /**
    * His rule, exactly: a picture is removed 30 days after the DELIVERY date — not after the intake, not after the last edit.
    *   - a device that was never delivered keeps its pictures, whatever its age;
@@ -67,14 +181,15 @@ export class PhotosService {
   async expired(now: Date = new Date()): Promise<PhotoRow[]> {
     const cutoff = new Date(now.getTime() - PHOTO_KEEP_DAYS * 86_400_000).toISOString();
     const current = now.toISOString();
-    return ((await this.db.all(
-      `SELECT p.id, p.repair_id, p.file_name, p.created_at FROM repair_photos p
+    const rows = await this.db.all<RawPhotoRow>(
+      `SELECT CAST(p.id AS TEXT) AS id, CAST(p.repair_id AS TEXT) AS repair_id, p.file_name, p.created_at
+       FROM repair_photos p
        LEFT JOIN repairs r ON r.id = p.repair_id
        WHERE (r.delivered_at IS NOT NULL AND r.delivered_at <= ? AND r.delivered_at < ?)
-          -- …or the device the picture belongs to is not on this phone at all any more (a restore brought a data set
-          -- without it). That is not a clock and not a delivery date: the record it hangs off no longer exists, so the
-          -- file can never be shown again and nothing of his is being decided.
-          OR r.id IS NULL`, current, cutoff)) as Array<Parameters<typeof PhotosService.map>[0]>).map(PhotosService.map);
+          OR r.id IS NULL`,
+      current, cutoff,
+    );
+    return rows.map(mapPhoto);
   }
 }
 
@@ -82,7 +197,31 @@ export class PhotosService {
 export function addPhotoRoutes(r: AppRouter, svc: PhotosService): void {
   r.get('/photos/all', h(async (_q, res) => { ok(res, await svc.all()); }));
   r.get('/photos/expired', h(async (_q, res) => { ok(res, await svc.expired()); }));
-  r.delete('/photos/:photoId', validate(S.one), h(async (_q, res) => { ok(res, await svc.remove(valid<typeof S.one>(res).params.photoId)); }));
-  r.get('/:id/photos', validate(S.repair), h(async (_q, res) => { ok(res, await svc.list(valid<typeof S.repair>(res).params.id)); }));
-  r.post('/:id/photos', validate(S.add), h(async (_q, res) => { const v = valid<typeof S.add>(res); ok(res, await svc.add(v.params.id, v.body.fileName)); }));
+  r.delete('/photos/by-file-name/:fileName', validate(S.fileName), h(async (_q, res) => {
+    ok(res, await svc.removeByFileName(valid<typeof S.fileName>(res).params.fileName));
+  }));
+  r.delete('/photos/:photoId', validate(S.one), h(async (_q, res) => {
+    ok(res, await svc.removeByIdText(valid<typeof S.one>(res).params.photoId));
+  }));
+  r.get('/by-code/:deviceCode/photos', validate(S.byCode), h(async (_q, res) => {
+    ok(res, await svc.listByCode(valid<typeof S.byCode>(res).params.deviceCode));
+  }));
+  r.post('/by-code/:deviceCode/photos', validate(S.addByCode), h(async (_q, res) => {
+    const v = valid<typeof S.addByCode>(res);
+    ok(res, await svc.addByCode(v.params.deviceCode, v.body.fileName));
+  }));
+  r.get('/by-legacy-number/:number/photos', validate(S.byLegacyNumber), h(async (_q, res) => {
+    ok(res, await svc.listByLegacyNumber(valid<typeof S.byLegacyNumber>(res).params.number));
+  }));
+  r.post('/by-legacy-number/:number/photos', validate(S.addByLegacyNumber), h(async (_q, res) => {
+    const v = valid<typeof S.addByLegacyNumber>(res);
+    ok(res, await svc.addByLegacyNumber(v.params.number, v.body.fileName));
+  }));
+  r.get('/:id/photos', validate(S.repair), h(async (_q, res) => {
+    ok(res, await svc.listByIdText(valid<typeof S.repair>(res).params.id));
+  }));
+  r.post('/:id/photos', validate(S.add), h(async (_q, res) => {
+    const v = valid<typeof S.add>(res);
+    ok(res, await svc.addByIdText(v.params.id, v.body.fileName));
+  }));
 }

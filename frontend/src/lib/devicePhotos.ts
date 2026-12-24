@@ -1,6 +1,6 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { repairsApi } from '@/api/repairs';
-import { DIR, MAX_PHOTOS, PHOTO_NAME, reindexOrphanPhotosWith, savePhotosWith, type PhotoSaveResult } from './photoIndex';
+import { DIR, MAX_PHOTOS, PHOTO_NAME, reindexOrphanPhotosWith, savePhotosWith, type PhotoSaveResult, type PhotoTarget } from './photoIndex';
 
 /**
  * Device photos (optional, up to 4 per device). Small compressed JPEG files kept next to the app's data; they are NOT part of a
@@ -38,8 +38,17 @@ const filePorts = {
   delete: async (path: string): Promise<void> => { await Filesystem.deleteFile({ path, directory: Directory.Data }); },
 };
 const indexPorts = {
-  addPhoto: (repairId: number, fileName: string) => repairsApi.addPhoto(repairId, fileName),
-  photos: (repairId: number) => repairsApi.photos(repairId),
+  // New names carry the full sticker code; legacy formats remain explicitly distinguishable.
+  addPhoto: (target: PhotoTarget, fileName: string) => target.kind === 'code'
+    ? repairsApi.addPhotoByCode(target.value, fileName)
+    : target.kind === 'legacy-number'
+      ? repairsApi.addPhotoByLegacyNumber(target.value, fileName)
+      : repairsApi.addPhoto(target.value, fileName),
+  photos: (target: PhotoTarget) => target.kind === 'code'
+    ? repairsApi.photosByCode(target.value)
+    : target.kind === 'legacy-number'
+      ? repairsApi.photosByLegacyNumber(target.value)
+      : repairsApi.photos(target.value),
 };
 
 /**
@@ -47,8 +56,8 @@ const indexPorts = {
  * was not, which step failed and why — the caller shows that reason and logs it. A picture whose index write fails is
  * KEPT on the phone (never deleted) so reindexOrphanPhotos() can adopt it on a later open.
  */
-export async function savePhotos(repairId: number, photos: string[]): Promise<PhotoSaveResult> {
-  return await savePhotosWith(filePorts, indexPorts, repairId, photos);
+export async function savePhotos(deviceCode: string, photos: string[]): Promise<PhotoSaveResult> {
+  return await savePhotosWith(filePorts, indexPorts, deviceCode, photos);
 }
 
 /**
@@ -125,7 +134,7 @@ export async function sweepExpiredPhotos(): Promise<number> {
     const rows = await repairsApi.expiredPhotos();
     for (const p of rows) {
       await Filesystem.deleteFile({ path: `${DIR}/${p.fileName}`, directory: Directory.Data }).catch(() => undefined);
-      await repairsApi.removePhoto(p.id).catch(() => undefined);
+      await repairsApi.removePhotoByFileName(p.fileName).catch(() => undefined);
     }
     return rows.length;
   } catch { return 0; }

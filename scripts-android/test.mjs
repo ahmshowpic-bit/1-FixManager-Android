@@ -39,6 +39,7 @@ const NODE_UNITS = [
   ['../tests-android/backup-progress-proof.ts', 'backend'],
   ['tests-android/backup-keepalive-proof.ts', 'root'],
   ['tests-android/photos-save-proof.ts', 'root'],
+  ['tests-android/photos-by-code-integration-proof.ts', 'root'],
   ['tests-android/backup-partial-write-proof.ts', 'root'],
   ['tests-android/drive-resume-proof.ts', 'root'],
   ['tests-android/drive-failure-proof.ts', 'root'],

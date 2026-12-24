@@ -56,7 +56,7 @@ export function NewRepairDialog({ open, onOpenChange, onCreated, customer = null
       onCreated(d.repair.id, d.repair.deviceCode);
     };
     // the device is already saved; a photo problem never undoes it
-    if (photos.length > 0) { setSavingPhotos(true); void savePhotos(d.repair.id, photos).then((r) => {
+    if (photos.length > 0) { setSavingPhotos(true); void savePhotos(d.repair.deviceCode, photos).then((r) => {
       if (r.failures.length > 0) {
         const first = r.failures[0]!;
         // the reason is what he sends us when a picture does not appear: which step, which file, and the server's own words
