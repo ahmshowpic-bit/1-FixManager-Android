@@ -4,7 +4,7 @@ import type {
 } from '@shared/types/repairs';
 import { request } from './client';
 
-export interface DevicePhoto { id: number; repairId: number; fileName: string; createdAt: string }
+export interface DevicePhoto { id: string; repairId: string; fileName: string; createdAt: string }
 
 /** A write that succeeded, plus the notices the owner should see (e.g. delivered with a balance). */
 export interface Written<T> { data: T; warnings: ApiWarning[] }
@@ -26,12 +26,14 @@ export const repairsApi = {
   byCode: async (code: string) => (await request<RepairDetails>({ method: 'GET', url: `${base}/by-code/${encodeURIComponent(code)}` })).data,
 
   /** Device photos: only the index is in the database; the files stay on the phone (see lib/devicePhotos). */
-  photos: async (id: number | string) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/${id}/photos` })).data,
-  /** By the device's own number (MB-0196 → 196): small and exact, unlike this install's row ids (above 2^53). */
-  photosByNumber: async (n: number) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/by-number/${n}/photos` })).data,
-  addPhotoByNumber: async (n: number, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/by-number/${n}/photos`, data: { fileName } })).data,
-  addPhoto: async (id: number | string, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/${id}/photos`, data: { fileName } })).data,
-  removePhoto: async (photoId: number) => (await request<DevicePhoto | null>({ method: 'DELETE', url: `${base}/photos/${photoId}` })).data,
+  photos: async (id: string) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/${encodeURIComponent(id)}/photos` })).data,
+  photosByCode: async (code: string) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/by-code/${encodeURIComponent(code)}/photos` })).data,
+  addPhotoByCode: async (code: string, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/by-code/${encodeURIComponent(code)}/photos`, data: { fileName } })).data,
+  photosByLegacyNumber: async (n: number) => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/by-legacy-number/${n}/photos` })).data,
+  addPhotoByLegacyNumber: async (n: number, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/by-legacy-number/${n}/photos`, data: { fileName } })).data,
+  addPhoto: async (id: string, fileName: string) => (await request<DevicePhoto>({ method: 'POST', url: `${base}/${encodeURIComponent(id)}/photos`, data: { fileName } })).data,
+  removePhoto: async (photoId: string) => (await request<DevicePhoto | null>({ method: 'DELETE', url: `${base}/photos/${encodeURIComponent(photoId)}` })).data,
+  removePhotoByFileName: async (fileName: string) => (await request<{ removed: number }>({ method: 'DELETE', url: `${base}/photos/by-file-name/${encodeURIComponent(fileName)}` })).data,
   allPhotos: async () => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/photos/all` })).data,
   expiredPhotos: async () => (await request<DevicePhoto[]>({ method: 'GET', url: `${base}/photos/expired` })).data,
 

@@ -38,11 +38,17 @@ const filePorts = {
   delete: async (path: string): Promise<void> => { await Filesystem.deleteFile({ path, directory: Directory.Data }); },
 };
 const indexPorts = {
-  // a device number goes to the by-number routes (small and exact); an old file's row id goes to the id routes
-  addPhoto: (target: PhotoTarget, fileName: string) =>
-    target.kind === 'number' ? repairsApi.addPhotoByNumber(target.value, fileName) : repairsApi.addPhoto(target.value, fileName),
-  photos: (target: PhotoTarget) =>
-    target.kind === 'number' ? repairsApi.photosByNumber(target.value) : repairsApi.photos(target.value),
+  // New names carry the full sticker code; legacy formats remain explicitly distinguishable.
+  addPhoto: (target: PhotoTarget, fileName: string) => target.kind === 'code'
+    ? repairsApi.addPhotoByCode(target.value, fileName)
+    : target.kind === 'legacy-number'
+      ? repairsApi.addPhotoByLegacyNumber(target.value, fileName)
+      : repairsApi.addPhoto(target.value, fileName),
+  photos: (target: PhotoTarget) => target.kind === 'code'
+    ? repairsApi.photosByCode(target.value)
+    : target.kind === 'legacy-number'
+      ? repairsApi.photosByLegacyNumber(target.value)
+      : repairsApi.photos(target.value),
 };
 
 /**
@@ -50,12 +56,9 @@ const indexPorts = {
  * was not, which step failed and why — the caller shows that reason and logs it. A picture whose index write fails is
  * KEPT on the phone (never deleted) so reindexOrphanPhotos() can adopt it on a later open.
  */
-export async function savePhotos(deviceNumber: number, photos: string[]): Promise<PhotoSaveResult> {
-  return await savePhotosWith(filePorts, indexPorts, deviceNumber, photos);
+export async function savePhotos(deviceCode: string, photos: string[]): Promise<PhotoSaveResult> {
+  return await savePhotosWith(filePorts, indexPorts, deviceCode, photos);
 }
-
-/** The device's own number from the code he reads: "MB-0196" → 196. Every intake has one (code_number). */
-export const deviceNumberOf = (deviceCode: string): number => Number(deviceCode.replace(/[^0-9]/g, '')) || 0;
 
 /**
  * Adopts photo files that are on this phone with no index row (a copy saved while the index was unhappy, or a row a
@@ -131,7 +134,7 @@ export async function sweepExpiredPhotos(): Promise<number> {
     const rows = await repairsApi.expiredPhotos();
     for (const p of rows) {
       await Filesystem.deleteFile({ path: `${DIR}/${p.fileName}`, directory: Directory.Data }).catch(() => undefined);
-      await repairsApi.removePhoto(p.id).catch(() => undefined);
+      await repairsApi.removePhotoByFileName(p.fileName).catch(() => undefined);
     }
     return rows.length;
   } catch { return 0; }
