@@ -81,6 +81,13 @@ jobs:
           npm ci
           npm ci --prefix frontend
 
+      # The suite that was already in `npm test` but never ran here: the merge, the questions, the ledger and the
+      # payments. windows-fixtures.ts was red in the repository while 134 shipped, because CI only built the APK.
+      # The full `npm test` needs a browser for the UI proofs and cannot run on a bare runner; this gate is the part
+      # that guards money, and it must stay green before an APK is produced.
+      - name: Sync and money proofs
+        run: npm run test:sync
+
       - name: Build Android web assets and sync Capacitor
         run: |
           set -euo pipefail

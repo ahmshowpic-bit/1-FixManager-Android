@@ -11,7 +11,8 @@
     "test": "node scripts-android/test.mjs",
     "build": "npm run build:android",
     "build:android": "npm --prefix frontend run build:android && npx cap sync android",
-    "apk:debug": "cd android && ./gradlew assembleDebug"
+    "apk:debug": "cd android && ./gradlew assembleDebug",
+    "test:sync": "node scripts-android/test-sync.mjs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",

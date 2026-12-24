@@ -207,7 +207,15 @@ const cap = await phone.db.get<{ ref_type: string; ref_id: number }>("SELECT ref
 const localMove = (await phone.db.get<{ id: number }>("SELECT id FROM stock_movements WHERE reason = 'repair_usage' ORDER BY id DESC LIMIT 1"))!.id;
 check('H a later row pointing at a movement is translated to the local id, not held',
   cap?.ref_type === 'stock_movement' && cap?.ref_id === localMove, JSON.stringify({ cap, localMove }));
-check('H and nothing is left parked', (await openConflictCount(phone.db)) === 0);
+// G5 deliberately left one question open on DV-0001: both devices edited its note and nobody has answered it, so a
+// question there is the design working, not a leftover. What must not be left is a ROW parked behind it, which is what
+// used to happen to every payment of that repair.
+const leftOpen = await openConflicts(phone.db);
+const parked = await count(phone.db, 'SELECT COUNT(*) AS n FROM sync_deferred');
+check('H and no money is left parked behind that question',
+  parked === 0 && (await count(pc.db, 'SELECT COUNT(*) AS n FROM sync_deferred')) === 0
+  && leftOpen.every((q) => q.fields.every((f) => f.column === 'notes')),
+  JSON.stringify({ parked, open: leftOpen.map((q) => q.fields.map((f) => f.column)) }));
 
 await fake.close();
 done();

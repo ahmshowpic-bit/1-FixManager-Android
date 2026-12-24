@@ -37,6 +37,10 @@ export const TABLE_LABEL: Record<string, string> = {
   stock_movements: 'حركة مخزون', capital_transactions: 'حركة خزنة', profit_transactions: 'حركة أرباح',
 };
 
+/** «سطر واحد في الانتظار», «سطران», «٥ أسطر»: the same rule for rows that have not landed yet. */
+const waitingLine = (n: number): string =>
+  n === 1 ? 'سطر واحد في الانتظار' : n === 2 ? 'سطران في الانتظار' : `${n} أسطر في الانتظار`;
+
 /** «حاجة واحدة اتغيرت», «حاجتين اتغيروا», «٥ حاجات اتغيروا»: he reads the count, not a number next to a singular. */
 const changed = (n: number): string =>
   n === 1 ? 'تغيّر عنصر واحد على الجهازين' : n === 2 ? 'تغيّر عنصران على الجهازين' : `تغيّرت ${n} عناصر على الجهازين`;
@@ -533,6 +537,19 @@ export function SyncCard() {
       ) : null}
 
       {q.isError ? <p className="mt-3 text-sm text-muted">تعذّرت قراءة قائمة الأسئلة.</p> : null}
+
+      {/* Rows that have not landed yet. Money no longer waits behind a question, so this is the one case left: the
+          record a row points at has not arrived. It was invisible before, which is how a payment could sit on the
+          computer and never show on the phone without a word on screen. */}
+      {(status.data?.waiting ?? 0) > 0 ? (
+        <div className="mt-4 rounded-xl border border-border p-3">
+          <h3 className="flex items-center gap-2 text-sm font-bold">
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+            {waitingLine(status.data?.waiting ?? 0)}
+          </h3>
+          <p className="mt-1 text-xs leading-6 text-muted">لم يصل السجل الذي تشير إليه بعد. تُطبَّق تلقائيًا عند وصوله، ولا تحتاج منك شيئًا.</p>
+        </div>
+      ) : null}
 
       {(dropped.data ?? []).length ? (
         <div className="mt-4">
