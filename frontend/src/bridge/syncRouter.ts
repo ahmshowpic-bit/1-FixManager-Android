@@ -227,6 +227,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (watch?.running()) return null;
     if (!loadFirestoreConfig()) return 'no-config';
     if (isExplicitlyDisconnected()) return 'no-session';
+    // A session that died without the watcher ever trying - a dead grant, an upgrade, a session cleared by
+    // validation - leaves watchWhy at null. The session itself is the fact: without it the feed cannot run, and
+    // the card must hear that instead of falling back to a remembered «مرتبط». A reason the watcher did record
+    // (unpaired, sdk, no-token) still wins, because only 'no-session' and 'no-token' are session facts.
+    if (!watchWhy && !hasQueueSession()) return 'no-session';
     return watchWhy;
   };
 
