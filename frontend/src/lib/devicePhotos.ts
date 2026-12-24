@@ -1,13 +1,16 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { repairsApi } from '@/api/repairs';
+import { DIR, MAX_PHOTOS, PHOTO_NAME, reindexOrphanPhotosWith, savePhotosWith, type PhotoSaveResult } from './photoIndex';
 
 /**
  * Device photos (optional, up to 4 per device). Small compressed JPEG files kept next to the app's data; they are NOT part of a
  * backup. The database only holds an index (repair_photos). After a restore the index rows may point to files that are gone:
  * every reader here treats a missing file as «الصورة غير متاحة», never as an error.
+ *
+ * The file-and-index rules live in lib/photoIndex.ts, with no Capacitor and no API import, so the node proof can drive
+ * every failure. This file only supplies the real ports.
  */
-export const MAX_PHOTOS = 4;
-const DIR = 'photos';
+export { MAX_PHOTOS };
 /** Quality B (chosen by the owner): 1024 px on the long side, JPEG 60 % (about 70-130 KB). */
 export const MAX_SIDE = 1024;
 export const QUALITY = 0.6;
@@ -29,23 +32,35 @@ export async function compressImage(file: Blob): Promise<string> {
   } finally { URL.revokeObjectURL(url); }
 }
 
-const nameFor = (repairId: number, index: number): string => `p-${repairId}-${Date.now()}-${index}.jpg`;
+const filePorts = {
+  write: async (path: string, base64: string): Promise<void> => { await Filesystem.writeFile({ path, directory: Directory.Data, data: base64, recursive: true }); },
+  statSize: async (path: string): Promise<number> => (await Filesystem.stat({ path, directory: Directory.Data })).size ?? 0,
+  delete: async (path: string): Promise<void> => { await Filesystem.deleteFile({ path, directory: Directory.Data }); },
+};
+const indexPorts = {
+  addPhoto: (repairId: number, fileName: string) => repairsApi.addPhoto(repairId, fileName),
+  photos: (repairId: number) => repairsApi.photos(repairId),
+};
 
-/** Writes the compressed pictures and records them for this device. A picture that fails is skipped; returns how many were saved. */
-export async function savePhotos(repairId: number, photos: string[]): Promise<number> {
-  let saved = 0;
-  for (let i = 0; i < Math.min(photos.length, MAX_PHOTOS); i++) {
-    const fileName = nameFor(repairId, i);
-    try {
-      await Filesystem.writeFile({ path: `${DIR}/${fileName}`, directory: Directory.Data, data: photos[i]!, recursive: true });
-      // a row is only recorded for a file that really exists and is not empty
-      const st = await Filesystem.stat({ path: `${DIR}/${fileName}`, directory: Directory.Data });
-      if (!st.size || st.size < 100) throw new Error('empty photo file');
-      await repairsApi.addPhoto(repairId, fileName);
-      saved++;
-    } catch { await Filesystem.deleteFile({ path: `${DIR}/${fileName}`, directory: Directory.Data }).catch(() => undefined); }
-  }
-  return saved;
+/**
+ * Writes the compressed pictures and records them for this device. Returns how many were recorded and, for each one that
+ * was not, which step failed and why — the caller shows that reason and logs it. A picture whose index write fails is
+ * KEPT on the phone (never deleted) so reindexOrphanPhotos() can adopt it on a later open.
+ */
+export async function savePhotos(repairId: number, photos: string[]): Promise<PhotoSaveResult> {
+  return await savePhotosWith(filePorts, indexPorts, repairId, photos);
+}
+
+/**
+ * Adopts photo files that are on this phone with no index row (a copy saved while the index was unhappy, or a row a
+ * restore dropped), so a picture of his is never lost behind a failed save. Best effort, never throws.
+ */
+export async function reindexOrphanPhotos(): Promise<number> {
+  const list = async (): Promise<string[]> => {
+    try { return (await Filesystem.readdir({ path: DIR, directory: Directory.Data })).files.map((f) => f.name); }
+    catch { return []; }
+  };
+  return await reindexOrphanPhotosWith({ list, file: filePorts }, indexPorts);
 }
 
 export type PhotoLoad = { state: 'ok'; src: string } | { state: 'missing' } | { state: 'error' };
@@ -91,8 +106,10 @@ export async function recompressOldPhotos(): Promise<void> {
         await Filesystem.writeFile({ path: tmp, directory: Directory.Data, data: b64, recursive: true });
         const st = await Filesystem.stat({ path: tmp, directory: Directory.Data });
         if (!st.size || st.size < 100) { await Filesystem.deleteFile({ path: tmp, directory: Directory.Data }).catch(() => undefined); failed = true; continue; }
-        await Filesystem.writeFile({ path: `${DIR}/${p.fileName}`, directory: Directory.Data, data: b64 });
-        await Filesystem.deleteFile({ path: tmp, directory: Directory.Data }).catch(() => undefined);
+        // Replace by rename, never by writing over the good picture: an overwrite that dies halfway would leave a
+        // truncated JPEG where a whole photo used to be. Delete-then-rename keeps the old file until the new one is whole.
+        await Filesystem.deleteFile({ path: `${DIR}/${p.fileName}`, directory: Directory.Data });
+        await Filesystem.rename({ from: tmp, to: `${DIR}/${p.fileName}`, directory: Directory.Data });
       } catch { failed = true; }
     }
     if (!failed) localStorage.setItem(RECOMPRESS_FLAG, '1');
@@ -113,3 +130,5 @@ export async function sweepExpiredPhotos(): Promise<number> {
     return rows.length;
   } catch { return 0; }
 }
+
+export { PHOTO_NAME };

@@ -27,7 +27,7 @@ import { DriveJobBar } from '@/components/DriveJobBar';
 import { BackupPinPrompt } from '@/modules/settings/components/BackupPinPrompt';
 import { backupPinNeeded, maybeAutoBackup } from '@/lib/autoBackup';
 import { TONE_LIGHT, TONE_SHELL, useStatusBarTone } from '@/lib/statusBarTone';
-import { recompressOldPhotos, sweepExpiredPhotos } from '@/lib/devicePhotos';
+import { recompressOldPhotos, reindexOrphanPhotos, sweepExpiredPhotos } from '@/lib/devicePhotos';
 import { LockScreen } from '@/modules/settings/components/LockScreen';
 import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { DEFAULT_SHOP_NAME } from '@/modules/settings/lib/pinForm';
@@ -158,7 +158,9 @@ export function AppLayout() {
   const photosSwept = useRef(false);
   useEffect(() => {
     if (!shop.data || !isPhoneBuild()) return;
-    if (!photosSwept.current) { photosSwept.current = true; void sweepExpiredPhotos().then(() => recompressOldPhotos()); }
+    // sweep first (day-30 rule), then adopt any picture file that never got its index row (a save that failed its index step),
+    // then the one-time quality pass — in that order, so a file adopted now is not recompressed twice in the same open.
+    if (!photosSwept.current) { photosSwept.current = true; void sweepExpiredPhotos().then(() => reindexOrphanPhotos()).then(() => recompressOldPhotos()); }
     const daily = setInterval(() => { void sweepExpiredPhotos(); }, 24 * 60 * 60 * 1000);
     return () => clearInterval(daily);
   }, [shop.data]);
