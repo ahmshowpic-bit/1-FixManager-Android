@@ -318,8 +318,9 @@ export class AndroidBackupService {
     if ((await this.list()).some((b) => b.name === name)) throw new AppError('CONFLICT', 'تم أخذ نسخة في نفس الثانية. أعد المحاولة بعد لحظة.', 409);
     const kdf = await this.step('BK_RANDOM', 'تجهيز التشفير', makeV2Kdf);
     const schemaVersion = (await this.db.all<{ v: number }>('SELECT COALESCE(MAX(version),0) AS v FROM main.schema_migrations').catch(() => []))[0]?.v;
-    // v3 (gzip before encryption) stays OFF until the Windows app can read it: shared/backupWriter.ts. When it is on,
-    // the image is exported unencrypted, gzipped, and only then sealed, so the stored file is about a quarter of v2.
+    // v3 (gzip before encryption) is what this build writes; shared/backupWriter.ts decides, and it falls back to v2
+    // only when the runtime has no gzip (an old WebView). Under v3 the image is exported unencrypted, gzipped, and
+    // only then sealed, so the stored file is about a quarter of v2.
     const writeV3 = canWriteV3();
     const keyHex = writeV3 ? null : await this.step('BK_KEY', 'اشتقاق مفتاح النسخة', () => deriveKeyHex(password, kdf));
     const image = await this.exportDbImage(keyHex, (f) => say('export', f));

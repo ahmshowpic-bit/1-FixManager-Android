@@ -15,12 +15,9 @@ let ran = false;
 let last: SyncRunResult | null = null;
 let lastError: string | null = null;
 let lastErrorAt: string | null = null;
-let lastAt: string | null = null;
 let inFlight: Promise<SyncRunResult | null> | null = null;
 
 export const lastSyncResult = (): SyncRunResult | null => last;
-/** When that exchange finished, so the card can put a time on it. */
-export const lastSyncAt = (): string | null => lastAt;
 /** Why the exchange at launch failed, in his words, or null. A silent failure is not acceptable: the card says it. */
 export const lastSyncError = (): string | null => lastError;
 /** A later successful exchange clears the stale launch error from the card. */

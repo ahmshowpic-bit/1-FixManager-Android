@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ADb } from '../../core/database/adb';
 import { AppError } from '../../core/errors';
 import { ok } from '../../core/http/response';
-import { newRouter, type AppRouter } from '../../core/http/routerFactory';
+import type { AppRouter } from '../../core/http/routerFactory';
 import { asyncHandler as h } from '../../core/middleware/asyncHandler';
 import { valid, validate } from '../../core/middleware/validate';
 
@@ -86,4 +86,3 @@ export function addPhotoRoutes(r: AppRouter, svc: PhotosService): void {
   r.get('/:id/photos', validate(S.repair), h(async (_q, res) => { ok(res, await svc.list(valid<typeof S.repair>(res).params.id)); }));
   r.post('/:id/photos', validate(S.add), h(async (_q, res) => { const v = valid<typeof S.add>(res); ok(res, await svc.add(v.params.id, v.body.fileName)); }));
 }
-export const photosRouterFor = (db: ADb): AppRouter => { const r = newRouter(); addPhotoRoutes(r, new PhotosService(db)); return r; };

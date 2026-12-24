@@ -36,10 +36,6 @@ export const BACKUP_PHASE_LABEL: Record<BackupPhase, string> = {
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
 
-export function isBackupPhase(value: unknown): value is BackupPhase {
-  return typeof value === 'string' && BACKUP_PHASES.some((p) => p.phase === value);
-}
-
 /** Where a stage begins, as a fraction of the whole (0..1). */
 export function phaseStart(phase: BackupPhase): number {
   let at = 0;

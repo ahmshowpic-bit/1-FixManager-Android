@@ -256,7 +256,7 @@ export const markerChecksumOk = (deviceId: string) => (slot: MarkerSlot): boolea
  *  services (a repair payment moving the drawer, sync applying a snapshot) never
  *  passes through this guard and is unaffected by the other feature's lock. */
 export const KNOWN_FEATURES = ALL_FEATURES;
-export type KnownFeature = (typeof KNOWN_FEATURES)[number];
+
 /** The free limited promo subset an issuer puts in `f` for a promo licence: the core
  *  shop day (repairs + customers + inventory) plus backup, so promo data is never
  *  held hostage. Everything else (sync/reports/shortages/suppliers/treasury/

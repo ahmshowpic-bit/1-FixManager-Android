@@ -20,4 +20,3 @@ export interface LicenseStatus {
   /** entitled features from the signed payload; null = legacy licence, every feature included */
   features?: string[] | null;
 }
-export interface ActivateBody { code: string }

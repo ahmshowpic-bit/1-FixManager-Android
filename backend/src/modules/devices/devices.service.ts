@@ -3,7 +3,7 @@ import type { AsyncTxManager } from '../../core/database/adb';
 import { nowIso } from '../../core/utils/dates';
 import { formatEgp, type Piastres } from '../../core/utils/money';
 import type { RepairStatus } from '../../../../shared/types/enums';
-import { deviceCodeCandidates, deviceCodeNumber, displayDeviceCode, formatDeviceCode, latinDigits, LEGACY_PREFIX, type DeviceCodePrefix } from '../../../../shared/deviceCode';
+import { deviceCodeCandidates, deviceCodeNumber, displayDeviceCode, latinDigits, LEGACY_PREFIX, type DeviceCodePrefix } from '../../../../shared/deviceCode';
 import type { CustomerPort, InventoryPort, PartLine, TreasuryPort } from './devices.ports';
 import type { ConvertQuickBody, CreateRepairBody, PartLineBody, QuickRepairBody, UpdateInfoBody, UpdatePricingBody } from './devices.schema';
 import type {
@@ -30,13 +30,6 @@ export const QUICK_CUSTOMER_NAME = 'عميل طياري';
 interface PreparedPart { itemId: number; itemName: string; quantity: number; priceAtTime: Piastres; costAtTime: Piastres }
 
 export { latinDigits };
-
-/** "12", "mb12", "PC-12", "١٢" → "MB-0012" (this platform's prefix), so the owner can type a short number.
- *  Anything else is returned upper-cased unchanged. */
-export function normalizeDeviceCode(raw: string, prefix: DeviceCodePrefix = LEGACY_PREFIX): string {
-  const n = deviceCodeNumber(raw);
-  return n === null ? raw.trim().toUpperCase() : formatDeviceCode(n, prefix);
-}
 
 /** The device number a search text stands for ("25", "mb 25", "DV-0025"); undefined when it is not a code. */
 export function codeNumberOf(q: string): number | undefined {

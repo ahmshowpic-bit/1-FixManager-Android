@@ -1,6 +1,7 @@
 /**
- * Async twin of core/middleware/licenseGuard.ts for the in-process bridge (the Android license
- * service verifies with async WebCrypto). Same allow-lists, same error codes and messages.
+ * The in-process (Android) license guard. The Android app has no HTTP server: the UI calls the routers
+ * through MiniRouter, so this runs the same rules there and lets the service verify with async WebCrypto.
+ * Same allow-lists, same error codes and messages as the desktop build's guard.
  */
 import { AppError } from '../core/errors';
 import type { LicenseStatus } from '../../../shared/types/license';

@@ -28,15 +28,3 @@ export function buildSearchText(parts: Array<string | null | undefined>): string
 export function queryTokens(q: string): string[] {
   return q.split(/\s+/).map(normalizeSearch).filter(Boolean);
 }
-
-/** "A12, A 12 ,a13" -> unique display names ["A12","a13"] by normalized identity. */
-export function splitModels(csv: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of csv.split(/[,،;\n]/)) {
-    const name = raw.trim();
-    const key = normalizeSearch(name);
-    if (key && !seen.has(key)) { seen.add(key); out.push(name); }
-  }
-  return out;
-}
