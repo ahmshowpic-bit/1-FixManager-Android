@@ -30,8 +30,6 @@ export interface DuplicatePair {
 }
 
 /** «جوزيف» and «جوزيف » and «جوزيف  محمد» are the same person typed differently. */
-const norm = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-const day = (iso: unknown): string => String(iso ?? '').slice(0, 10);
 
 interface Row {
   id: number; customer_id: number | null; device_model: string | null; problem: string | null;
