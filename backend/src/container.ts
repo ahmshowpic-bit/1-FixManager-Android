@@ -40,7 +40,7 @@ export function buildContainer(args: {
   const treasury = new TreasuryService(new CapitalRepository(db), new ProfitRepository(db), tx, { strictDrawer: args.strictDrawer ?? false, settings: new SettingsRepository(db) });
   const inventory = new InventoryService(new ItemRepository(db, capabilities), new StockMovementRepository(db), new CategoryRepository(db), tx, treasury, new DeviceModelRepository(db));
   const customers = new CustomerService(new CustomerRepository(db), tx);
-  const devices = createDevicesModule({ db, tx, sequences, codePrefix: args.codePrefix ?? PREFIX_DESKTOP, inventory, treasury, customers });
+  const devices = createDevicesModule({ db, tx, sequences, codePrefix: args.codePrefix ?? PREFIX_DESKTOP, inventory, treasury, customers, capabilities });
 
   const suppliers = createSuppliersModule({ db, tx, inventory, treasury });
   const reports = createReportsModule({ db });
