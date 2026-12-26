@@ -23,6 +23,7 @@ import { applyDocuments, queueAckOutbox, readCursor } from './firestore';
 import { isRowRejection } from './merge';
 import { localBootstrap, recordLastExchange, withSyncOperationLock } from './protocol';
 import { failureDetail, failureText } from './failureText';
+import { reportFilteredChanges } from './filterReports';
 
 export interface QueueListener {
   stop(): Promise<void>;
@@ -163,9 +164,11 @@ export async function listenQueue(a: {
         // one apply at a time, in arrival order: the merge is a transaction and the cursor moves with it
         chain = chain.then(() => withSyncOperationLock(async () => {
           const local = await localBootstrap(a.db).catch(() => null);
-          const docs = local && listenerMayApply(local.state)
+          const mayApply = !!local && listenerMayApply(local.state);
+          const docs = mayApply
             ? all.filter((d) => d.protocol === 2 && d.generation <= local.generation && (!local.peer_uid || d.authorUid === local.peer_uid))
             : [];
+          if (mayApply) await reportFilteredChanges(a.db, peer as 'pc' | 'android', all, local.generation, local.peer_uid ?? '');
           const outcome = await applyDocuments(a.db, peer as 'pc' | 'android', docs);
           await queueAckOutbox(a.db, peer, outcome.throughSeq, outcome.ackRows).catch(() => undefined);
           return outcome;

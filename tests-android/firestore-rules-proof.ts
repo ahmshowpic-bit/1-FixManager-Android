@@ -1,25 +1,26 @@
-// Run: npx tsx ../tests-android/firestore-rules-proof.ts (from backend/) — the tenant boundary, checked as far as it can be without the emulator.
-// The real proof is the rules unit test against the Firestore emulator, which needs the project; until then this refuses
-// the careless edit: a rule that forgets the uid check, or a default-open rule, fails here.
+// Static guard for the protocol-2 rules. The emulator suite in tests-emulator is the authoritative evaluation.
 import fs from 'node:fs';
 import path from 'node:path';
-
-/** The repo root, wherever this is run from. */
 const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
-const read = (n: string): string => fs.readFileSync(path.join(ROOT, n), 'utf8');
-
-let pass = 0, fail = 0;
-const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
+const read = (name: string): string => fs.readFileSync(path.join(ROOT, name), 'utf8');
+let pass = 0; let fail = 0;
+const check = (name: string, ok: boolean) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); if (ok) pass++; else fail++; };
 const rules = read('firestore.rules');
-const code = rules.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-
-check('the shop path is guarded by the caller\'s uid', /match \/shops\/\{shopId\}\/\{document=\*\*\}/.test(code));
-const shopBlock = code.slice(code.indexOf('match /shops/{shopId}'), code.indexOf('// everything else is closed'));
-check('read and write both require the uid to equal the path shop', /allow read, write: if request\.auth != null/.test(shopBlock) && /request\.auth\.uid == shopId/.test(shopBlock), shopBlock.trim().slice(0, 120));
+const code = rules.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
+const shopStart = code.indexOf('match /shops/{shopId}');
+const shopEnd = code.indexOf('match /{document=**}');
+const shop = code.slice(shopStart, shopEnd);
+const compareStart = shop.indexOf('match /ledgerCompare/{sessionId}');
+const compare = shop.slice(compareStart);
+check('shop documents are scoped under the shop UID', shopStart >= 0 && /request\.auth\.uid == shopId/.test(shop));
+check('PC and phone roles are bound to the control record identities', /request\.auth\.uid == control\(shopId\)\.pcUid/.test(shop) && /request\.auth\.uid == control\(shopId\)\.phoneUid/.test(shop));
+check('shop account reads do not grant data writes', /function canRead\(\)\s*\{\s*return signedIn\(\) && \(request\.auth\.uid == shopId \|\| isPc\(\) \|\| isPhone\(\)\);/.test(shop));
+check('comparison manifest is generation and device-instance bound', compareStart >= 0 && /request\.resource\.data\.generation == control\(shopId\)\.generation/.test(compare) && /createdByInstance == control\(shopId\)\.pcInstance/.test(compare) && /peerInstance == control\(shopId\)\.phoneInstance/.test(compare));
+check('only the verified pair can publish comparison responses', /control\(shopId\)\.phoneState == 'verified'/.test(compare) && /request\.resource\.data\.deviceUid == request\.auth\.uid/.test(compare) && /request\.resource\.data\.instance == control\(shopId\)\.pcInstance/.test(compare) && /request\.resource\.data\.instance == control\(shopId\)\.phoneInstance/.test(compare));
+check('manifest cannot be changed after creation', /allow update, delete: if false;/.test(compare));
 check('there is no open rule anywhere', !/allow[^;]*:\s*if\s+true/.test(code));
-check('every other path is closed', /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/.test(code.replace(/\n/g, ' ').replace(/\s+/g, ' ')) || /allow read, write: if false;/.test(code));
-check('the queue index is declared for device + journal + seq', JSON.parse(read('firestore.indexes.json')).indexes.some((i: { collectionGroup: string; fields: Array<{ fieldPath: string }> }) => i.collectionGroup === 'changes' && i.fields.map((f) => f.fieldPath).join(',') === 'device,instance,seq'));
-check('the rules and the index file are wired in firebase.json', (() => { const j = JSON.parse(read('firebase.json')) as { firestore?: { rules?: string; indexes?: string } }; return j.firestore?.rules === 'firestore.rules' && j.firestore?.indexes === 'firestore.indexes.json'; })());
-
+check('every unmatched path is closed', /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/.test(code.replace(/\s+/g, ' ')));
+check('queue index is declared for device + journal + seq', JSON.parse(read('firestore.indexes.json')).indexes.some((index: { collectionGroup: string; fields: Array<{ fieldPath: string }> }) => index.collectionGroup === 'changes' && index.fields.map((field) => field.fieldPath).join(',') === 'device,instance,seq'));
+check('rules and index files are wired in firebase.json', (() => { const cfg = JSON.parse(read('firebase.json')) as { firestore?: { rules?: string; indexes?: string } }; return cfg.firestore?.rules === 'firestore.rules' && cfg.firestore?.indexes === 'firestore.indexes.json'; })());
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

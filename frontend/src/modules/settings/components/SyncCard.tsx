@@ -4,6 +4,7 @@ import { CloudDownload, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
+import { LedgerCompareControl } from './LedgerCompareControl';
 import { syncApi, type SyncConflict } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -124,6 +125,7 @@ export function SyncCard() {
   }, [status.data, qc]);
   const notices = useQuery({ queryKey: ['sync', 'notices'] as const, queryFn: syncApi.notices, enabled: !syncLocked });
   const dropped = useQuery({ queryKey: ['sync', 'dropped'] as const, queryFn: syncApi.dropped, enabled: !syncLocked });
+  const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports, enabled: !syncLocked, refetchInterval: 15_000 });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [pairCode, setPairCode] = useState('');
@@ -203,6 +205,13 @@ export function SyncCard() {
       setLinkedKnown(false);
       toast.success('تم فصل الحساب. يعمل التطبيق الآن على هذا الجهاز فقط.');
     }, () => void qc.invalidateQueries({ queryKey: ['sync', 'status'] }));
+  };
+
+  const markReportsSeen = async (): Promise<void> => {
+    try {
+      await syncApi.reportsSeen();
+      await qc.invalidateQueries({ queryKey: ['sync', 'reports'] });
+    } catch (e) { toast.error(customerError(e, 'تعذّر تعليم التقارير كمقروءة.')); }
   };
 
   const answerNotice = async (id: number, choice: 'deleted-here' | 'kept'): Promise<void> => {
@@ -638,6 +647,16 @@ export function SyncCard() {
         </div>
       ) : null}
 
+      {(reports.data ?? []).length ? (
+        <div className="mt-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold"><TriangleAlert size={16} aria-hidden="true" />تحديثات لم تُطبق</h3>
+          <ul className="mt-2 space-y-1">
+            {(reports.data ?? []).slice(0, 5).map((r) => <li key={r.id} className="text-xs leading-6">{r.detail}<span className="block text-[11px] text-muted">{formatDateTime(r.at)}</span></li>)}
+          </ul>
+          <Button className="mt-3" size="sm" variant="outline" onClick={() => void markReportsSeen()}>تعليم الكل كمقروء</Button>
+        </div>
+      ) : null}
+      <LedgerCompareControl />
       <DuplicateNotice />
 
     </Card>
