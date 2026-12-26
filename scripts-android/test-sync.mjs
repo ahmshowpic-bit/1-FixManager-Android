@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const backend = root + 'backend';
 const proofs = [
+  'compare-resend-proof',
+  'firestore-rules-proof',
   'ack-baseline-batch-proof',
   'waiting-retry-budget-proof',
   'windows-fixtures',

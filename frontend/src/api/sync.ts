@@ -14,6 +14,10 @@ export interface LedgerDuplicateGroup { tbl: string; ids: number[]; copies: numb
 export interface LedgerDuplicateReport { groups: LedgerDuplicateGroup[]; rowsBefore: number; rowsAfter: number; totalBefore: number; totalAfter: number }
 
 export interface SyncCompareTable { tbl: string; rows: number; deleted: number; duplicates: number }
+export interface SyncCompareRow { rowUid: string; tuple: Record<string, string | number | null>; displayName?: string }
+export type SyncCompareLists = Record<'capital_transactions' | 'profit_transactions' | 'repair_payments' | 'stock_movements', SyncCompareRow[]>;
+export interface SyncCompareSession { sessionId: string; generation: number; device: 'pc' | 'android'; own: SyncCompareLists; peer: SyncCompareLists | null; peerReady: boolean; excludedWithoutUid: number; peerExcludedWithoutUid?: number }
+export interface SyncCompareSelection { tbl: keyof SyncCompareLists; rowUid: string }
 export interface SyncCompareOwing { uid: string | null; name: string; repairs: number; billed: number; paid: number; owed: number }
 export interface SyncDuplicate {
   id: number; tbl: 'repairs'; aId: number; bId: number; aLabel: string; bLabel: string; customer: string;
@@ -73,6 +77,7 @@ export interface SyncStatus {
   bootstrap?: BootstrapStatus | null;
 }
 export interface SyncNotice { id: number; tbl: string; remoteId: number; localId: number | null; at: string; label: string }
+export interface SyncReport { id: number; tbl: string; remoteId: number; peer: string | null; detail: string; at: string }
 /** A payment the exchange did not count twice: shown next to the questions, one action puts it back. */
 export interface SyncDropped {
   id: number; tbl: string; at: string; amount: number; label: string; note: string | null;
@@ -113,6 +118,10 @@ export const syncApi = {
   replaceData: async () =>
     (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 30_000 })).data,  backupState: async (done: boolean, day: string) =>
     (await request<{ ok: boolean }>({ method: 'POST', url: '/sync/backup-state', data: { done, day, at: new Date().toISOString() } })).data,
+  compareResendCreate: async () => (await request<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
+  compareResendRead: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
+  compareResendPublish: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,
+  compareResendRows: async (rows: SyncCompareSelection[]) => (await request<{ reJournaled: number }>({ method: 'POST', url: '/sync/compare-resend/resend', data: { rows } })).data,
   run: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: {}, timeout: 60_000 })).data,
   /** cancel completed/partial transfer work and request a fresh snapshot from the computer */
   retry: async () => (await request<SyncRunResult>({ method: 'POST', url: '/sync/run', data: { retry: true }, timeout: 60_000 })).data,
@@ -120,6 +129,8 @@ export const syncApi = {
   watch: async (on: boolean) => (await request<{ watching: boolean }>({ method: 'POST', url: '/sync/watch', data: { on } })).data,  review: async () => (await request<SyncReviewEntry[]>({ method: 'GET', url: '/sync/review' })).data,
   reviewResolve: async (id: number, choice: 'kept' | 'lost') => (await request<{ resolved: true }>({ method: 'POST', url: `/sync/review/${id}/resolve`, data: { choice } })).data,
   conflicts: async () => (await request<SyncConflict[]>({ method: 'GET', url: '/sync/conflicts' })).data,
+  reports: async () => (await request<SyncReport[]>({ method: 'GET', url: '/sync/reports' })).data,
+  reportsSeen: async () => (await request<{ seen: number }>({ method: 'POST', url: '/sync/reports/seen', data: {} })).data,
   notices: async () => (await request<SyncNotice[]>({ method: 'GET', url: '/sync/notices' })).data,
   dropped: async () => (await request<SyncDropped[]>({ method: 'GET', url: '/sync/dropped' })).data,
   duplicates: async () => (await request<SyncDuplicate[]>({ method: 'GET', url: '/sync/duplicates' })).data,

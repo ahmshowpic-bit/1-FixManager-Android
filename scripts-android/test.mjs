@@ -49,6 +49,8 @@ const NODE_UNITS = [
   ['../tests-android/ack-baseline-batch-proof.ts', 'backend'],
   ['../tests-android/waiting-retry-budget-proof.ts', 'backend'],
   ['../tests-android/sync-foundation-proof.ts', 'backend'],
+  ['tests-android/compare-resend-proof.ts', 'root'],
+  ['tests-android/firestore-rules-proof.ts', 'root'],
   ['../tests-android/firestore-config-proof.ts', 'backend'],
   ['../tests-android/firebase-config-injection-proof.ts', 'backend'],
   ['../tests-android/safety-restore-proof.ts', 'backend'],

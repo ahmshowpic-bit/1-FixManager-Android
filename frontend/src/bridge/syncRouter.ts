@@ -11,7 +11,7 @@ import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { dedupeLedger, owingCustomers, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
-import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
+import { dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReports, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, refreshPeerPresenceOverQueue, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { clearSessionNeedsReauth, queueApp, sessionReauthState, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
@@ -28,6 +28,8 @@ import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
+import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
+import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
 /** The row a question is about, in his words: «جهاز PC-0001», «عميل: محمد». */
@@ -514,6 +516,39 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     res.json({ success: true, data: { watching: started } });
   });
 
+  const withCompareClient = async <T>(work: (client: import('../../../backend/src/core/sync/firestoreClient').FirestoreClient) => Promise<T>): Promise<T> => {
+    const cfg = loadFirestoreConfig();
+    if (!cfg) throw new AppError('CONFLICT', 'المزامنة غير مهيأة في هذه النسخة.', 409);
+    const shopId = await ensureLinked(db);
+    const local = await localBootstrap(db);
+    if (!shopId || !local || local.state !== 'verified') throw new AppError('CONFLICT', 'المقارنة تحتاج جهازين مربوطين ومكتملين.', 409);
+    return withDeviceClient(db, cfg, shopId, (client) => work(client));
+  };
+
+  r.post('/compare-resend/session', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await withCompareClient((client) => createCompareSession(db, client, mine)) });
+  });
+  r.get('/compare-resend', async (req: MiniRequest, res: MiniResponse) => {
+    const sessionId = String((req.query as Record<string, string> | undefined)?.session ?? '');
+    if (!sessionId) throw new AppError('VALIDATION_ERROR', 'أدخل معرّف جلسة المقارنة.', 422);
+    res.json({ success: true, data: await withCompareClient((client) => readCompareSession(db, client, mine, sessionId)) });
+  });
+  r.post('/compare-resend/:session/publish', async (req: MiniRequest, res: MiniResponse) => {
+    const sessionId = String((req.params as Record<string, string>).session ?? '');
+    res.json({ success: true, data: await withCompareClient((client) => publishCompareResponse(db, client, mine, sessionId)) });
+  });
+  r.post('/compare-resend/resend', async (req: MiniRequest, res: MiniResponse) => {
+    const body = bodyOf(req);
+    const rows = body.rows;
+    if (!Array.isArray(rows) || rows.length > 500 || rows.some((row) => !row || typeof row !== 'object'
+      || !['capital_transactions', 'profit_transactions', 'repair_payments', 'stock_movements'].includes(String((row as Record<string, unknown>).tbl))
+      || typeof (row as Record<string, unknown>).rowUid !== 'string' || !(row as Record<string, string>).rowUid))
+      throw new AppError('VALIDATION_ERROR', 'قائمة الصفوف المحددة غير صالحة.', 422);
+    const local = await localBootstrap(db);
+    if (local.state !== 'verified') throw new AppError('CONFLICT', 'المقارنة تحتاج جهازين مربوطين ومكتملين.', 409);
+    res.json({ success: true, data: { reJournaled: await reJournalOwnedRows(db, rows as Array<{ tbl: string; rowUid: string }>) } });
+  });
+
   /** What moved between the phone and the computer lately, newest first: "is sync actually working?" */
   r.get('/recent', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: await recentChanges(db) });
@@ -587,6 +622,12 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     }
   });
 
+  r.get('/reports', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: await openReports(db) });
+  });
+  r.post('/reports/seen', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: { seen: await markReportsSeen(db) } });
+  });
   r.get('/conflicts', async (_req: MiniRequest, res: MiniResponse) => {
     const rows = await openConflicts(db);
     res.json({ success: true, data: rows.map((c) => ({ ...c, label: labelOf(c.tbl, c.localRow) })) });
