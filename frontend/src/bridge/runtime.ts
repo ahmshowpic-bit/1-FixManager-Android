@@ -219,11 +219,11 @@ const REQUEST_SLOT_MS = 5_000;
 const READ_DEADLINE_MS = 15_000;
 const requestQueue = createRequestQueue({
   slotMs: REQUEST_SLOT_MS,
-  onOverrun: (label, ms, settled) => recordSyncDiag({
+  onOverrun: (label, ms, settled, previousLabel) => recordSyncDiag({
     gate: `request ${label}`,
-    outcome: settled ? 'ok' : 'failed',
+    outcome: settled ? 'ok' : 'slow',
     ms,
-    ...(settled ? {} : { error: `still running after ${ms} ms; the queue moved on` }),
+    ...(!settled ? { error: `still running after ${ms} ms${previousLabel ? `; waited behind ${previousLabel}` : '; no earlier request'}; the queue moved on` } : {}),
   }),
 });
 

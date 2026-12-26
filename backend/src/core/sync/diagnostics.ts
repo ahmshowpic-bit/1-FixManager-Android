@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import type { ADb } from '../database/adb';
 import { tableCounts } from './compare';
 
-export type SyncDiagOutcome = 'ok' | 'blocked' | 'failed' | 'idle';
+export type SyncDiagOutcome = 'ok' | 'blocked' | 'failed' | 'slow' | 'idle';
 export interface SyncDiagLine {
   at: string;
   /** which named step it reached or was blocked by: config, pairing, identity, exchange, licence, backoff, idle */
@@ -113,6 +113,10 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
   try {
     const lines = ['الحقائق'];
     const show = (value: unknown): string => JSON.stringify(value === undefined ? null : value);
+    const lastExchangeError = (await db.get<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'sync_last_exchange_error'"))?.value;
+    lines.push('آخر خطأ في المزامنة:');
+    lines.push(lastExchangeError ? `  ${show(maskDiag(lastExchangeError))}` : '  لا يوجد');
     const waiting = await db.all<{ tbl: string; column_name: string | null; n: number }>(
       'SELECT tbl, column_name, COUNT(*) AS n FROM sync_waiting GROUP BY 1,2 ORDER BY 3 DESC');
     lines.push('الصفوف المنتظرة حسب الجدول والمرجع:');

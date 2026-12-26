@@ -53,7 +53,7 @@ const NATURAL_KEY: Partial<Record<MergeTable, string>> = { categories: 'name', d
 /** One row on every device (the shop's own details), matched by its fixed id. */
 const SINGLETON: Partial<Record<MergeTable, number>> = { shop_profile: 1 };
 
-export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>> }
+export interface MergeBundle { from: string; rows: Partial<Record<MergeTable, Row[]>>; waitingLimit?: number }
 export interface MergeConflict { tbl: MergeTable; remoteId: number; localId: number; reason: 'changed-here' | 'missing-reference' | 'rejected'; column?: string }
 export interface MergeResult {
   inserted: Record<string, number>; updated: Record<string, number>; deduped: Record<string, number>;
@@ -489,18 +489,24 @@ async function noteSuspectDuplicate(db: ADb, tbl: string, localId: number, value
  * The only thing that may hold a row now is a parent that has NOT arrived (sync_waiting), which resolves itself.
  * `sync_deferred` is kept so rows an older build parked are still drained.
  */
-export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: number): Promise<MergeResult | null> {
-  const waiting = await db.all<{ tbl: string; row: string }>(
-    'SELECT tbl, row FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ? ORDER BY id', parentTbl, parentLocalId);
+export async function drainDeferred(db: ADb, parentTbl: string, parentLocalId: number, selectedIds?: number[]): Promise<MergeResult | null> {
+  const waiting = selectedIds === undefined
+    ? await db.all<{ id: number; tbl: string; row: string }>(
+      'SELECT id, tbl, row FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ? ORDER BY id', parentTbl, parentLocalId)
+    : selectedIds.length
+      ? await db.all<{ id: number; tbl: string; row: string }>(
+        `SELECT id, tbl, row FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ? AND id IN (${selectedIds.map(() => '?').join(',')}) ORDER BY id`,
+        parentTbl, parentLocalId, ...selectedIds)
+      : [];
   if (!waiting.length) return null;
   const rows: Partial<Record<MergeTable, Row[]>> = {};
   for (const w of waiting) {
     const tbl = w.tbl as MergeTable;
     (rows[tbl] ??= []).push(JSON.parse(w.row) as Row);
   }
-  // Apply first, then clear: a throw leaves the parked rows where they are instead of dropping them.
+  // Apply first, then clear only these exact rows: a throw or a concurrent arrival leaves the other parked rows intact.
   const out = await applyMergeBundle(db, { from: 'deferred', rows });
-  await db.run('DELETE FROM sync_deferred WHERE parent_tbl = ? AND parent_local_id = ?', parentTbl, parentLocalId);
+  await db.run(`DELETE FROM sync_deferred WHERE id IN (${waiting.map(() => '?').join(',')})`, ...waiting.map((w) => w.id));
   return out;
 }
 
@@ -593,7 +599,10 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
     try {
       await withBalanceGuardsLifted(db, () => withJournalPaused(db, async () => {
         if (bundle.from !== 'deferred') {
-          const waiting = await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id');
+          const waiting = bundle.waitingLimit === undefined
+            ? await db.all<{ tbl: string; remote_id: number; row: string }>('SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id')
+            : await db.all<{ tbl: string; remote_id: number; row: string }>(
+              'SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id LIMIT ?', Math.max(0, Math.floor(bundle.waitingLimit)));
           for (const w of waiting) {
             const tbl = w.tbl as MergeTable;
             if (!MERGE_ORDER.includes(tbl)) continue;

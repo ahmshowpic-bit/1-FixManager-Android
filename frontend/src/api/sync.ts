@@ -92,7 +92,7 @@ export interface SyncConflict {
 /** The exchange with the computer (phone build only: the router lives in the Android bridge). */
 /** One line of the sync diagnostic recorder (core/sync/diagnostics). Counts and gate names, never personal data. */
 export interface SyncDiagLine {
-  at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'idle';
+  at: string; gate: string; outcome: 'ok' | 'blocked' | 'failed' | 'slow' | 'idle';
   sent?: number; received?: number; bytes?: number; ms?: number; error?: string;
   bootstrap?: string; detail?: string | null; shopId?: boolean; session?: boolean; listener?: string;
 }

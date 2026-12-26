@@ -13,8 +13,8 @@
 export interface RequestQueueOptions {
   /** How long one request may hold the queue before the next one is let through. */
   slotMs: number;
-  /** Called for a request that overran its slot: label, milliseconds it had been running, and whether it has settled since. */
-  onOverrun?: (label: string, ms: number, settled: boolean) => void;
+  /** Called for a request that overran its slot: label, milliseconds it had been running, whether it has settled since, and the prior queued label. */
+  onOverrun?: (label: string, ms: number, settled: boolean, previousLabel: string | null) => void;
   /** Injectable clock and timer, so a proof does not have to wait in real time. */
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -28,17 +28,28 @@ export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, o
   const setTimer = o.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = o.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
   let tail: Promise<unknown> = Promise.resolve();
+  let active: { token: object; label: string } | null = null;
+  const queued: Array<{ token: object; label: string }> = [];
 
   return <T>(label: string, op: () => Promise<T>): Promise<T> => {
+    const token = {};
+    const previousLabel = active?.label ?? queued[queued.length - 1]?.label ?? null;
+    queued.push({ token, label });
     const startedAt = now();
-    const run = tail.then(op);
+    const run = tail.then(async () => {
+      const index = queued.findIndex((item) => item.token === token);
+      if (index >= 0) queued.splice(index, 1);
+      active = { token, label };
+      try { return await op(); }
+      finally { if (active?.token === token) active = null; }
+    });
     const settled = run.then(() => undefined, () => undefined);
     let overran = false;
     let handle: unknown = null;
     const overrun = new Promise<void>((resolve) => {
       handle = setTimer(() => {
         overran = true;
-        try { o.onOverrun?.(label, Math.round(now() - startedAt), false); } catch { /* a record must never break a request */ }
+        try { o.onOverrun?.(label, Math.round(now() - startedAt), false, previousLabel); } catch { /* a record must never break a request */ }
         resolve();
       }, o.slotMs);
     });
@@ -47,7 +58,7 @@ export function createRequestQueue(o: RequestQueueOptions): <T>(label: string, o
       if (handle !== null) clearTimer(handle);
       if (!overran) return;
       // It did finish in the end: record the real duration so the log says how long, not just that it overran.
-      try { o.onOverrun?.(label, Math.round(now() - startedAt), true); } catch { /* ignore */ }
+      try { o.onOverrun?.(label, Math.round(now() - startedAt), true, previousLabel); } catch { /* ignore */ }
     });
     return run;
   };

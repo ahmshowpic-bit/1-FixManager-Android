@@ -34,8 +34,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 // Nothing here measures a floor: a busy machine may let the timer fire late, and the assertions below are about
 // what happened (which request was let through, while what was still running), not about how long it took.
 {
-  const seen: Array<{ label: string; ms: number; settled: boolean }> = [];
-  const q = createRequestQueue({ slotMs: 40, onOverrun: (label, ms, settled) => seen.push({ label, ms, settled }) });
+  const seen: Array<{ label: string; ms: number; settled: boolean; previousLabel: string | null }> = [];
+  const q = createRequestQueue({ slotMs: 40, onOverrun: (label, ms, settled, previousLabel) => seen.push({ label, ms, settled, previousLabel }) });
   let releaseStuck!: () => void;
   let stuckFinished = false;
   const stuck = q('GET /repairs/187', () => new Promise<string>((resolve) => {
@@ -48,7 +48,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   check('the read behind a stuck request answers', after === 'answered');
   check('and it answered while the stuck request was still running', stuckFinished === false);
   check('so a correct implementation cannot have waited for the stuck one', waited < 2_000, `${waited} ms`);
-  check('the stuck request is named while it is still stuck', seen.length === 1 && seen[0]!.label === 'GET /repairs/187' && seen[0]!.settled === false, JSON.stringify(seen));
+  check('the stuck request is named as slow while it is still running', seen.length === 1 && seen[0]!.label === 'GET /repairs/187' && seen[0]!.settled === false, JSON.stringify(seen));
   check('and the record carries a duration', seen.length === 1 && Number.isFinite(seen[0]!.ms) && seen[0]!.ms >= 0, JSON.stringify(seen[0]));
 
   releaseStuck();
@@ -58,16 +58,33 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   check('a later record is never shorter than an earlier one', seen.length === 2 && seen[1]!.ms >= seen[0]!.ms, JSON.stringify(seen));
 }
 
+// 3. A queued sync request names the request it was behind and still receives its own late result.
+{
+  const seen: Array<{ label: string; ms: number; settled: boolean; previousLabel: string | null }> = [];
+  const q = createRequestQueue({ slotMs: 35, onOverrun: (label, ms, settled, previousLabel) => seen.push({ label, ms, settled, previousLabel }) });
+  let finishWatch!: () => void;
+  let finishRun!: () => void;
+  const watch = q('POST /sync/watch', () => new Promise<void>((resolve) => { finishWatch = resolve; }));
+  const run = q('POST /sync/run', () => new Promise<void>((resolve) => { finishRun = resolve; }));
+  await sleep(45);
+  const slowRun = seen.find((row) => row.label === 'POST /sync/run' && !row.settled);
+  check('a slow sync request is marked slow behind the in-flight request', slowRun?.previousLabel === 'POST /sync/watch', JSON.stringify(seen));
+  finishWatch(); finishRun();
+  await Promise.all([watch, run]);
+  await sleep(5);
+  check('the slow sync request later writes its settling duration', seen.some((row) => row.label === 'POST /sync/run' && row.settled && row.ms >= (slowRun?.ms ?? 0)), JSON.stringify(seen));
+}
+
 // 4. the line he will actually see in «تشخيص المزامنة»
 {
   setSyncDiagEnabled(true);
   const q = createRequestQueue({
     slotMs: 30,
-    onOverrun: (label, ms, settled) => recordSyncDiag({
+    onOverrun: (label, ms, settled, previousLabel) => recordSyncDiag({
       gate: `request ${label}`,
-      outcome: settled ? 'ok' : 'failed',
+      outcome: settled ? 'ok' : 'slow',
       ms,
-      ...(settled ? {} : { error: `still running after ${ms} ms; the queue moved on` }),
+      ...(!settled ? { error: `still running after ${ms} ms; waited behind ${previousLabel ?? 'no earlier request'}; the queue moved on` } : {}),
     }),
   });
   const stuck = q('GET /repairs/187', () => new Promise<string>(() => { /* never settles */ }));
@@ -76,7 +93,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
   const line = syncDiagTail(5).find((l) => (l.gate ?? '').includes('GET /repairs/187'));
   check('the log names the route that overran', !!line, JSON.stringify(syncDiagTail(5).slice(-2)));
   check('with a duration in ms', !!line && typeof line.ms === 'number' && Number.isFinite(line.ms), JSON.stringify(line));
-  check('and it is marked as failed while it is stuck', line?.outcome === 'failed');
+  check('the line marks an overrun as slow, not failed', line?.outcome === 'slow');
+  check('and the line names the prior queue label', !!line && line.error?.includes('no earlier request'), JSON.stringify(line));
   void stuck;
 }
 

@@ -55,12 +55,14 @@ export function runSyncOnOpen(): Promise<SyncRunResult | null> {
   })().then(async (early) => {
     if (early === null && !(await featureEntitledNow('sync', true))) return null;
     lastAttemptAt = new Date().toISOString();
+    const startedAt = performance.now();
+    const elapsedMs = (): number => Math.round(performance.now() - startedAt);
     return syncApi.run()
     .then((r) => {
-      recordSyncDiag({ gate: 'exchange', outcome: r && (r.failed ?? 0) > 0 ? 'failed' : 'ok', sent: r?.sent, received: r?.received, ms: 0 });
+      recordSyncDiag({ gate: 'exchange', outcome: r && (r.failed ?? 0) > 0 ? 'failed' : 'ok', sent: r?.sent, received: r?.received, ms: elapsedMs(), bootstrap: r?.state, detail: r?.detail });
       last = r; lastError = r && (r.failed ?? 0) > 0 ? 'تعذّرت المزامنة مع الكمبيوتر.' : null; lastErrorAt = lastError ? new Date().toISOString() : null; if (r && (r.failed ?? 0) === 0) clearSessionNeedsReauth(); return r; }) // successful exchange proof // lastAt is never an attempt: card reads persisted lastExchangeAt
       .catch((e: unknown) => {
-        recordSyncDiag({ gate: 'exchange', outcome: 'blocked', error: String((e as Error)?.message ?? e) });
+        recordSyncDiag({ gate: 'exchange', outcome: 'blocked', error: String((e as Error)?.message ?? e), ms: elapsedMs() });
         lastError = customerError(e, 'تعذّرت المزامنة مع الكمبيوتر.'); lastErrorAt = new Date().toISOString(); return null;
       })
       .finally(() => { inFlight = null; void hideSyncNotification(); });

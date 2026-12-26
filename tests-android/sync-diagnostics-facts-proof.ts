@@ -24,6 +24,7 @@ try {
   raw.prepare("INSERT INTO sync_conflict (tbl, remote_id, local_id, reason, peer, detail, remote_row) VALUES ('repairs', 61, 0, 'rejected', 'android', ?, '{}')").run('bad row\nnot a second diagnostic line');
   raw.prepare("INSERT INTO sync_deferred (tbl, remote_id, parent_tbl, parent_local_id, row) VALUES ('repair_payments', 71, 'repairs', 740, '{}')").run();
   raw.prepare("INSERT INTO sync_report (tbl, remote_id, peer, detail) VALUES ('stock_movements', 81, 'android', 'waiting report')").run();
+  raw.prepare("INSERT INTO settings (key, value) VALUES ('sync_last_exchange_error', '2026-12-26 publish categories#11: network timeout')").run();
   raw.prepare("INSERT INTO capital_transactions (amount, kind, ref_type, ref_id) VALUES (250, 'deposit', 'repair', 740)").run();
   raw.prepare("INSERT INTO profit_transactions (amount, kind, ref_type, ref_id) VALUES (200, 'repair_collection', 'repair', 740)").run();
 
@@ -32,6 +33,7 @@ try {
   const after = (raw.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
 
   assert.match(text, /^الحقائق/m);
+  assert.ok(text.includes('publish categories#11: network timeout'), text);
   assert.ok(text.includes('"repairs" | "customer_id"=740 | 1'), text);
   assert.ok(text.includes('"capital_transactions" | النوع="repair" | المرجع=740 | عدد=1 | المجموع=250'), text);
   assert.ok(text.includes('"profit_transactions" | النوع="repair" | المرجع=740 | عدد=1 | المجموع=200'), text);

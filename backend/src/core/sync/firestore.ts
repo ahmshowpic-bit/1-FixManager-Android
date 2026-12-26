@@ -996,32 +996,45 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
     const heldAfter = Number((await db.get<{ n: number }>(
       'SELECT (SELECT COUNT(*) FROM sync_waiting) + (SELECT COUNT(*) FROM sync_deferred) AS n').catch(() => null))?.n ?? 0);
     if (heldAfter > 0) {
-      // Anything an older build parked behind an owner question is money or stock that already happened: a question
-      // no longer holds a row, so every parked row is retried here on the first exchange after the update, whatever
-      // state that question is in. (The drain used to skip parents whose question was still open, which is exactly
-      // the state the old build left behind, so those rows never came back.)
-      const deferredParents = await db.all<{ parent_tbl: string; parent_local_id: number }>(
-        'SELECT DISTINCT parent_tbl, parent_local_id FROM sync_deferred')
-        .catch(() => []);
-      for (const dp of deferredParents) {
-        const drained = await drainDeferred(db, dp.parent_tbl, dp.parent_local_id).catch(() => null);
+      // Older builds may have parked work behind a parent or a question. Retry a
+      // bounded slice each tick; untouched rows remain in their tables for the next pass.
+      let retryBudget = 20;
+      const deferredRows = await db.all<{ id: number; parent_tbl: string; parent_local_id: number }>(
+        'SELECT id, parent_tbl, parent_local_id FROM sync_deferred ORDER BY id LIMIT ?', retryBudget).catch(() => []);
+      const byParent = new Map<string, { parent_tbl: string; parent_local_id: number; ids: number[] }>();
+      for (const row of deferredRows) {
+        const key = `${row.parent_tbl}:${row.parent_local_id}`;
+        const group = byParent.get(key) ?? { parent_tbl: row.parent_tbl, parent_local_id: row.parent_local_id, ids: [] };
+        group.ids.push(row.id);
+        byParent.set(key, group);
+      }
+      for (const parent of byParent.values()) {
+        const selected = parent.ids.slice(0, retryBudget);
+        if (!selected.length) break;
+        const drained = await drainDeferred(db, parent.parent_tbl, parent.parent_local_id, selected).catch(() => null);
+        retryBudget -= selected.length;
         if (drained) { if (!applied) applied = drained; else mergeInto(applied, drained); }
       }
-      const waitingBefore = await db.all<{ row: string }>('SELECT row FROM sync_waiting').catch(() => []);
-      const retry = await applyMergeBundle(db, { from: peer, rows: {} }).catch(() => null);
+      const waitingBefore = retryBudget > 0
+        ? await db.all<{ tbl: string; remote_id: number; row: string }>(
+          'SELECT tbl, remote_id, row FROM sync_waiting ORDER BY id LIMIT ?', retryBudget).catch(() => [])
+        : [];
+      const retry = waitingBefore.length
+        ? await applyMergeBundle(db, { from: peer, rows: {}, waitingLimit: waitingBefore.length }).catch(() => null)
+        : null;
       if (retry) {
         if (!applied) applied = retry; else mergeInto(applied, retry);
-        const stillWaiting = new Set((await db.all<{ tbl: string; remote_id: number }>('SELECT tbl, remote_id FROM sync_waiting').catch(() => []))
-          .map((w) => `${w.tbl}:${w.remote_id}`));
+        const stillRows = await db.all<{ tbl: string; remote_id: number }>(
+          `SELECT tbl, remote_id FROM sync_waiting WHERE ${waitingBefore.map(() => '(tbl = ? AND remote_id = ?)').join(' OR ')}`,
+          ...waitingBefore.flatMap((w) => [w.tbl, w.remote_id])).catch(() => []);
+        const stillWaiting = new Set(stillRows.map((w) => `${w.tbl}:${w.remote_id}`));
         for (const w of waitingBefore) {
           try {
             const row = JSON.parse(w.row) as Record<string, unknown>;
-            const tbl = String(row.__tbl ?? '');
-            // waiting rows retain their merge meta; ack only rows that left waiting
-            const remoteId = Number(row.id ?? 0);
             const uid = typeof row.__uid === 'string' ? row.__uid : '';
             const seq = Number(row.__seq ?? 0);
-            if (tbl && uid && seq && !stillWaiting.has(`${tbl}:${remoteId}`)) ackRows.push({ tbl, uid, seq });
+            // Waiting rows retain their merge meta; ack only rows from this batch that left the waiting table.
+            if (uid && seq && !stillWaiting.has(`${w.tbl}:${w.remote_id}`)) ackRows.push({ tbl: w.tbl, uid, seq });
           } catch { /* held row remains for next exchange */ }
         }
       }

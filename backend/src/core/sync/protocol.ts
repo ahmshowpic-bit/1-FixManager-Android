@@ -1850,6 +1850,8 @@ export async function readAck(client: FirestoreClient, peer: DeviceRole): Promis
   return { throughSeq: Number(doc.fields.throughSeq ?? 0), rows, generation: Number(doc.fields.generation ?? 0) };
 }
 
+const ACK_BASELINE_BATCH_SIZE = 200;
+
 /** Advance agreed baselines for rows the peer confirmed. Idempotent; safe to run on every exchange. */
 export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, role: DeviceRole): Promise<number> {
   const peer: DeviceRole = role === 'pc' ? 'android' : 'pc';
@@ -1868,29 +1870,51 @@ export async function advanceBaselinesFromAck(db: ADb, client: FirestoreClient, 
   const seenKey = `sync_ack_seen:${peer}`;
   const seen = Number(await setting(db, seenKey) ?? 0) || 0;
   let advanced = 0;
-  await txFor(db).run(async () => {
-    for (const row of ack.rows) {
-      if (row.seq <= seen) {
-        await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ? AND tbl = ?", row.seq, row.tbl);
-        continue;
+  const chunkCount = Math.ceil(ack.rows.length / ACK_BASELINE_BATCH_SIZE);
+  for (let offset = 0; offset < ack.rows.length; offset += ACK_BASELINE_BATCH_SIZE) {
+    const rows = ack.rows.slice(offset, offset + ACK_BASELINE_BATCH_SIZE);
+    const isLastChunk = offset + rows.length >= ack.rows.length;
+    await txFor(db).run(async () => {
+      for (const row of rows) {
+        if (row.seq <= seen) {
+          await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ? AND tbl = ?", row.seq, row.tbl);
+          continue;
+        }
+        const entry = await db.get<{ row_json: string | null; tbl: string; row_id: number }>(
+          'SELECT row_json, tbl, row_id FROM change_log WHERE seq = ?', row.seq);
+        if (!entry?.row_json || entry.tbl !== row.tbl) continue;
+        const published = JSON.parse(entry.row_json) as Row;
+        const publishedSnapshot = snapshotOf({ ...published, id: entry.row_id }, row.tbl);
+        const stored = await db.get<{ snapshot: string }>(
+          'SELECT snapshot FROM sync_row WHERE tbl = ? AND local_id = ?', row.tbl, entry.row_id);
+        // The baseline already says exactly what travelled. Do not read the live
+        // table or rewrite that baseline, which might have a newer local edit.
+        if (stored?.snapshot !== publishedSnapshot) {
+          const current = await db.get<Row>(`SELECT * FROM ${quote(row.tbl)} WHERE id = ?`, entry.row_id);
+          if (!current) continue;
+          // If nothing newer was typed here, the agreed state is the row as it stands; otherwise it is exactly what
+          // travelled, and the newer edit will publish against that base.
+          const agreed = snapshotOf(current, row.tbl) === publishedSnapshot
+            ? current : { ...published, id: entry.row_id };
+          await db.run(
+            `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
+             ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+            row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
+        }
+        await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ?", row.seq);
+        advanced += 1;
       }
-      const entry = await db.get<{ row_json: string | null; tbl: string; row_id: number }>(
-        'SELECT row_json, tbl, row_id FROM change_log WHERE seq = ?', row.seq);
-      if (!entry?.row_json || entry.tbl !== row.tbl) continue;
-      const published = JSON.parse(entry.row_json) as Row;
-      const current = await db.get<Row>(`SELECT * FROM ${quote(row.tbl)} WHERE id = ?`, entry.row_id);
-      if (!current) continue;
-      // If nothing newer was typed here, the agreed state is the row as it stands; otherwise it is exactly what
-      // travelled, and the newer edit will publish against that base.
-      const agreed = snapshotOf(current, row.tbl) === snapshotOf({ ...published, id: entry.row_id }, row.tbl)
-        ? current : { ...published, id: entry.row_id };
-      await db.run(
-        `INSERT INTO sync_row (tbl, local_id, snapshot) VALUES (?, ?, ?)
-         ON CONFLICT(tbl, local_id) DO UPDATE SET snapshot = excluded.snapshot, synced_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-        row.tbl, entry.row_id, snapshotOf(agreed, row.tbl));
-      await db.run("UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq = ?", row.seq);
-      advanced += 1;
-    }
+      if (isLastChunk) {
+        if (ack.throughSeq > 0) await db.run(
+          "UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL",
+          ack.throughSeq);
+        if (ack.throughSeq > seen) await putSetting(db, seenKey, String(ack.throughSeq));
+      }
+    });
+    if (offset + rows.length < ack.rows.length) await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  // An empty row list can still carry a contiguous throughSeq watermark.
+  if (chunkCount === 0) await txFor(db).run(async () => {
     if (ack.throughSeq > 0) await db.run(
       "UPDATE change_log SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE seq <= ? AND superseded_at IS NULL",
       ack.throughSeq);
