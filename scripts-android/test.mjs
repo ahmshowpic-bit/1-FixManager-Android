@@ -26,6 +26,8 @@ const NODE_UNITS = [
   ['tests-android/backup-xfer-regression.ts', 'root'],
   ['tests-android/lifecycle-diagnostics-proof.ts', 'root'],
   ['tests-android/backup-diagnostics-proof.ts', 'root'],
+  ['tests-android/sync-diagnostics-facts-proof.ts', 'root'],
+  ['tests-android/sync-peer-feed-guard-proof.ts', 'root'],
   ['tests-android/crypto-web-proof.ts', 'root'],
   ['tests-android/sql-boundary-proof.ts', 'root'],
   ['tests-android/backup-router-proof.ts', 'root'],

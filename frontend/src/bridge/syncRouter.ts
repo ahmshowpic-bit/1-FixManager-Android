@@ -12,17 +12,17 @@ import { dedupeLedger, owingCustomers, tableCounts } from '../../../backend/src/
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
 import { dismissSuspect, droppedCount, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
-import { ensureLinked, exchangeOverQueue, hasQueueSession, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
+import { ensureLinked, exchangeOverQueue, hasQueueSession, refreshPeerPresenceOverQueue, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { clearSessionNeedsReauth, queueApp, sessionReauthState, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
-import { createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, listenerRecovery, feedMayStart } from '../../../backend/src/core/sync/supervisor';
+import { createPeerFeedHealthGuard, createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, PEER_FEED_REBUILD_COOLDOWN_MS, listenerRecovery, feedMayStart } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
 import { sessionActionNeeded, syncTruth } from '../../../backend/src/core/sync/sessionState';
-import { clearSyncDiagBuffer, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText } from '../../../backend/src/core/sync/diagnostics';
+import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../../backend/src/core/sync/diagnostics';
 import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -76,6 +76,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    */
   let watch: RestFeed | null = null;
   let listener: QueueListener | null = null;
+  let lastPresenceAt = 0;
+  const peerFeedHealth = createPeerFeedHealthGuard();
+  let peerFeedRebuildRequested = false;
+  let lastPeerFeedRestartAt = 0;
   // Hidden = zero Firebase calls/arrivals. Unknown (proofs) counts as hidden
   // until the app explicitly reports itself in front via /watch on:true.
   let appVisible = typeof document !== 'undefined' && document.visibilityState !== 'hidden';
@@ -159,14 +163,22 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
         const localNow = await localBootstrap(db).catch(() => null);
         const listenerLiveNow = listener?.health().state === 'live';
+        const pairedNow = !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: appVisible });
+        const now = Date.now();
+        if (appVisible && await syncEntitled().catch(() => false) && boot?.state === 'verified' && pairedNow && !listenerLiveNow
+            && now - lastPresenceAt >= 60_000) {
+          lastPresenceAt = now;
+          await refreshPeerPresenceOverQueue(db, mine, localNow?.peer_instance ?? null, now).catch(() => undefined);
+        }
+        const peerPending = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
         const catchupDue = listenerLiveNow || Date.now() - Number((await db.get<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'sync_listener_dead_catchup_at'").catch(() => null))?.value ?? 0) > 60_000;
         if (!shouldTouchFirebase({
-          verified: boot?.state === 'verified', listenerLive: listener?.health().state === 'live',
-          pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+          verified: boot?.state === 'verified', listenerLive: listenerLiveNow,
+          pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending, peerHasWork: peerPending > 0,
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
-          pairingOrTransfer: boot?.state !== 'verified', visible: appVisible, paired: !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: true }), bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
+          pairingOrTransfer: boot?.state !== 'verified', visible: appVisible, paired: pairedNow, bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
         })) return 0;
         if (!listenerLiveNow) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
         const r = await exchangeOverQueue(db, mine);
@@ -191,18 +203,36 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       else { pendingSince = pending > 0 ? Date.now() : 0; lastPending = pending; }
       const boot = await bootstrapStatus(db, 'android').catch(() => null);
       const local = await localBootstrap(db).catch(() => null);
+      const peerPending = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
+      const peerAt = (await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_at'").catch(() => null))?.value ?? null;
+      const listenerHealth = listener?.health();
+      const feedHealth = listenerHealth?.state === 'live' ? listenerHealth : watch?.health();
+      const paired = !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true });
+      const quietFeedDetected = appVisible && paired && boot?.state === 'verified' && await syncEntitled().catch(() => false)
+        && !!feedHealth && feedHealth.state === 'live' && peerFeedHealth({
+          peerAt, lastExchangeAt: boot?.lastExchangeAt ?? null, listenerLastAt: feedHealth.lastAt,
+          delivered: feedHealth.delivered, peerPending, now: Date.now(),
+        });
+      const now = Date.now();
+      const peerFeedQuiet = quietFeedDetected && now - lastPeerFeedRestartAt >= PEER_FEED_REBUILD_COOLDOWN_MS;
+      if (peerFeedQuiet) {
+        peerFeedRebuildRequested = true;
+        lastPeerFeedRestartAt = now;
+        recordSyncDiag({ gate: 'listener', outcome: 'blocked', bootstrap: boot?.state,
+          detail: `feed quiet while peer advanced; peerAt=${new Date(Date.parse(peerAt!)).toISOString()}; lastExchangeAt=${new Date(Date.parse(boot!.lastExchangeAt!)).toISOString()}` });
+      }
       return {
         visible: appVisible,
-        paired: !!local && feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: true }),
+        paired,
         bootstrapState: boot?.state ?? local?.state ?? null,
-        watchRunning: !!watch?.running(), listenerHealthy: listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession() || (!!local?.device_uid && ['verified','bootstrapping','verifying'].includes(local.state)),
+        watchRunning: !!watch?.running(), listenerHealthy: peerFeedQuiet ? false : listener ? listener.health().state !== 'error' : undefined, sessionAlive: hasQueueSession() || (!!local?.device_uid && ['verified','bootstrapping','verifying'].includes(local.state)),
         explicitlyDisconnected: isExplicitlyDisconnected() || !(await syncEntitled().catch(() => false)), pending,
         pendingStuckMs: pendingSince ? Date.now() - pendingSince : 0,
         peerOnline: boot?.peerOnline ?? null,
         conflicts: await openConflictCount(db).catch(() => 0),
         duplicates: (await openDuplicates(db).catch(() => [])).length,
         reconcileNeeded: !!boot?.reconciling,
-        peerPending: Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0),
+        peerPending,
         waiting: await waitingCount(db).catch(() => 0),
         ...(await quotaSupervisorState(db, 'pc').catch(() => ({ ackOutboxPending: false, frozenBatchPending: 0 }))),
       };
@@ -210,7 +240,18 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     heal: async (actions) => {
       if (actions.includes('restore-session') && appVisible) void validateQueueSession().catch(() => undefined); // Google restore never blocks exchange
       // Listener restart first and independently: an exchange failure must never block it.
-      if (actions.includes('start-watch')) await startWatch().catch(() => false);
+      if (actions.includes('start-watch')) {
+        const forceRestart = peerFeedRebuildRequested;
+        peerFeedRebuildRequested = false;
+        if (forceRestart) {
+          watchGeneration += 1;
+          const oldWatch = watch; const oldListener = listener;
+          watch = null; listener = null; setSyncListenerLive(false);
+          oldWatch?.stop();
+          await oldListener?.stop().catch(() => undefined);
+        }
+        await startWatch().catch(() => false);
+      }
       if (appVisible && actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) {
         const r = await exchangeOverQueue(db, mine);
         if (r && r.failed > 0) throw new Error(r.errors[0] ?? 'exchange-incomplete'); // supervisor backs off
@@ -303,7 +344,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.get('/diag', async (_req: MiniRequest, res: MiniResponse) => res.json({ success: true, data: { enabled: syncDiagOn(), lines: syncDiagTail(100) } }));
   r.post('/diag/flag', async (req: MiniRequest, res: MiniResponse) => { const on = (req.body as { on?: unknown })?.on === true; setSyncDiagEnabled(on); res.json({ success: true, data: { enabled: syncDiagOn() } }); });
   r.post('/diag/clear', async (_req: MiniRequest, res: MiniResponse) => { clearSyncDiagBuffer(); res.json({ success: true, data: { cleared: true, enabled: syncDiagOn() } }); });
-  r.get('/diag/export', async (_req: MiniRequest, res: MiniResponse) => { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.end(syncDiagText(200)); });
+  r.get('/diag/export', async (_req: MiniRequest, res: MiniResponse) => { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.end(`${syncDiagText(200)}\n\n${await syncDiagFacts(db)}`); });
   r.get('/compare', async (_req: MiniRequest, res: MiniResponse) => {
     const month = String((_req.query as Record<string, string> | undefined)?.month ?? '');
     const tables = await tableCounts(db);

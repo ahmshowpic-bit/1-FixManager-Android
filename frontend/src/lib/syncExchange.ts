@@ -3,6 +3,7 @@ import type { FirestoreClient } from '../../../backend/src/core/sync/firestoreCl
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
 import { firestoreExchange, type FirestoreRunSummary } from '../../../backend/src/core/sync/firestore';
+import { refreshPeerPresence } from '../../../backend/src/core/sync/presence';
 import { linkShop, linkedShopId, localBootstrap, requestBootstrapRetry, submitPairingRequest, withSyncOperationLock } from '../../../backend/src/core/sync/protocol';
 import { writeSyncDiagnostic } from './syncDiagnostic';
 
@@ -80,6 +81,14 @@ export interface QueueExchangeResult {
   /** contained step failures (raw, local log/diagnostic only — never rendered) */
   errors: string[];
   state: FirestoreRunSummary['state']; detail: string | null;
+}
+
+export async function refreshPeerPresenceOverQueue(db: ADb, mine: SyncPlatform, peerInstance: string | null, nowMs = Date.now()): Promise<void> {
+  const cfg = loadFirestoreConfig();
+  if (!cfg || isExplicitlyDisconnected()) return;
+  const shopId = await ensureLinked(db);
+  if (!shopId) return;
+  await withDeviceClient(db, cfg, shopId, (client) => refreshPeerPresence(db, client, mine, peerInstance, nowMs));
 }
 
 /**
