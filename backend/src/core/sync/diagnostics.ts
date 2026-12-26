@@ -164,6 +164,34 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     lines.push(`حركات الدرج=${Number(money?.capital_rows ?? 0)} | مجموع الدرج=${Number(money?.drawer ?? 0)}`);
     lines.push(`حركات الأرباح=${Number(money?.profit_rows ?? 0)} | مجموع الأرباح=${Number(money?.profit ?? 0)}`);
 
+    // These stable, sorted identity rows let the phone and PC show exactly which records differ. Include every row,
+    // including soft-deleted repair payments, and keep the values that define the requested comparison on one line.
+    lines.push('قوائم هوية الصفوف (مرتبة، صف لكل حركة):');
+    const identityLine = (...values: unknown[]): string => `  ${values.map(show).join(' | ')}`;
+    lines.push('capital_transactions (amount | kind | created_at):');
+    const capitalRows = await db.all<{ amount: number; kind: string; created_at: string }>(
+      'SELECT amount, kind, created_at FROM capital_transactions ORDER BY amount, kind, created_at');
+    lines.push(...(capitalRows.length ? capitalRows.map((r) => identityLine(r.amount, r.kind, r.created_at)) : ['  لا يوجد']));
+
+    lines.push('profit_transactions (amount | kind | created_at):');
+    const profitRows = await db.all<{ amount: number; kind: string; created_at: string }>(
+      'SELECT amount, kind, created_at FROM profit_transactions ORDER BY amount, kind, created_at');
+    lines.push(...(profitRows.length ? profitRows.map((r) => identityLine(r.amount, r.kind, r.created_at)) : ['  لا يوجد']));
+
+    lines.push('repair_payments (repair uid | amount | paid_at | deleted_at):');
+    const paymentRows = await db.all<{ repair_uid: string | null; amount: number; paid_at: string; deleted_at: string | null }>(
+      `SELECT u.uid AS repair_uid, p.amount, p.paid_at, p.deleted_at
+         FROM repair_payments p LEFT JOIN sync_uid u ON u.tbl = 'repairs' AND u.local_id = p.repair_id
+        ORDER BY u.uid, p.amount, p.paid_at, p.deleted_at`);
+    lines.push(...(paymentRows.length ? paymentRows.map((r) => identityLine(r.repair_uid, r.amount, r.paid_at, r.deleted_at)) : ['  لا يوجد']));
+
+    lines.push('stock_movements (item uid | change_qty | reason | created_at):');
+    const movementRows = await db.all<{ item_uid: string | null; change_qty: number; reason: string; created_at: string }>(
+      `SELECT u.uid AS item_uid, m.change_qty, m.reason, m.created_at
+         FROM stock_movements m LEFT JOIN sync_uid u ON u.tbl = 'items' AND u.local_id = m.item_id
+        ORDER BY u.uid, m.change_qty, m.reason, m.created_at`);
+    lines.push(...(movementRows.length ? movementRows.map((r) => identityLine(r.item_uid, r.change_qty, r.reason, r.created_at)) : ['  لا يوجد']));
+
     lines.push('عدد الصفوف في جداول المزامنة:');
     const tables = await tableCounts(db);
     lines.push(...tables.map((r) => `  ${show(r.tbl)} | صفوف=${r.rows} | محذوفة=${r.deleted} | مجموعات مكررة=${r.duplicates}`));
@@ -173,5 +201,12 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
   }
 }
 
-/** The whole buffer as text, for the export button. */
+/** The full report, still useful when the attempt buffer is empty. */
+export async function syncDiagReport(db: ADb): Promise<string> {
+  const log = syncDiagText(200);
+  const facts = await syncDiagFacts(db);
+  return log ? `${log}\n\n${facts}` : facts;
+}
+
+/** The whole buffer as text, for the diagnostics card. */
 export const syncDiagText = (n = MAX_LINES): string => lines.slice(-n).map(format).join('\n');

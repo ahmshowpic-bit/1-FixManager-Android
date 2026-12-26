@@ -33,6 +33,7 @@ const proofs = [
   'sync-supplier-stale-state-proof',
   'sync-transaction-proof',
   'sync-truth-proof',
+  'sync-diagnostics-facts-proof',
   'sync-update-journal-proof',
   'ledger-proof',
   'ledger-dedupe-proof',

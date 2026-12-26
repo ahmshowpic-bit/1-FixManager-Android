@@ -22,7 +22,7 @@ import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from 
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
 import { sessionActionNeeded, syncTruth } from '../../../backend/src/core/sync/sessionState';
-import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagText, syncDiagFacts } from '../../../backend/src/core/sync/diagnostics';
+import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagReport } from '../../../backend/src/core/sync/diagnostics';
 import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -344,7 +344,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.get('/diag', async (_req: MiniRequest, res: MiniResponse) => res.json({ success: true, data: { enabled: syncDiagOn(), lines: syncDiagTail(100) } }));
   r.post('/diag/flag', async (req: MiniRequest, res: MiniResponse) => { const on = (req.body as { on?: unknown })?.on === true; setSyncDiagEnabled(on); res.json({ success: true, data: { enabled: syncDiagOn() } }); });
   r.post('/diag/clear', async (_req: MiniRequest, res: MiniResponse) => { clearSyncDiagBuffer(); res.json({ success: true, data: { cleared: true, enabled: syncDiagOn() } }); });
-  r.get('/diag/export', async (_req: MiniRequest, res: MiniResponse) => { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="sync-diagnostics.txt"'); res.end(`${syncDiagText(200)}\n\n${await syncDiagFacts(db)}`); });
+  r.get('/diag/report', async (_req: MiniRequest, res: MiniResponse) => {
+    res.json({ success: true, data: { text: await syncDiagReport(db) } });
+  });
   r.get('/compare', async (_req: MiniRequest, res: MiniResponse) => {
     const month = String((_req.query as Record<string, string> | undefined)?.month ?? '');
     const tables = await tableCounts(db);

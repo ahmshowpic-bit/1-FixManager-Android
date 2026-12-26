@@ -49,33 +49,33 @@ export function SyncDiagnosticsCard() {
    * Android: a real save intent through the DocumentFiles plugin, so the button produces a file he can share. If the
    * intent cannot open, the text goes to the clipboard and the toast says so — the button never does nothing.
    */
-  const saveNative = async (): Promise<boolean> => {
+  const saveNative = async (report: string): Promise<boolean> => {
     if (!isPhoneBuild()) return false;
     try {
-      const bytes = new TextEncoder().encode(text());
+      const bytes = new TextEncoder().encode(report);
       return await saveDocument(bytes, `sync-diagnostics-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`, 'text/plain');
     } catch { return false; }
   };
   const save = async (): Promise<void> => {
     setBusy('save');
-    if (isPhoneBuild()) {
-      // The phone's only honest path is the save intent. If it does not open, the text goes to the clipboard and the
-      // toast says exactly that, so the button never leaves him wondering whether anything happened.
-      if (await saveNative()) { setBusy(null); toast.success('تم حفظ ملف التشخيص.'); return; }
-      try { await navigator.clipboard.writeText(text()); toast.success('تعذّر فتح حفظ الملف، فتم نسخ السجل. الصقه في أي تطبيق تريد إرساله منه.'); }
-      catch { toast.error('تعذّر حفظ الملف ونسخ السجل. حاول مرة أخرى.'); }
-      setBusy(null);
-      return;
-    }
     try {
-      const blob = new Blob([text()], { type: 'text/plain;charset=utf-8' });
+      // The report is useful even before the first attempt: it carries queue facts, totals and row identities.
+      const report = await syncApi.diagReport();
+      if (isPhoneBuild()) {
+        // The phone's only honest path is the save intent. If it does not open, copy the same complete report.
+        if (await saveNative(report)) { toast.success('تم حفظ ملف التشخيص.'); return; }
+        try { await navigator.clipboard.writeText(report); toast.success('تعذّر فتح حفظ الملف، فتم نسخ تقرير التشخيص. الصقه في أي تطبيق تريد إرساله منه.'); }
+        catch { toast.error('تعذّر حفظ الملف ونسخ التقرير. حاول مرة أخرى.'); }
+        return;
+      }
+      const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `sync-diagnostics-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5_000);
       toast.success('تم تنزيل ملف التشخيص.');
-    } catch { toast.error('تعذّر تنزيل الملف.'); }
+    } catch { toast.error('تعذّر تنزيل ملف التشخيص. حاول مرة أخرى.'); }
     finally { setBusy(null); }
   };
 
@@ -93,7 +93,7 @@ export function SyncDiagnosticsCard() {
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={busy === 'flag'} onClick={() => void toggle(!enabled)}>{enabled ? 'إيقاف التسجيل' : 'تشغيل التسجيل'}</Button>
             <Button size="sm" variant="outline" disabled={busy === 'copy' || !lines.length} onClick={() => void copy()}>نسخ</Button>
-            <Button size="sm" variant="outline" disabled={busy === 'save' || !lines.length} onClick={() => void save()}>تنزيل ملف</Button>
+            <Button size="sm" variant="outline" disabled={busy === 'save'} onClick={() => void save()}>تنزيل ملف</Button>
             <Button size="sm" variant="outline" disabled={busy === 'clear' || !lines.length} onClick={() => void clear()}>تفريغ</Button>
             <span className="text-xs text-muted">{enabled ? 'التسجيل يعمل' : 'التسجيل متوقف'} · {lines.length} سطر</span>
           </div>

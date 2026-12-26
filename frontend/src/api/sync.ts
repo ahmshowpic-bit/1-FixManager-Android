@@ -101,6 +101,8 @@ export const syncApi = {
   status: async () => (await request<SyncStatus>({ method: 'GET', url: '/sync' })).data,
   /** «تشخيص المزامنة»: the recorder's last lines, and its switch */
   diag: async () => (await request<{ enabled: boolean; lines: SyncDiagLine[] }>({ method: 'GET', url: '/sync/diag' })).data,
+  /** Full export includes the facts snapshot even when the attempt ring buffer is empty. */
+  diagReport: async () => (await request<{ text: string }>({ method: 'GET', url: '/sync/diag/report' })).data.text,
   diagFlag: async (on: boolean) => (await request<{ enabled: boolean }>({ method: 'POST', url: '/sync/diag/flag', data: { on } })).data,
   diagClear: async () => (await request<{ cleared: true; enabled: boolean }>({ method: 'POST', url: '/sync/diag/clear', data: {} })).data,  /** identical money rows, reported only — financial history is never erased, so there is no delete call */
   ledgerDuplicates: async () => (await request<LedgerDuplicateReport>({ method: 'GET', url: '/sync/duplicates/ledger' })).data,
