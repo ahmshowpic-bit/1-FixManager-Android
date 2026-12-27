@@ -50,6 +50,7 @@ const NODE_UNITS = [
   ['../tests-android/waiting-retry-budget-proof.ts', 'backend'],
   ['../tests-android/sync-foundation-proof.ts', 'backend'],
   ['tests-android/compare-resend-proof.ts', 'root'],
+  ['tests-android/compare-route-error-proof.ts', 'root'],
   ['tests-android/firestore-rules-proof.ts', 'root'],
   ['../tests-android/firestore-config-proof.ts', 'backend'],
   ['../tests-android/firebase-config-injection-proof.ts', 'backend'],

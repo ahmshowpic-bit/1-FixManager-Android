@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const backend = root + 'backend';
 const proofs = [
   'compare-resend-proof',
+  'compare-route-error-proof',
   'firestore-rules-proof',
   'ack-baseline-batch-proof',
   'waiting-retry-budget-proof',
@@ -54,7 +55,8 @@ const proofs = [
 let failed = 0;
 for (const name of proofs) {
   const file = `../tests-android/${name}.ts`;
-  const r = spawnSync(process.execPath, ['--import', 'tsx', file], { cwd: backend, stdio: 'inherit' });
+  const env = { ...process.env, TSX_TSCONFIG_PATH: root + 'frontend/tsconfig.json' };
+  const r = spawnSync(process.execPath, ['--import', 'tsx', file], { cwd: backend, stdio: 'inherit', env });
   if (r.status !== 0) { failed += 1; console.error(`\nFAILED: ${name}`); }
 }
 if (failed) { console.error(`\n${failed} of ${proofs.length} sync proofs failed`); process.exit(1); }

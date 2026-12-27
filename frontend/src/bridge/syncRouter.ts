@@ -22,7 +22,7 @@ import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from 
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
 import { sessionActionNeeded, syncTruth } from '../../../backend/src/core/sync/sessionState';
-import { clearSyncDiagBuffer, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagReport } from '../../../backend/src/core/sync/diagnostics';
+import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, syncDiagOn, syncDiagTail, syncDiagReport } from '../../../backend/src/core/sync/diagnostics';
 import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
@@ -64,8 +64,19 @@ export interface CompareMoneySource {
 }
 
 export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, moneySource?: CompareMoneySource,
-  syncEntitled: () => Promise<boolean> = async () => true): MiniRouter {
+  syncEntitled: () => Promise<boolean> = async () => true,
+  logCompareError: (route: string, message: string) => void = (route, message) => console.error('[bridge] sync compare route failed', { route, message })): MiniRouter {
   const r = new MiniRouter();
+  const compareRoute = (route: string, work: (req: MiniRequest, res: MiniResponse) => Promise<void>) => async (req: MiniRequest, res: MiniResponse): Promise<void> => {
+    try { await work(req, res); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+      const diagnostic = maskDiag(message);
+      recordSyncDiag({ gate: route, outcome: 'failed', error: diagnostic });
+      try { logCompareError(route, diagnostic); } catch { /* logging never blocks the response */ }
+      res.status(400).json({ success: false, error: { code: 'COMPARE_ROUTE_ERROR', message } });
+    }
+  };
   // Signed feature gating: without the sync entitlement the router, supervisor and instant
   // publish all stay off (the licence guard also blocks /sync; this is the second layer).
   r.use((async (_req: MiniRequest, _res: MiniResponse, next: (e?: unknown) => void) => {
@@ -525,19 +536,19 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     return withDeviceClient(db, cfg, shopId, (client) => work(client));
   };
 
-  r.post('/compare-resend/session', async (_req: MiniRequest, res: MiniResponse) => {
+  r.post('/compare-resend/session', compareRoute('compare-resend.session-create', async (_req, res) => {
     res.json({ success: true, data: await withCompareClient((client) => createCompareSession(db, client, mine)) });
-  });
-  r.get('/compare-resend', async (req: MiniRequest, res: MiniResponse) => {
+  }));
+  r.get('/compare-resend', compareRoute('compare-resend.read', async (req, res) => {
     const sessionId = String((req.query as Record<string, string> | undefined)?.session ?? '');
     if (!sessionId) throw new AppError('VALIDATION_ERROR', 'أدخل معرّف جلسة المقارنة.', 422);
     res.json({ success: true, data: await withCompareClient((client) => readCompareSession(db, client, mine, sessionId)) });
-  });
-  r.post('/compare-resend/:session/publish', async (req: MiniRequest, res: MiniResponse) => {
+  }));
+  r.post('/compare-resend/:session/publish', compareRoute('compare-resend.publish', async (req, res) => {
     const sessionId = String((req.params as Record<string, string>).session ?? '');
     res.json({ success: true, data: await withCompareClient((client) => publishCompareResponse(db, client, mine, sessionId)) });
-  });
-  r.post('/compare-resend/resend', async (req: MiniRequest, res: MiniResponse) => {
+  }));
+  r.post('/compare-resend/resend', compareRoute('compare-resend.resend', async (req, res) => {
     const body = bodyOf(req);
     const rows = body.rows;
     if (!Array.isArray(rows) || rows.length > 500 || rows.some((row) => !row || typeof row !== 'object'
@@ -547,7 +558,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const local = await localBootstrap(db);
     if (local.state !== 'verified') throw new AppError('CONFLICT', 'المقارنة تحتاج جهازين مربوطين ومكتملين.', 409);
     res.json({ success: true, data: { reJournaled: await reJournalOwnedRows(db, rows as Array<{ tbl: string; rowUid: string }>) } });
-  });
+  }));
 
   /** What moved between the phone and the computer lately, newest first: "is sync actually working?" */
   r.get('/recent', async (_req: MiniRequest, res: MiniResponse) => {
