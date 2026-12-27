@@ -11,13 +11,15 @@ import { pendingCount } from '../../../backend/src/core/database/changeLog';
 import { dedupeLedger, owingCustomers, tableCounts } from '../../../backend/src/core/sync/compare';
 import { recentChanges } from '../../../backend/src/core/sync/recent';
 import { detectDuplicates, openDuplicates } from '../../../backend/src/core/sync/duplicates';
-import { dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReports, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
+import { dismissSuspect, droppedCount, markReportsSeen, openConflictCount, openConflicts, openDropped, openNoticeCount, openNotices, openReportCount, openReports, openSuspects, resolveConflict, resolveNotice, restoreDropped, suspectCount, waitingCount } from '../../../backend/src/core/sync/conflicts';
 import { ensureLinked, exchangeOverQueue, hasQueueSession, refreshPeerPresenceOverQueue, setSyncListenerLive, isExplicitlyDisconnected, retryBootstrapOverQueue, submitPairing, type SyncPlatform } from '../lib/syncExchange';
 import { clearSessionNeedsReauth, queueApp, sessionReauthState, validateQueueSession } from '../lib/firebaseAuth';
 import { createInstantSync, registerInstantSync } from '../../../backend/src/core/sync/instantSync';
 import { createPeerFeedHealthGuard, createSyncSupervisor, shouldTouchFirebase, SUPERVISOR_INTERVAL_MS, PEER_FEED_REBUILD_COOLDOWN_MS, listenerRecovery, feedMayStart } from '../../../backend/src/core/sync/supervisor';
 import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/firestoreListen';
 import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
+import { compareRulesRefusal, type HeadlineFigures } from '../../../backend/src/core/sync/firestoreClient';
+import { storedFigureMismatches } from '../../../backend/src/core/sync/presence';
 import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
@@ -65,12 +67,13 @@ export interface CompareMoneySource {
 
 export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: PaymentWriter, moneySource?: CompareMoneySource,
   syncEntitled: () => Promise<boolean> = async () => true,
-  logCompareError: (route: string, message: string) => void = (route, message) => console.error('[bridge] sync compare route failed', { route, message })): MiniRouter {
+  logCompareError: (route: string, message: string) => void = (route, message) => console.error('[bridge] sync compare route failed', { route, message }),
+  headlineSource?: () => Promise<HeadlineFigures>): MiniRouter {
   const r = new MiniRouter();
   const compareRoute = (route: string, work: (req: MiniRequest, res: MiniResponse) => Promise<void>) => async (req: MiniRequest, res: MiniResponse): Promise<void> => {
     try { await work(req, res); }
     catch (error) {
-      const message = error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+      const message = compareRulesRefusal(error) ?? (error instanceof Error ? error.message : typeof error === 'string' ? error : String(error));
       const diagnostic = maskDiag(message);
       recordSyncDiag({ gate: route, outcome: 'failed', error: diagnostic });
       try { logCompareError(route, diagnostic); } catch { /* logging never blocks the response */ }
@@ -104,7 +107,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // a commit from any page (e.g. quick repair) publishes at once; if the watch
     // never started (no Settings visit), starting it is part of publishing
     if (!watch?.running()) await startWatch().catch(() => false);
-    await exchangeOverQueue(db, mine);
+    await exchangeOverQueue(db, mine, headlineSource);
   } });
   registerInstantSync(instant);
   // Supervisor close-flush: leaving/backgrounding sends the batch now.
@@ -194,7 +197,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
           pairingOrTransfer: boot?.state !== 'verified', visible: appVisible, paired: pairedNow, bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
         })) return 0;
         if (!listenerLiveNow) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
-        const r = await exchangeOverQueue(db, mine);
+        const r = await exchangeOverQueue(db, mine, headlineSource);
         // A contained exchange failure still backs the REST feed off; the
         // raw detail stays in the diagnostic file, never on the card.
         if (r && r.failed > 0) throw new Error('exchange-incomplete');
@@ -266,7 +269,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         await startWatch().catch(() => false);
       }
       if (appVisible && actions.some((a) => ['run-exchange','trigger-reconcile','flush-queue','flush-ack','recover-batch','prune-acked'].includes(a))) {
-        const r = await exchangeOverQueue(db, mine);
+        const r = await exchangeOverQueue(db, mine, headlineSource);
         if (r && r.failed > 0) throw new Error(r.errors[0] ?? 'exchange-incomplete'); // supervisor backs off
       }
     },
@@ -360,6 +363,11 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   r.get('/diag/report', async (_req: MiniRequest, res: MiniResponse) => {
     res.json({ success: true, data: { text: await syncDiagReport(db) } });
   });
+  r.get('/attention', async (_req: MiniRequest, res: MiniResponse) => res.json({ success: true, data: {
+    rejected: (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM sync_conflict WHERE resolved_at IS NULL AND reason = 'rejected'"))?.n ?? 0,
+    filtered: await openReportCount(db), dropped: await droppedCount(db) + await suspectCount(db),
+  } }));
+  r.get('/headline-mismatches', async (_req: MiniRequest, res: MiniResponse) => res.json({ success: true, data: await storedFigureMismatches(db) }));
   r.get('/compare', async (_req: MiniRequest, res: MiniResponse) => {
     const month = String((_req.query as Record<string, string> | undefined)?.month ?? '');
     const tables = await tableCounts(db);
@@ -404,7 +412,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       const requested = await retryBootstrapOverQueue(db).catch(() => false);
       if (requested) {
         void startWatch().catch(() => undefined);
-        void exchangeOverQueue(db, mine).catch(() => null);
+        void exchangeOverQueue(db, mine, headlineSource).catch(() => null);
         const boot = await bootstrapStatus(db, 'android');
         res.json({ success: true, data: {
           sent: 0, acknowledged: 0, received: 0, updated: 0, failed: 0, questions: 0,
@@ -417,7 +425,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     void startWatch().catch(() => undefined);
     let queued;
     try {
-      queued = await exchangeOverQueue(db, mine);
+      queued = await exchangeOverQueue(db, mine, headlineSource);
     } catch (e) {
       throw new AppError('INTERNAL_ERROR', arabicOr(e, failureText(e)), 422);
     }
@@ -469,7 +477,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // Never hold the owner's request open for approval/download: the exchange runs in
     // the background and the card/banner show progress. Live v83: awaiting it here left
     // the button on «جار الاستبدال…» for minutes.
-    void exchangeOverQueue(db, mine).catch(() => null);
+    void exchangeOverQueue(db, mine, headlineSource).catch(() => null);
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 
@@ -498,7 +506,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // One confirmation is enough: proceed automatically into the authorised bootstrap,
     // in the background. The wipe is done; answer now so the UI never hangs on transfer.
     void startWatch();
-    void exchangeOverQueue(db, mine).catch(() => null);
+    void exchangeOverQueue(db, mine, headlineSource).catch(() => null);
     res.json({ success: true, data: { bootstrap: await bootstrapStatus(db, 'android') } });
   });
 
@@ -523,7 +531,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (b.on === false) { appVisible = false; stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
     appVisible = true;
     const started = await startWatch();
-    if (started) void exchangeOverQueue(db, mine).catch(() => undefined);   // catch up in background, never block the UI
+    if (started) void exchangeOverQueue(db, mine, headlineSource).catch(() => undefined);   // catch up in background, never block the UI
     res.json({ success: true, data: { watching: started } });
   });
 

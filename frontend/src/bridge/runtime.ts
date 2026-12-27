@@ -160,8 +160,12 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
     const d = await container.services.reports.dashboard(new Date(), month);
     return { profit: d.treasury.monthProfit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
   };
+  const headlineSource = async () => {
+    const d = await container.services.reports.dashboard(new Date());
+    return { profit: d.treasury.profit, drawer: d.treasury.capital, stockValue: d.stock.inventoryValue, customerRemaining: d.repairs.outstanding, supplierDue: d.suppliers.outstanding };
+  };
   api.use('/sync', createSyncRouter(db, 'android', { add: (id, a) => container.services.devices.addPayment(id, a) }, compareMoney,
-    () => (licenseService as unknown as AsyncLicenseService).entitled('sync')) as never);
+    () => (licenseService as unknown as AsyncLicenseService).entitled('sync'), undefined, headlineSource) as never);
   for (const [prefix, router] of Object.entries(container.routers)) api.use(prefix, router as never);
   api.use(notFoundHandler as never);
   app.use('/api', api);

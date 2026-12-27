@@ -1,6 +1,8 @@
 import { request } from './client';
 import type { BackupCoordinationState } from '../../../shared/backupCoordination';
 
+export interface SyncAttention { rejected: number; filtered: number; dropped: number }
+export interface SyncHeadlineMismatch { key: 'profit' | 'drawer' | 'stockValue' | 'customerRemaining' | 'supplierDue'; label: string; own: number; peer: number }
 export interface SyncSkipped { tbl: string; remoteId: number; why: string }
 export interface SyncRunResult {
   sent: number; acknowledged: number; received: number; updated: number;
@@ -118,6 +120,8 @@ export const syncApi = {
   replaceData: async () =>
     (await request<{ bootstrap: BootstrapStatus }>({ method: 'POST', url: '/sync/replace-data', data: { confirm: true }, timeout: 30_000 })).data,  backupState: async (done: boolean, day: string) =>
     (await request<{ ok: boolean }>({ method: 'POST', url: '/sync/backup-state', data: { done, day, at: new Date().toISOString() } })).data,
+  attention: async () => (await request<SyncAttention>({ method: 'GET', url: '/sync/attention', timeout: 30_000 })).data,
+  headlineMismatches: async () => (await request<SyncHeadlineMismatch[]>({ method: 'GET', url: '/sync/headline-mismatches', timeout: 30_000 })).data,
   compareResendCreate: async () => (await request<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
   compareResendRead: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
   compareResendPublish: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,

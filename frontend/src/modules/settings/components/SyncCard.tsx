@@ -132,6 +132,7 @@ export function SyncCard() {
   const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports, enabled: !syncLocked, refetchInterval: 15_000 });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
+  const [compareStartToken, setCompareStartToken] = useState(0);
   const [pairCode, setPairCode] = useState('');
   const [pairing, setPairing] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
@@ -421,7 +422,7 @@ export function SyncCard() {
 
   return (
     <LockedFeature locked={syncLocked}>
-    <Card className="p-4">
+    <Card id="sync-issues" className="p-4">
       <h2 className="flex items-center gap-2 text-lg font-bold"><CloudDownload size={18} aria-hidden="true" />المزامنة مع الكمبيوتر</h2>
       {/* What the last exchange did, in the same words as the computer's card: what left, what arrived, and when. A failure
           still wins, because silence is exactly what he spent an afternoon on. */}
@@ -670,10 +671,15 @@ export function SyncCard() {
           <ul className="mt-2 space-y-1">
             {(reports.data ?? []).slice(0, 5).map((r) => <li key={r.id} className="text-xs leading-6">{r.detail}<span className="block text-[11px] text-muted">{formatDateTime(r.at)}</span></li>)}
           </ul>
-          <Button className="mt-3" size="sm" variant="outline" onClick={() => void markReportsSeen()}>تعليم الكل كمقروء</Button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setCompareStartToken((n) => n + 1)}>
+              بدء مقارنة القوائم لمعرفة ما لم يصل
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void markReportsSeen()}>تعليم الكل كمقروء</Button>
+          </div>
         </div>
       ) : null}
-      <LedgerCompareControl />
+      <LedgerCompareControl startToken={compareStartToken} />
       <DuplicateNotice />
 
     </Card>

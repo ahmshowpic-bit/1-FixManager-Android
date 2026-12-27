@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ADb } from '../backend/src/core/database/adb';
+import { compareRulesRefusal, FirestoreError } from '../backend/src/core/sync/firestoreClient';
 import { clearSyncDiagBuffer, setSyncDiagEnabled, syncDiagTail } from '../backend/src/core/sync/diagnostics';
 import { dispatch } from '../backend/src/bridge/miniexpress';
 import { createSyncRouter } from '../frontend/src/bridge/syncRouter';
@@ -9,6 +10,9 @@ setSyncDiagEnabled(true);
 clearSyncDiagBuffer();
 const router = createSyncRouter({} as ADb, 'android', undefined, undefined, async () => true,
   (route, message) => reported.push({ route, message }));
+assert.equal(compareRulesRefusal(new FirestoreError(403, 'PERMISSION_DENIED', 'PATCH')),
+  'قواعد Firestore رفضت طلب المقارنة. راجع إعدادات القواعد وإصدار firestore.rules ثم أعد المحاولة.');
+assert.equal(compareRulesRefusal(new FirestoreError(401, 'UNAUTHENTICATED', 'PATCH')), null);
 const read = await dispatch(router, 'GET', '/compare-resend', undefined, {});
 assert.equal(read.status, 400);
 assert.deepEqual((read.body as { error: unknown }).error, {

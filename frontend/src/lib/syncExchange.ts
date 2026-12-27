@@ -1,5 +1,5 @@
 import type { ADb } from '../../../backend/src/core/database/adb';
-import type { FirestoreClient } from '../../../backend/src/core/sync/firestoreClient';
+import type { FirestoreClient, HeadlineFigures } from '../../../backend/src/core/sync/firestoreClient';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
 import { firestoreExchange, type FirestoreRunSummary } from '../../../backend/src/core/sync/firestore';
@@ -106,18 +106,18 @@ let exchangeQueued: Promise<QueueExchangeResult | null> | null = null;
 /** Single-flight coalescing scheduler for every caller (instant nudge, REST
  *  feed, supervisor, card run): one exchange in flight, at most one shared
  *  rerun queued for callers who arrive during it — never stacked ticks. */
-export function exchangeOverQueue(db: ADb, mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
+export function exchangeOverQueue(db: ADb, mine: SyncPlatform = 'android', headlineFigures?: () => Promise<HeadlineFigures>): Promise<QueueExchangeResult | null> {
   if (!exchangeInFlight) {
-    exchangeInFlight = exchangeOverQueueOnce(db, mine).finally(() => { exchangeInFlight = null; });
+    exchangeInFlight = exchangeOverQueueOnce(db, mine, headlineFigures).finally(() => { exchangeInFlight = null; });
     return exchangeInFlight;
   }
   exchangeQueued ??= exchangeInFlight.catch(() => null).then(() => {
     exchangeQueued = null;
-    return exchangeOverQueue(db, mine);
+    return exchangeOverQueue(db, mine, headlineFigures);
   });
   return exchangeQueued;
 }
-async function exchangeOverQueueOnce(db: ADb, _mine: SyncPlatform = 'android'): Promise<QueueExchangeResult | null> {
+async function exchangeOverQueueOnce(db: ADb, _mine: SyncPlatform = 'android', headlineFigures?: () => Promise<HeadlineFigures>): Promise<QueueExchangeResult | null> {
   const cfg = loadFirestoreConfig();
   if (!cfg) return null;
   // Explicit disconnect («فصل الحساب») stops sync until the owner reconnects. The stored
@@ -136,7 +136,7 @@ async function exchangeOverQueueOnce(db: ADb, _mine: SyncPlatform = 'android'): 
     return { sent: 0, received: 0, acknowledged: 0, questions: 0, failed: 0, errors: [], state: 'unpaired', detail: null };
   }
   const summary = await withDeviceClient(db, cfg, shopId, (client, identity) =>
-    firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid, listenerLive }));
+    firestoreExchange(db, { role: 'android', client, deviceUid: identity.uid, listenerLive, headlineFigures }));
   // the diagnostic file, written by the app itself after every exchange: the only way to see two devices' tables side by side
   // without him pressing anything. It never breaks the exchange (the writer swallows its own failures).
   // Persist the failure detail locally (settings + diagnostic file) so it

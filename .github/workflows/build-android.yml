@@ -88,6 +88,19 @@ jobs:
       - name: Sync and money proofs
         run: npm run test:sync
 
+      - name: Firestore rules source guard
+        run: npx tsx tests-android/firestore-rules-proof.ts
+
+      - name: Firestore Console release checklist
+        shell: bash
+        run: |
+          {
+            echo '## Before publishing: Firestore rules'
+            echo '- In Firebase Console, open Build > Firestore Database > Rules for the same project bundled in this app.'
+            echo '- Compare the deployed rules with repository root `firestore.rules`; do not publish if they differ.'
+            echo '- One-line local source check: `npx tsx tests-android/firestore-rules-proof.ts`.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build Android web assets and sync Capacitor
         run: |
           set -euo pipefail
@@ -151,7 +164,7 @@ jobs:
           fi
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='142' versionName='1.0.134'" <<< "$badging"; then
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='143' versionName='1.0.135'" <<< "$badging"; then
             echo "::error::The APK package ID or version does not match the requested release."
             grep '^package:' <<< "$badging" || true
             exit 1
@@ -180,11 +193,11 @@ jobs:
             echo "::error::The APK signing certificate does not match the currently distributed app."
             exit 1
           fi
-          echo "Verified com.shop.maintenance versionCode 142 / 1.0.134 and the existing release signing certificate."
+          echo "Verified com.shop.maintenance versionCode 143 / 1.0.135 and the existing release signing certificate."
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Android-v142-1.0.134
+          name: FixManager-Android-v143-1.0.135
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7

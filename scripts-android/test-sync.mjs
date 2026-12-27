@@ -11,6 +11,7 @@ const backend = root + 'backend';
 const proofs = [
   'compare-resend-proof',
   'compare-route-error-proof',
+  'headline-figures-proof',
   'firestore-rules-proof',
   'ack-baseline-batch-proof',
   'waiting-retry-budget-proof',
