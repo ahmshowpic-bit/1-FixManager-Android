@@ -232,7 +232,9 @@ export class DevicesService {
       const line = (await this.d.repairItems.listByRepair(id)).find((l) => l.id === lineId);
       if (!line) throw new AppError('NOT_FOUND', 'القطعة غير موجودة في هذه العملية', 404);
       await this.d.repairItems.remove(lineId);
-      if (restoreStock) await this.d.inventory.returnFromRepair(id, [await this.toPartLine(line)], `إزالة قطعة من العملية ${r.deviceCode}`);
+      // A consumable is used up: it never goes back to the shelf, whatever the caller asked for.
+      const kind = (await this.d.inventory.getPartsForRepair([line.itemId]))[0]?.kind ?? 'part';
+      if (restoreStock && kind !== 'consumable') await this.d.inventory.returnFromRepair(id, [await this.toPartLine(line)], `إزالة قطعة من العملية ${r.deviceCode}`);
       await this.recomputeAmounts(id);
       await this.syncLedger(id, warnings);
       await this.assertNotOverpaid(id);
@@ -498,8 +500,11 @@ export class DevicesService {
 
   private async loadDetails(id: number): Promise<RepairDetails> {
     const repair = await this.mustGet(id);
-    const items: RepairItemLine[] = (await this.d.repairItems.listByRepair(id))
-      .map((i) => ({ ...i, lineTotal: i.priceAtTime * i.quantity, lineCost: i.costAtTime * i.quantity }));
+    const lines = await this.d.repairItems.listByRepair(id);
+    const kinds = new Map((await this.d.inventory.getPartsForRepair([...new Set(lines.map((l) => l.itemId))])).map((p) => [p.id, p.kind ?? 'part']));
+    const items: RepairItemLine[] = lines.map((i) => ({
+      ...i, lineTotal: i.priceAtTime * i.quantity, lineCost: i.costAtTime * i.quantity, itemKind: kinds.get(i.itemId) ?? 'part',
+    }));
     return {
       repair,
       customer: (await this.d.customers.getMany([repair.customerId])).get(repair.customerId) ?? null,

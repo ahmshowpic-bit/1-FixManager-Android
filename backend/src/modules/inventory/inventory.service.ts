@@ -5,9 +5,10 @@ import type { FundSource } from '../../../../shared/types/treasury';
 import type { TreasuryService } from '../treasury/treasury.service';
 import type { CategoryRepository, DeviceModelRepository, ItemRepository, StockMovementRepository } from './inventory.repository';
 import type {
-  Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
-  StockAlert, StockMovement, StockStats, UpdateItemInput,
+  CashPurchaseInput, Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
+  StockAlert, StockMovement, StockStats, ToolListParams, ToolRow, ToolStats, UpdateItemInput,
 } from './types';
+import { cairoMonthRange } from '../treasury/monthRange';
 
 /** Item fields as the API receives them: compatible models arrive as NAMES (created on the fly), not ids. */
 export type ItemApiInput = Omit<CreateItemInput, 'compatibleModelIds'> & { compatibleModels?: string[]; openingQuantity?: number };
@@ -106,6 +107,44 @@ export class InventoryService {
   }
 
   async stats(): Promise<StockStats>{ return await this.items.getStockStats(); }
+
+  // ---- «الأدوات» section (tools + consumables: they live beside the stock, never inside it) ----------
+  async tools(p: ToolListParams): Promise<{ rows: ToolRow[]; total: number }> { return await this.items.toolsList(p); }
+  async toolsStats(now: Date = new Date()): Promise<ToolStats> { return await this.items.toolsStats(cairoMonthRange(now).from); }
+  async toolsValue(): Promise<number> { return await this.items.toolsValue(); }
+  async toolsCategoryId(): Promise<number | null> { return await this.items.toolsCategoryId(); }
+
+  /** A tool or consumable bought from OUTSIDE the suppliers and paid out of the drawer: item + stock + drawer in one transaction. */
+  async cashPurchase(a: CashPurchaseInput): Promise<Item> {
+    const id = await this.tx.run(async () => {
+      if (a.kind === 'part') throw new AppError('VALIDATION_ERROR', 'الشراء النقدي هنا للأدوات والمستلزمات فقط', 422);
+      const categoryId = a.categoryId ?? await this.items.toolsCategoryId();
+      if (!categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
+      const itemId = await this.items.create({
+        name: a.name, categoryId, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
+        condition: 'new', notes: a.boughtFrom ? `اشتريت من: ${a.boughtFrom}` : null, compatibleModelIds: [],
+      });
+      const movementId = await this.stock.append({
+        itemId, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null,
+        note: a.note ?? (a.boughtFrom ? `شراء من ${a.boughtFrom}` : null), ...(a.purchasedAt ? { createdAt: a.purchasedAt } : {}),
+      });
+      const total = a.quantity * a.unitCost;
+      if (total > 0) {
+        await this.treasury.ensureDrawerCovers(total, a.fundFrom, 'شراء أدوات');
+        await this.treasury.postStockPurchase({ stockMovementId: movementId, amount: total, note: a.boughtFrom ? `شراء ${a.name} من ${a.boughtFrom}` : `شراء ${a.name}` });
+      }
+      return itemId;
+    });
+    return await this.getItem(id);
+  }
+
+  /** A return to the supplier takes the quantity back off the shelf (the money side is supplier_returns). */
+  async returnToSupplier(a: { itemId: number; quantity: number; unitCost: Piastres; purchaseId: number; note?: string | null }): Promise<number> {
+    return await this.stock.append({
+      itemId: a.itemId, changeQty: -a.quantity, reason: 'adjustment', priceAtTime: a.unitCost,
+      refType: 'supplier_purchase', refId: a.purchaseId, note: a.note ?? 'مرتجع للمورد',
+    });
+  }
   async alerts(): Promise<StockAlert[]>{ return await this.items.getStockAlerts(); }
   async brands(): Promise<string[]>{ return await this.items.distinctBrands(); }
   async suggestModels(q: string, limit: number): Promise<DeviceModel[]>{ return await this.models.suggest(q, limit); }
@@ -150,11 +189,11 @@ export class InventoryService {
 
   // ---- used by the repairs workflow (through DevicesService ports) --------------------------------
 
-  async getPartsForRepair(itemIds: number[]): Promise<Array<{ id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres }>>{
+  async getPartsForRepair(itemIds: number[]): Promise<Array<{ id: number; name: string; quantity: number; sellPrice: Piastres; purchasePrice: Piastres; kind: 'part' | 'tool' | 'consumable' }>>{
     const out = [];
     for (const id of itemIds) {
       const it = await this.items.getById(id, false);            // live items only
-      if (it) out.push({ id: it.id, name: it.name, quantity: it.quantity, sellPrice: it.sellPrice, purchasePrice: it.purchasePrice });
+      if (it) out.push({ id: it.id, name: it.name, quantity: it.quantity, sellPrice: it.sellPrice, purchasePrice: it.purchasePrice, kind: it.kind });
     }
     return out;
   }

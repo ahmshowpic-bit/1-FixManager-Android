@@ -30,6 +30,10 @@ export function createInventoryRouter(c: InventoryController): AppRouter {
   r.post('/items/:id/purchase', validate(S.purchase), h(c.purchase));
   r.get('/items/:id/movements', validate(S.movements), h(c.movements));
 
+  r.get('/tools', validate(S.tools), h(c.tools));
+  r.get('/tools/stats', h(c.toolsStats));
+  r.post('/tools/cash', validate(S.cashPurchase), h(c.cashPurchase));
+
   r.get('/stats', h(c.stats));
   r.get('/alerts', h(c.alerts));
   r.get('/brands', h(c.brands));

@@ -7,7 +7,7 @@ import { assertPiastres } from '../../core/utils/money';
 import { buildSearchText, normalizeSearch, queryTokens } from '../../core/utils/search';
 import type {
   Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
-  NewStockMovement, StockAlert, StockMovement, StockStats, UpdateItemInput,
+  NewStockMovement, StockAlert, StockMovement, StockStats, ToolListParams, ToolRow, ToolStats, UpdateItemInput,
 } from './types';
 
 const CAT_BOOLS = ['isScreen', 'isSystem', 'isActive'] as const;
@@ -69,7 +69,7 @@ export class DeviceModelRepository extends ABaseRepository {
 }
 
 const ITEM_COLUMNS: Record<string, string> = {
-  categoryId: 'category_id', brand: 'brand', internalCode: 'internal_code', minQuantity: 'min_quantity',
+  categoryId: 'category_id', kind: 'kind', brand: 'brand', internalCode: 'internal_code', minQuantity: 'min_quantity',
   purchasePrice: 'purchase_price', sellPrice: 'sell_price', condition: 'condition', origin: 'origin',
   screenType: 'screen_type', hasFrame: 'has_frame', notes: 'notes',
   // name/name_norm handled explicitly; quantity is deliberately NOT updatable here.
@@ -83,11 +83,11 @@ export class ItemRepository extends ABaseRepository {
     assertPiastres(input.purchasePrice, 'purchasePrice'); assertPiastres(input.sellPrice, 'sellPrice');
     const now = nowIso();
     const info = (await this.db.run(`
-      INSERT INTO items (name, name_norm, category_id, brand, internal_code, min_quantity, purchase_price, sell_price,
+      INSERT INTO items (name, name_norm, category_id, kind, brand, internal_code, min_quantity, purchase_price, sell_price,
                          condition, origin, screen_type, has_frame, notes, created_at, updated_at)
-      VALUES (@name, @nameNorm, @categoryId, @brand, @internalCode, @minQuantity, @purchasePrice, @sellPrice,
+      VALUES (@name, @nameNorm, @categoryId, @kind, @brand, @internalCode, @minQuantity, @purchasePrice, @sellPrice,
               @condition, @origin, @screenType, @hasFrame, @notes, @now, @now)`, {
-      name: input.name.trim(), nameNorm: normalizeSearch(input.name), categoryId: input.categoryId,
+      name: input.name.trim(), nameNorm: normalizeSearch(input.name), categoryId: input.categoryId, kind: input.kind ?? 'part',
       brand: input.brand?.trim() || null, internalCode: input.internalCode?.trim() || null,
       minQuantity: input.minQuantity ?? 1, purchasePrice: input.purchasePrice, sellPrice: input.sellPrice,
       condition: input.condition ?? 'new', origin: input.origin ?? null, screenType: input.screenType ?? null,
@@ -187,13 +187,14 @@ export class ItemRepository extends ABaseRepository {
     const { sql, params } = await this.searchClause(p.q);
     const whole = normalizeSearch(p.q);
     const rows = (await this.db.all(`
-      SELECT i.id, i.name, i.category_id, c.name AS category_name, i.brand, i.internal_code, i.quantity, i.min_quantity,
+      SELECT i.id, i.name, i.category_id, c.name AS category_name, i.kind, i.brand, i.internal_code, i.quantity, i.min_quantity,
              i.sell_price, i.purchase_price, i.screen_type, i.has_frame,
              CASE WHEN i.quantity = 0 THEN 'out' WHEN i.quantity <= i.min_quantity THEN 'low' ELSE 'ok' END AS stock_status
       FROM items i JOIN categories c ON c.id = i.category_id
       WHERE i.deleted_at IS NULL
         AND (@categoryId IS NULL OR i.category_id = @categoryId)
-        AND (@inStockOnly = 0 OR i.quantity > 0)${sql}
+        AND (@inStockOnly = 0 OR i.quantity > 0)
+        AND (@kinds IS NULL OR i.kind IN (SELECT value FROM json_each(@kinds)))${sql}
       ORDER BY CASE WHEN i.name_norm = @whole THEN 0
                     WHEN i.name_norm LIKE @whole || '%' THEN 1
                     WHEN i.name_norm LIKE '%' || @whole || '%' THEN 2
@@ -224,8 +225,9 @@ export class ItemRepository extends ABaseRepository {
   async list(p: ItemListParams): Promise<{ rows: Item[]; total: number }>{
     const { sql, params } = await this.searchClause(p.q ?? '');
     const where = `i.deleted_at IS NULL AND (@categoryId IS NULL OR i.category_id = @categoryId)
-      AND (@status IS NULL OR (CASE WHEN i.quantity = 0 THEN 'out' WHEN i.quantity <= i.min_quantity THEN 'low' ELSE 'ok' END) = @status)${sql}`;
-    const named = { categoryId: p.categoryId ?? null, status: p.stockStatus ?? null };
+      AND (@status IS NULL OR (CASE WHEN i.quantity = 0 THEN 'out' WHEN i.quantity <= i.min_quantity THEN 'low' ELSE 'ok' END) = @status)
+      AND (@kind IS NULL OR (@kind = 'tools' AND i.kind IN ('tool','consumable')) OR i.kind = @kind)${sql}`;
+    const named = { categoryId: p.categoryId ?? null, status: p.stockStatus ?? null, kind: p.kind ?? null };
     const total = ((await this.db.get(`SELECT COUNT(*) AS n FROM items i WHERE ${where}`, named, ...params)) as { n: number }).n;
     const rows = (await this.db.all(`SELECT i.*, c.name AS category_name FROM items i JOIN categories c ON c.id = i.category_id
                             WHERE ${where} ORDER BY i.name_norm, i.id LIMIT @limit OFFSET @offset`, { ...named, limit: Math.min(p.limit ?? 50, 500), offset: p.offset ?? 0 }, ...params));
@@ -255,13 +257,92 @@ export class ItemRepository extends ABaseRepository {
              COALESCE(SUM(CASE WHEN c.is_screen = 1 THEN i.quantity END), 0) AS screen_pieces,
              COALESCE(SUM(c.is_screen = 1), 0)                               AS screen_models
       FROM items i JOIN categories c ON c.id = i.category_id
-      WHERE i.deleted_at IS NULL`)));
+      WHERE i.deleted_at IS NULL AND i.kind = 'part'`)));
   }
 
   async getStockAlerts(limit = 50): Promise<StockAlert[]> {
     return mapRows<StockAlert>((await this.db.all(`
       SELECT v.item_id, v.name, i.brand, v.quantity, v.min_quantity, v.stock_status FROM v_item_stock_status v JOIN items i ON i.id = v.item_id
-      WHERE v.stock_status <> 'ok' ORDER BY v.quantity, v.name LIMIT ?`, limit)));
+      WHERE v.stock_status <> 'ok' AND i.kind = 'part' ORDER BY v.quantity, v.name LIMIT ?`, limit)));
+  }
+
+  // ---- «الأدوات» section (tools + consumables, with where each one came from) -----------------------
+
+  /** One row per tool/consumable with the source of its LAST purchase: a supplier invoice line, or a cash purchase from outside. */
+  async toolsList(p: ToolListParams): Promise<{ rows: ToolRow[]; total: number }> {
+    const { sql, params } = await this.searchClause(p.q);
+    const where = `i.deleted_at IS NULL AND i.kind IN ('tool','consumable')
+      AND (@type IS NULL
+           OR (@type IN ('tool','consumable') AND i.kind = @type)
+           OR (@type = 'low' AND i.quantity <= i.min_quantity))${sql}`;
+    const named = { type: p.type === 'all' ? null : p.type };
+    const total = ((await this.db.get(`SELECT COUNT(*) AS n FROM items i WHERE ${where}`, named, ...params)) as { n: number }).n;
+    const rows = (await this.db.all(`
+      WITH last_sup AS (
+        SELECT p.item_id AS item_id, p.supplier_id, s.name AS supplier_name, p.purchased_at, p.quantity,
+               ROW_NUMBER() OVER (PARTITION BY p.item_id ORDER BY p.purchased_at DESC, p.id DESC) AS rn
+        FROM supplier_purchases p JOIN suppliers s ON s.id = p.supplier_id
+        WHERE p.item_id IS NOT NULL AND p.deleted_at IS NULL),
+      last_cash AS (
+        SELECT m.item_id AS item_id, m.created_at AS purchased_at, m.change_qty AS quantity,
+               ROW_NUMBER() OVER (PARTITION BY m.item_id ORDER BY m.created_at DESC, m.id DESC) AS rn
+        FROM stock_movements m WHERE m.reason = 'purchase_receipt' AND m.ref_type IS NULL)
+      SELECT i.id, i.name, i.kind, i.brand, i.category_id, c.name AS category_name, i.quantity, i.min_quantity,
+             i.purchase_price, i.updated_at,
+             ls.supplier_id AS last_supplier_id, ls.supplier_name AS last_supplier_name, ls.purchased_at AS sup_at, ls.quantity AS sup_qty,
+             lc.purchased_at AS cash_at, lc.quantity AS cash_qty
+      FROM items i JOIN categories c ON c.id = i.category_id
+      LEFT JOIN last_sup ls ON ls.item_id = i.id AND ls.rn = 1
+      LEFT JOIN last_cash lc ON lc.item_id = i.id AND lc.rn = 1
+      WHERE ${where}
+      ORDER BY i.name_norm LIMIT @limit OFFSET @offset`, { ...named, limit: Math.min(p.limit, 500), offset: p.offset }, ...params)) as Array<Record<string, unknown>>;
+    return { rows: rows.map((r) => {
+      const supAt = r.sup_at as string | null, cashAt = r.cash_at as string | null;
+      const fromSupplier = supAt !== null && (cashAt === null || supAt >= cashAt);
+      return {
+        id: Number(r.id), name: String(r.name), kind: r.kind as ToolRow['kind'], brand: (r.brand as string | null) ?? null,
+        categoryId: Number(r.category_id), categoryName: String(r.category_name), quantity: Number(r.quantity),
+        minQuantity: Number(r.min_quantity), purchasePrice: Number(r.purchase_price), updatedAt: String(r.updated_at),
+        lastSource: fromSupplier ? 'supplier' : cashAt !== null ? 'cash' : null,
+        lastSupplierId: fromSupplier ? Number(r.last_supplier_id) : null,
+        lastSupplierName: fromSupplier ? (r.last_supplier_name as string) : null,
+        lastPurchaseAt: fromSupplier ? supAt : cashAt,
+        lastPurchaseQty: fromSupplier ? Number(r.sup_qty) : cashAt !== null ? Math.abs(Number(r.cash_qty)) : null,
+      } satisfies ToolRow;
+    }), total };
+  }
+
+  /** The four counters of the tools screen; the month's purchases come from the invoice lines plus the cash movements. */
+  async toolsStats(monthStart: string): Promise<ToolStats> {
+    const counts = mapRow<ToolStats>((await this.db.get(`
+      SELECT COALESCE(SUM(i.kind = 'tool'), 0)       AS tools_count,
+             COALESCE(SUM(i.kind = 'consumable'), 0) AS consumables_count,
+             COALESCE(SUM(i.quantity <= i.min_quantity), 0) AS running_low,
+             COALESCE(SUM(i.quantity), 0)            AS total_pieces,
+             COALESCE(SUM(i.quantity * i.purchase_price), 0) AS total_value
+      FROM items i WHERE i.deleted_at IS NULL AND i.kind IN ('tool','consumable')`)));
+    const spentSup = ((await this.db.get(`
+      SELECT COALESCE(SUM(p.total_cost), 0) AS n FROM supplier_purchases p
+      JOIN items i ON i.id = p.item_id
+      WHERE p.deleted_at IS NULL AND i.deleted_at IS NULL AND i.kind IN ('tool','consumable') AND p.purchased_at >= ?`, monthStart)) as { n: number }).n;
+    const spentCash = ((await this.db.get(`
+      SELECT COALESCE(SUM(m.change_qty * COALESCE(m.price_at_time, 0)), 0) AS n FROM stock_movements m
+      JOIN items i ON i.id = m.item_id
+      WHERE m.reason = 'purchase_receipt' AND m.ref_type IS NULL AND m.change_qty > 0
+        AND i.deleted_at IS NULL AND i.kind IN ('tool','consumable') AND m.created_at >= ?`, monthStart)) as { n: number }).n;
+    return { ...counts, monthPurchases: spentSup + spentCash };
+  }
+
+  /** Value of the tools and consumables the shop holds, at cost (kept OUT of the stock value). */
+  async toolsValue(): Promise<number> {
+    return ((await this.db.get(`SELECT COALESCE(SUM(i.quantity * i.purchase_price), 0) AS n FROM items i
+                       WHERE i.deleted_at IS NULL AND i.kind IN ('tool','consumable')`)) as { n: number }).n;
+  }
+
+  /** The category a new tool/consumable goes into when the caller does not name one. */
+  async toolsCategoryId(): Promise<number | null> {
+    const r = (await this.db.get(`SELECT id FROM categories WHERE is_active = 1 ORDER BY (name = 'أدوات ومستلزمات') DESC, sort_order DESC LIMIT 1`)) as { id: number } | undefined;
+    return r ? r.id : null;
   }
 }
 

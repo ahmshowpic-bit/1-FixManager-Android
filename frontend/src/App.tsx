@@ -9,6 +9,7 @@ import { ReportsPage } from './modules/reports/pages/ReportsPage';
 import { CustomersPage } from './modules/customers/pages/CustomersPage';
 import { RepairsPage } from './modules/devices/pages/RepairsPage';
 import { InventoryPage } from './modules/inventory/pages/InventoryPage';
+import { ToolsPage } from './modules/tools/pages/ToolsPage';
 import { SuppliersPage } from './modules/suppliers/pages/SuppliersPage';
 import { CapitalPage } from './modules/treasury/pages/CapitalPage';
 import { ProfitsPage } from './modules/treasury/pages/ProfitsPage';
@@ -38,6 +39,7 @@ export function App() {
           <Route index element={<HomePage />} />
           <Route path="repairs" element={<RepairsPage />} />
           <Route path="inventory" element={<InventoryPage />} />
+          <Route path="tools" element={<ToolsPage />} />
           <Route path="customers" element={<CustomersPage />} />
           <Route path="suppliers" element={<SuppliersPage />} />
           <Route path="capital" element={<CapitalPage />} />

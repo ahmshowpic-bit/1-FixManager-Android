@@ -2,9 +2,10 @@ import { useSettings } from '@/modules/settings/hooks/useSettings';
 import { customerError } from '@/lib/customerMessage';
 import { outputSupplierPdf } from '@/modules/reports/lib/androidReportPdf';
 import { isAndroidApp } from '@/lib/isAndroid';
+import { SUPPLIER_RETURN_REASON_LABEL } from '@shared/types/enums';
 import { itemLabel } from '@/lib/itemName';
-import type { SupplierRow } from '@shared/types/parties';
-import { MoreHorizontal, Trash2 } from 'lucide-react';
+import type { SupplierPurchaseRow, SupplierRow } from '@shared/types/parties';
+import { MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { suppliersApi } from '@/api/suppliers';
@@ -13,6 +14,7 @@ import { DialogShell } from '@/components/ui/dialog';
 import { formatDate } from '@/lib/dates';
 import { formatEgp } from '@/lib/money';
 import { useStatement, useSupplierWrite } from '../hooks/useSuppliers';
+import { ReturnDialog } from './ReturnDialog';
 import { FeatureLockedBanner, useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 
 const th = 'whitespace-nowrap px-3 py-2 text-start text-xs font-bold text-muted';
@@ -23,6 +25,7 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
   const settings=useSettings();const [exporting,setExporting]=useState(false);const exportLocked=useFeatureLocked('export');
   const q = useStatement(supplier?.id ?? null);
   const [confirm, setConfirm] = useState<number | null>(null);
+  const [returning, setReturning] = useState<SupplierPurchaseRow | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const del = useSupplierWrite((v: { supplierId: number; purchaseId: number }) => suppliersApi.removePurchase(v.supplierId, v.purchaseId), () => { toast.success('تم حذف الفاتورة'); setConfirm(null); setMenu(null); });
   const s = q.data?.supplier ?? supplier;
@@ -71,7 +74,7 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
                   </div>
                   <div className="hidden overflow-x-auto rounded-lg border border-border md:block">
                     <table className="mobile-record-table w-full min-w-[680px] text-sm">
-                      <thead className="border-b border-border bg-background/70"><tr><th className={th}>التاريخ</th><th className={th}>الصنف</th><th className={th}>الكمية</th><th className={th}>سعر الوحدة</th><th className={th}>الإجمالي</th><th className={th}>المدفوع</th><th className={th}>المتبقي</th><th className={th}></th></tr></thead>
+                      <thead className="border-b border-border bg-background/70"><tr><th className={th}>التاريخ</th><th className={th}>الصنف</th><th className={th}>الكمية</th><th className={th}>سعر الوحدة</th><th className={th}>الإجمالي</th><th className={th}>المدفوع</th><th className={th}>المتبقي</th><th className={th}>المرتجع</th><th className={th}></th></tr></thead>
                       <tbody className="divide-y divide-border">
                         {q.data.purchases.map((p) => (
                           <tr key={p.id}>
@@ -81,7 +84,11 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
                             <td data-label="الإجمالي" className={`${td} font-semibold`}>{formatEgp(p.totalCost)}</td>
                             <td data-label="المدفوع" className={`${td} text-success`}>{formatEgp(p.paidAmount)}</td>
                             <td data-label="المتبقي" className={`${td} font-bold ${p.remaining > 0 ? 'text-warning' : 'text-muted'}`}>{formatEgp(p.remaining)}</td>
+                            <td data-label="المرتجع" className={`${td} text-xs text-muted`}>{p.returnedQty > 0 ? `${p.returnedQty} رجع` : '—'}</td>
                             <td data-label="" className={td}>
+                              {p.returnableQty > 0 && (
+                                <Button size="icon" variant="ghost" title="مرتجع للمورد" aria-label={`مرتجع ${itemLabel(p.itemName, p.itemBrand)}`} onClick={() => setReturning(p)}><RotateCcw size={16} /></Button>
+                              )}
                               {p.paidAmount === 0 && (confirm === p.id
                                 ? <Button size="sm" variant="danger" disabled={del.isPending} onClick={() => del.mutate({ supplierId: p.supplierId, purchaseId: p.id })}>تأكيد الحذف</Button>
                                 : <Button size="icon" variant="ghost" className="text-danger" title="حذف الفاتورة" aria-label={`حذف فاتورة ${itemLabel(p.itemName, p.itemBrand)}`} onClick={() => setConfirm(p.id)}><Trash2 size={16} /></Button>)}
@@ -92,6 +99,26 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
                     </table>
                   </div>
                   </>
+                )}
+              </section>
+              <section>
+                <h3 className="mb-2 font-bold">المرتجعات ({(q.data.returns ?? []).length})</h3>
+                {(q.data.returns ?? []).length === 0 ? <p className="rounded-lg border border-border p-5 text-center text-sm text-muted">لا توجد مرتجعات</p> : (
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="w-full text-sm">
+                      <thead className="border-b border-border bg-background/70"><tr><th className={th}>التاريخ</th><th className={th}>الصنف</th><th className={th}>الكمية</th><th className={th}>القيمة</th><th className={th}>السبب</th></tr></thead>
+                      <tbody className="divide-y divide-border">
+                        {(q.data.returns ?? []).map((r) => (
+                          <tr key={r.id}>
+                            <td className={`${td} whitespace-nowrap text-xs text-muted`}>{formatDate(r.returnedAt)}</td>
+                            <td className={td}>{r.itemName}</td><td className={td}>{r.quantity}</td>
+                            <td className={`${td} font-semibold text-primary`}>{formatEgp(r.totalCost)}</td>
+                            <td className={`${td} text-xs text-muted`}>{SUPPLIER_RETURN_REASON_LABEL[r.reason] ?? r.reason}{r.note ? ` · ${r.note}` : ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </section>
               <section>
@@ -120,6 +147,7 @@ export function StatementDialog({ supplier, onClose }: { supplier: SupplierRow |
           )}
         </div>
       )}
+      {s && <ReturnDialog supplier={s} purchase={returning} onClose={() => setReturning(null)} />}
     </DialogShell>
   );
 }

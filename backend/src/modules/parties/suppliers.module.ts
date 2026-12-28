@@ -29,6 +29,8 @@ export function createSuppliersModule(deps: SupplierServiceDeps): { service: Sup
   r.post('/:id/purchases', validate(SUP.purchase), h(c.purchase));
   r.post('/:id/invoices', validate(SUP.invoice), h(c.invoice));
   r.delete('/:id/purchases/:purchaseId', validate(SUP.deletePurchase), h(c.deletePurchase));
+  r.get('/:id/returns', validate(SUP.returns), h(c.returns));
+  r.post('/:id/returns', validate(SUP.addReturn), h(c.addReturn));
   r.post('/:id/payments', validate(SUP.payment), h(c.payment));
   return { service, router: r };
 }
