@@ -85,8 +85,21 @@ jobs:
       # payments. windows-fixtures.ts was red in the repository while 134 shipped, because CI only built the APK.
       # The full `npm test` needs a browser for the UI proofs and cannot run on a bare runner; this gate is the part
       # that guards money, and it must stay green before an APK is produced.
+      # The proofs are the release gate, but a failure here used to reach us as "exit code 1" and nothing else: the
+      # runner's log cannot be downloaded with the automation token. So the runner tees the run to a file and prints
+      # the failing proof names and their FAIL lines into an annotation (::error), the one channel that reaches us.
       - name: Sync and money proofs
-        run: npm run test:sync
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:sync 2>&1 | tee sync-proofs.log
+          code=$?
+          if [ $code -ne 0 ]; then
+            failed=$(grep -E '^FAILED: ' sync-proofs.log | sed 's/^FAILED: //' | paste -sd ',' -)
+            detail=$(grep -E '^(FAIL|✗)' sync-proofs.log | tail -8 | tr '\n' '|')
+            echo "::error title=sync-proofs::failed proofs: ${failed:-unknown} :: ${detail}"
+            exit $code
+          fi
 
       - name: Firestore rules source guard
         run: npx tsx tests-android/firestore-rules-proof.ts
