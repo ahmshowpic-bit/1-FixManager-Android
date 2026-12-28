@@ -38,6 +38,18 @@ function warrantyText(r: { warrantyDays: number; deliveredAt: string | null }): 
   }
 }
 
+/** The warranty of the job, set right in the تجهيز flow: the same picker as the ready dialog, saved the moment it is chosen. */
+function WarrantySection({ details }: { details: RepairDetails }) {
+  const { repair } = details;
+  const { updateInfo } = useRepairActions(repair.id);
+  return (
+    <div className="space-y-2">
+      <WarrantyPicker value={repair.warrantyDays} onChange={(days) => updateInfo.mutate({ warrantyDays: days })} />
+      <p className="text-xs text-muted">{updateInfo.isPending ? 'جارٍ الحفظ…' : 'الاختيار بيتحفظ فورًا، ويبدأ الضمان من يوم التسليم للعميل.'}</p>
+    </div>
+  );
+}
+
 function InfoPanel({ details }: { details: RepairDetails }) {
   const { repair } = details;
   const { updateInfo } = useRepairActions(repair.id);
@@ -253,6 +265,8 @@ export function RepairDetailsDialog({ repairId, onClose }: { repairId: number | 
               <div className="overflow-hidden rounded-lg border border-border">
                 {!hideCosts && <Collapsible title="القطع المستخدمة" hint={d.items.length > 0 ? `${d.items.length} · ${formatEgp(d.repair.partsTotal)}` : 'لا يوجد'}><PartsPanel details={d} bare /></Collapsible>}
                 {!hideCosts && <Collapsible title="التسعير والخصم" hint={formatEgp(d.repair.total)}><PricingPanel details={d} bare /></Collapsible>}
+                {/* الضمان هنا، في نفس شاشة التجهيز اللي بيتسعّر فيها الجهاز ويطلع جاهز — مش مستخبي في «تعديل» */}
+                {!hideCosts && <Collapsible title="الضمان" hint={warrantyText(d.repair)}><WarrantySection details={d} /></Collapsible>}
                 {(!hideCosts || d.payments.length > 0) && <Collapsible title="سجل الدفعات" hint={d.payments.length > 0 ? `${d.payments.length} دفعة` : 'لا يوجد'}><PaymentsList details={d} /></Collapsible>}
                 <Collapsible title={hideCosts ? 'سجل الحالات' : 'سجل الحالات وربح العملية'}>
                   <ol className="space-y-2 border-s-2 border-border ps-4 text-sm">
