@@ -38,6 +38,7 @@ import { MobileNav, Sidebar } from './Sidebar';
 import { NAV } from './nav';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
+import { ConflictBanner } from '@/modules/sync/components/ConflictBanner';
 
 /** How long the first screen may wait for its numbers before it says so instead of spinning. */
 const BOOT_WATCHDOG_MS = 20_000;
@@ -217,7 +218,7 @@ export function AppLayout() {
     <QuickActionsProvider>
     <div className="relative flex h-full">
       <Sidebar nav={nav} pathname={pathname} shopName={shopName} modeLabel={modeLabel} current={current} pinEnabled={pinEnabled} onLock={requestLock} />
-      <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><BootstrapPendingBanner /><CacheFreshness /><Outlet /></main>
+      <main className="relative mt-[calc(var(--status-bar-inset,0px)+1rem)] min-w-0 flex-1 overflow-y-auto p-3 pb-36 md:mt-0 md:p-6">{alert && current === 'manager' && <SecurityAlert alert={alert} onClose={() => setAlert(null)} />}<LicenseBanner /><BootstrapPendingBanner /><CacheFreshness /><ConflictBanner /><Outlet /></main>
       {/* No top banner: each screen starts with its own heading right below the status bar, and the sidebar (above md)
           carries the branding. The bell moved into the bottom bar, where it stays one tap away. */}
       {alertsPhase !== 'closed' && (
