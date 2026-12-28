@@ -1,4 +1,5 @@
 import { Bell } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useSmartAlerts } from '../hooks/useSmartAlerts';
 import { bellState } from '../lib/bellState';
@@ -8,8 +9,28 @@ import { bellState } from '../lib/bellState';
  * content in the corner above the bottom bar: same count, same red/green meaning, one tap away on every screen, and it
  * takes no height away from the page.
  */
+/**
+ * True while anything is layered over the page: a Radix dialog, a bottom sheet, the alerts overlay — anything that
+ * carries role="dialog". The bell floats at z-60, so without this it stays on top of an open sheet and gets cut by it.
+ */
+function useOverlayOpen(): boolean {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const read = () => setOver(document.querySelector('[role="dialog"]') !== null);
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['role', 'aria-modal', 'data-state'] });
+    return () => mo.disconnect();
+  }, []);
+  return over;
+}
+
 export function AlertsBell({ open = false, closing = false, onToggle }: { open?: boolean; closing?: boolean; onToggle: () => void }) {
   const { alerts, loaded, error } = useSmartAlerts();
+  const covered = useOverlayOpen();
+  // Nothing layered above the page? then the bell may float. A sheet, dialog or modal is open → the bell goes away
+  // entirely (not just dimmed) and comes back the moment that closes.
+  if (covered && !open) return null;
   const state = bellState(alerts);
   const label = open ? 'إغلاق الإشعارات' : !loaded ? 'التنبيهات، جارٍ التحقق' : error ? 'التنبيهات، تعذّر تحديث بعض البيانات' : state.count ? `${state.count} تنبيهات نشطة${state.attention ? '، تحتاج متابعة' : ''}` : 'لا توجد تنبيهات';
   return (

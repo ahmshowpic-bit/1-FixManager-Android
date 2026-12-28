@@ -1,7 +1,7 @@
 import type { RepairStatus } from '@shared/types/enums';
 import { MoneyValue } from '@/components/ui/money-value';
 import type { CustomerBrief, RepairDetails } from '@shared/types/repairs';
-import { MoreHorizontal, Pencil, Trash2, Truck, UserPlus, Undo2, Wrench, Zap } from 'lucide-react';
+import { MoreHorizontal, Pencil, ShieldCheck, Trash2, Truck, UserPlus, Undo2, Wrench, Zap } from 'lucide-react';
 import { useIsManager } from '@/modules/auth/role';
 import { useEffect, useState, type ReactNode } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -42,6 +42,8 @@ function InfoPanel({ details }: { details: RepairDetails }) {
   const { repair } = details;
   const { updateInfo } = useRepairActions(repair.id);
   const [edit, setEdit] = useState(false);
+  // the warranty is set right here, from the details — not buried inside the edit form
+  const [warrantyOpen, setWarrantyOpen] = useState(false);
   const [f, setF] = useState({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays });
   const start = () => { setF({ deviceType: repair.deviceType, deviceModel: repair.deviceModel ?? '', problem: repair.problem ?? '', notes: repair.notes ?? '', warrantyDays: repair.warrantyDays }); setEdit(true); };
 
@@ -74,8 +76,20 @@ function InfoPanel({ details }: { details: RepairDetails }) {
       <dl className="space-y-1.5 text-sm">
         {row('النوع', repair.deviceType)}{row('الموديل', repair.deviceModel)}{row('العطل', repair.problem)}{row('ملاحظات', repair.notes)}
         {row('الاستلام', formatDateTime(repair.receivedAt))}{repair.deliveredAt && row('التسليم', formatDateTime(repair.deliveredAt))}
-        {row('الضمان', warrantyText(repair))}
+        <div className="flex flex-wrap items-center gap-2">
+          <dt className="w-20 shrink-0 text-muted">الضمان</dt>
+          <dd className="min-w-0 flex-1 font-semibold">{warrantyText(repair)}</dd>
+          <Button size="sm" variant="ghost" aria-expanded={warrantyOpen} onClick={() => setWarrantyOpen((v) => !v)}>
+            <ShieldCheck size={14} />{warrantyOpen ? 'إغلاق' : 'تحديد الضمان'}
+          </Button>
+        </div>
       </dl>
+      {warrantyOpen && (
+        <div className="rounded-lg border border-border bg-background p-3">
+          <WarrantyPicker value={repair.warrantyDays} onChange={(days) => updateInfo.mutate({ warrantyDays: days })} />
+          <p className="mt-2 text-xs text-muted">{updateInfo.isPending ? 'جارٍ الحفظ…' : 'الاختيار بيتحفظ فورًا.'}</p>
+        </div>
+      )}
     </section>
   );
 }

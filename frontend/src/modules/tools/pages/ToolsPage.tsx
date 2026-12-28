@@ -107,7 +107,7 @@ export function ToolsPage() {
         </div>
 
         {list.isError ? (
-          <ErrorState title="تعذّر تحميل الأدوات." error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
+          <ErrorState title="تعذّر تحميل الأدوات." error={list.error} onRetry={() => void list.refetch()} />
         ) : list.isPending ? (
           <p className="p-10 text-center text-muted">جارٍ التحميل…</p>
         ) : rows.length === 0 ? (

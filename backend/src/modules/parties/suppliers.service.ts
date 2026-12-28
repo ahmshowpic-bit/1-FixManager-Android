@@ -17,6 +17,8 @@ export interface PurchaseInput {
 }
 export interface InvoiceLineInput {
   itemId?: number | null; itemName?: string; quantity: number; unitCost: number;
+  /** What the line is, when it creates a NEW item (an existing item keeps its own kind). */
+  kind?: 'part' | 'tool' | 'consumable';
   newItem?: { name: string; categoryId?: number; brand?: string | null; sellPrice: number; minQuantity?: number; kind?: 'part' | 'tool' | 'consumable' };
 }
 export interface InvoiceInput { lines: InvoiceLineInput[]; paidNow: number; purchasedAt?: string; note?: string | null; fundFrom?: FundSource }

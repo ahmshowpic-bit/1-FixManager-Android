@@ -7,7 +7,7 @@ import { assertPiastres } from '../../core/utils/money';
 import { buildSearchText, normalizeSearch, queryTokens } from '../../core/utils/search';
 import type {
   Category, CreateItemInput, DeviceModel, Item, ItemListParams, ItemSearchParams, ItemSearchResult,
-  NewStockMovement, StockAlert, StockMovement, StockStats, UpdateItemInput,
+  NewStockMovement, StockAlert, StockMovement, StockStats, ToolListParams, ToolRow, ToolStats, UpdateItemInput,
 } from './types';
 
 const CAT_BOOLS = ['isScreen', 'isSystem', 'isActive'] as const;
