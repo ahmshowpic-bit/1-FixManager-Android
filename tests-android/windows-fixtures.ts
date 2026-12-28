@@ -148,8 +148,8 @@ check('D4 identical collections count twice in both books (distinct uids)',
   check('E the technician PIN hash never leaves the device', !JSON.stringify(bundle).includes('pbkdf2'));
   const expectedMerged = ['shop_profile', 'categories', 'device_models', 'items', 'item_compatible_models', 'customers',
     'suppliers', 'repairs', 'repair_items', 'repair_payments', 'repair_status_history', 'supplier_purchases',
-    'supplier_payments', 'supplier_payment_allocations', 'stock_movements', 'capital_transactions', 'profit_transactions'];
-  check('E the merged set is exactly the 17 shared tables',
+    'supplier_returns', 'supplier_payments', 'supplier_payment_allocations', 'stock_movements', 'capital_transactions', 'profit_transactions'];
+  check('E the merged set is exactly the 18 shared tables',
     JSON.stringify([...MERGE_ORDER]) === JSON.stringify(expectedMerged), MERGE_ORDER.join(','));
   const forbidden = ['settings', 'activity_log', 'security_events', 'repair_photos', 'technicians',
     'change_log', 'sync_state', 'id_map', 'sync_alias', 'sync_row', 'sync_conflict', 'sync_uid', 'sync_notice'];
