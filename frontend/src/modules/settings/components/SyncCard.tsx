@@ -684,7 +684,6 @@ export function SyncCard() {
           </ul>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => void markReportsSeen()}>تعليم الكل كمقروء</Button>
-            <span className="self-center text-xs text-muted">مقارنة القوائم بتتعمل من الكمبيوتر، وهنا بتدخل معرّف الجلسة بس.</span>
           </div>
         </div>
       ) : null}

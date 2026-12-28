@@ -1,0 +1,1 @@
+import{t as e}from"./lifecycleDiagnostics-BmG-B8Hm.js";export{e as collectDiagnosticState};

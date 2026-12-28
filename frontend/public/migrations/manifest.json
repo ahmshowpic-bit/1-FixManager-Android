@@ -53,6 +53,10 @@
     "054_quick_request.sql",
     "055_change_ack.sql",
     "056_sync_uid_peer.sql",
-    "057_frozen_wire_doc.sql"
+    "057_frozen_wire_doc.sql",
+    "058_delivery_undo.sql",
+    "059_journal_window_since.sql",
+    "060_repairs_search_fts.sql",
+    "061_tools_section.sql"
   ]
 }

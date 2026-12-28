@@ -4,7 +4,7 @@ import { TriangleAlert } from 'lucide-react';
 import { syncApi, type SyncConflict } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/dates';
-import { useFeature } from '@/modules/license/hooks/useLicense';
+import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { columnLabel } from '@/modules/settings/components/SyncCard';
 
 const deviceName = (a: string | null): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر');
@@ -23,7 +23,7 @@ const show = (v: unknown): string => {
  */
 export function ConflictBanner() {
   const qc = useQueryClient();
-  const syncAllowed = useFeature('sync');
+  const syncLocked = useFeatureLocked('sync');
   const [open, setOpen] = useState(false);
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
@@ -31,7 +31,7 @@ export function ConflictBanner() {
     queryKey: ['sync', 'conflicts', 'banner'],
     queryFn: syncApi.conflicts,
     refetchInterval: 15_000,
-    enabled: syncAllowed === true,
+    enabled: !syncLocked,
   });
   const all = (q.data ?? []).filter((c) => c.reason === 'changed-here');
   const shown = all.filter((c) => !later.includes(c.id));
