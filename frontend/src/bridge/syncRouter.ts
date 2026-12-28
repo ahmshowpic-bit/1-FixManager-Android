@@ -31,7 +31,7 @@ import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
-import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
+import { createCompareSession, openCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
 /** The row a question is about, in his words: «جهاز PC-0001», «عميل: محمد». */
@@ -546,6 +546,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
 
   r.post('/compare-resend/session', compareRoute('compare-resend.session-create', async (_req, res) => {
     res.json({ success: true, data: await withCompareClient((client) => createCompareSession(db, client, mine)) });
+  }));
+  // the session the computer opened, joined without copying an id
+  r.post('/compare-resend/open', compareRoute('compare-resend.open', async (_req, res) => {
+    res.json({ success: true, data: await withCompareClient((client) => openCompareSession(db, client, mine)) });
   }));
   r.get('/compare-resend', compareRoute('compare-resend.read', async (req, res) => {
     const sessionId = String((req.query as Record<string, string> | undefined)?.session ?? '');

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncCompareLists, type SyncCompareSession, type SyncCompareSelection } from '@/api/sync';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,11 @@ export function LedgerCompareControl() {
     } catch (e) { toast.error(customerError(e, 'تعذّرت مقارنة القوائم. تحقق من اتصال الجهازين وحاول مرة أخرى.')); }
     finally { setBusy(false); }
   };
+  // The session is opened on the computer; the phone joins it by itself. No id to copy, and no session created here.
+  const open = (announce = false): void => {
+    void run(() => syncApi.compareResendOpen(), announce ? 'المقارنة اتفتحت على الجهازين' : undefined);
+  };
+  useEffect(() => { open(); /* once, when the card appears */ }, []);
   // The session is created on the PC only; the phone just enters it, so it needs a paste button.
   const paste = async (): Promise<void> => {
     const text = (await pasteText())?.trim();
@@ -92,6 +97,7 @@ export function LedgerCompareControl() {
       <p className="mt-1 text-xs leading-6 text-muted">تنشئ الجلسة قائمة مقارنة فقط. لن يعاد إرسال أي قيد حتى تختاره صراحةً بعد ظهور الفروق.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Input aria-label="معرّف جلسة المقارنة" value={sessionId} onChange={(event) => setSessionId(event.target.value)} placeholder="أدخل معرّف الجلسة من الكمبيوتر" className="min-w-[16rem] flex-1" />
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => open(true)}>{busy ? 'جارٍ الفتح…' : 'افتح المقارنة'}</Button>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void paste()}>لصق المعرّف</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={load}>تحديث المقارنة</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={publish}>إرسال قائمة هذا الجهاز</Button>
