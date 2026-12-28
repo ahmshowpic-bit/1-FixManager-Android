@@ -52,6 +52,7 @@ const proofs = [
   'change-log-proof',
   'journal-repair-proof',
   'restore-proof',
+  'migrations-frozen-proof',
 ];
 let failed = 0;
 for (const name of proofs) {
