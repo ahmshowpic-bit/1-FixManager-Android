@@ -9,12 +9,12 @@ export class InventoryController {
 
   search = async (_req: Request, res: Response): Promise<void> => {
     const { query: q } = valid<typeof S.search>(res);
-    ok(res, await this.svc.search({ q: q.q, categoryId: q.categoryId, inStockOnly: q.inStockOnly, limit: q.limit }));
+    ok(res, await this.svc.search({ q: q.q, categoryId: q.categoryId, inStockOnly: q.inStockOnly, limit: q.limit, ...(q.kinds ? { kinds: q.kinds } : {}) }));
   };
 
   list = async (_req: Request, res: Response): Promise<void> => {
     const { query: q } = valid<typeof S.list>(res);
-    const { rows, total } = await this.svc.list({ q: q.q, categoryId: q.categoryId, stockStatus: q.status, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
+    const { rows, total } = await this.svc.list({ q: q.q, categoryId: q.categoryId, stockStatus: q.status, limit: q.pageSize, offset: (q.page - 1) * q.pageSize, ...(q.kind ? { kind: q.kind } : {}) });
     ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
   };
   get = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.getItem(valid<typeof S.get>(res).params.id)); };
@@ -42,6 +42,13 @@ export class InventoryController {
   };
 
   stats = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.stats()); };
+  tools = async (_req: Request, res: Response): Promise<void> => {
+    const { query: q } = valid<typeof S.tools>(res);
+    const { rows, total } = await this.svc.tools({ q: q.q, type: q.type, limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
+    ok(res, rows, { page: q.page, pageSize: q.pageSize, total });
+  };
+  toolsStats = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.toolsStats()); };
+  cashPurchase = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.cashPurchase(valid<typeof S.cashPurchase>(res).body), {}, 201); };
   alerts = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.alerts()); };
   brands = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.brands()); };
   models = async (_req: Request, res: Response): Promise<void> => {

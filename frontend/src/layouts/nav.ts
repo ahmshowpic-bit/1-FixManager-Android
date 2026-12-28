@@ -1,10 +1,11 @@
-import { BarChart3, Boxes, Coins, Home, Settings, Truck, Users, Wallet, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Boxes, Coins, Hammer, Home, Settings, Truck, Users, Wallet, Wrench, type LucideIcon } from 'lucide-react';
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; ready: boolean }
 
 /** Every section in the app, in sidebar order. Sections that are not built yet are visible but disabled. */
 export const NAV: NavItem[] = [
   { to: '/', label: 'الرئيسية', icon: Home, ready: true },
+  { to: '/tools', label: 'الأدوات', icon: Hammer, ready: true },
   { to: '/inventory', label: 'المخزون', icon: Boxes, ready: true },
   { to: '/repairs', label: 'الصيانة', icon: Wrench, ready: true },
   { to: '/customers', label: 'العملاء', icon: Users, ready: true },

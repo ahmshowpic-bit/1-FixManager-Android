@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIso } from '../../core/utils/dates';
 
 const MAX_PIASTRES = 10_000_000_000;
 const MAX_QTY = 1_000_000;
@@ -20,7 +21,11 @@ const NOTHING = 'لا توجد حقول للتعديل';
 const name = z.string({ error: 'اسم الصنف مطلوب' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جداً');
 const modelNames = z.array(z.string().trim().min(1, 'اسم موديل فارغ').max(80, 'اسم الموديل طويل جداً'), { error: 'قائمة الموديلات غير صالحة' }).max(100, 'عدد الموديلات كبير');
 
+const itemKind = z.enum(['part', 'tool', 'consumable'], { error: 'نوع الصنف غير صالح' });
+const isoDate = z.string({ error: 'تاريخ غير صالح' }).refine(isIso, 'تاريخ غير صالح');
+
 const itemFields = {
+  kind: itemKind.optional(),
   categoryId: z.number({ error: 'التصنيف مطلوب' }).int().positive('التصنيف مطلوب'),
   brand: optText(60, 'الشركة'),
   internalCode: optText(40, 'الكود الداخلي'),
@@ -42,6 +47,8 @@ export const S = {
       q: z.string().trim().max(100, 'نص البحث طويل جداً').default(''),
       categoryId: z.coerce.number({ error: 'تصنيف غير صالح' }).int().positive().optional(),
       inStockOnly: queryBool.optional(),
+      /** Which kinds the picker offers: "part" (default) or "part,consumable" for the repairs picker. */
+      kinds: z.string().trim().max(40).optional().transform((v) => (v ? v.split(',').map((x) => x.trim()).filter((x): x is 'part' | 'tool' | 'consumable' => x === 'part' || x === 'tool' || x === 'consumable') : undefined)),
       limit: z.coerce.number().int().min(1).max(50).default(20),
     }),
   },
@@ -50,6 +57,8 @@ export const S = {
       q: z.string().trim().max(100, 'نص البحث طويل جداً').default(''),
       categoryId: z.coerce.number({ error: 'تصنيف غير صالح' }).int().positive().optional(),
       status: z.enum(['out', 'low', 'ok'], { error: 'حالة المخزون غير صالحة (out | low | ok)' }).optional(),
+      /** "tools" = الأدوات + المواد الاستهلاكية together (the «الأدوات» section). */
+      kind: z.enum(['part', 'tool', 'consumable', 'tools'], { error: 'نوع القسم غير صالح' }).optional(),
       page: z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(200).default(25),
     }),
@@ -89,6 +98,28 @@ export const S = {
     query: z.strictObject({
       page: z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(200).default(50),
+    }),
+  },
+  tools: {
+    query: z.strictObject({
+      q: z.string().trim().max(100, 'نص البحث طويل جدًا').default(''),
+      type: z.enum(['all', 'tool', 'consumable', 'low'], { error: 'نوع التصفية غير صالح' }).default('all'),
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(200).default(25),
+    }),
+  },
+  cashPurchase: {
+    body: z.strictObject({
+      name: z.string({ error: 'اسم الصنف مطلوب' }).trim().min(1, 'اسم الصنف مطلوب').max(150, 'اسم الصنف طويل جدًا'),
+      kind: z.enum(['tool', 'consumable'], { error: 'النوع يجب أن يكون أداة أو مادة استهلاكية' }),
+      categoryId: z.number({ error: 'التصنيف غير صالح' }).int().positive().optional(),
+      quantity: posQty('الكمية'),
+      unitCost: piastres('سعر الوحدة'),
+      boughtFrom: optText(80, 'مكان الشراء'),
+      purchasedAt: isoDate.optional(),
+      note: optText(300, 'الملاحظة'),
+      minQuantity: qty('الحد الأدنى').optional(),
+      fundFrom: z.enum(['external', 'profit'], { error: 'مصدر التمويل غير صالح' }).optional(),
     }),
   },
   models: { query: z.strictObject({ q: z.string().trim().max(60).default(''), limit: z.coerce.number().int().min(1).max(50).default(20) }) },

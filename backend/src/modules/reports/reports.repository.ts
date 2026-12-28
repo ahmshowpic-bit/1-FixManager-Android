@@ -86,12 +86,12 @@ export class ReportRepository extends ABaseRepository {
     return mapRow((await this.db.get(`
       SELECT COUNT(*) AS distinct_items, COALESCE(SUM(quantity),0) AS total_pieces, COALESCE(SUM(quantity * purchase_price),0) AS inventory_value,
              COALESCE(SUM(quantity = 0),0) AS out_of_stock, COALESCE(SUM(quantity > 0 AND quantity <= min_quantity),0) AS low_stock
-      FROM items WHERE deleted_at IS NULL`)));
+      FROM items WHERE deleted_at IS NULL AND kind = 'part'`)));
   }
   async stockAlerts(limit: number): Promise<StockAlertRow[]> {
     return mapRows<StockAlertRow>((await this.db.all(`
       SELECT v.item_id, v.name, i.brand, v.quantity, v.min_quantity, v.stock_status FROM v_item_stock_status v JOIN items i ON i.id = v.item_id
-      WHERE v.stock_status IN ('out','low')
+      WHERE v.stock_status IN ('out','low') AND i.kind = 'part'
       ORDER BY (v.stock_status = 'out') DESC, v.quantity ASC, v.name LIMIT ?`, limit)));
   }
   async lastBackupAt(): Promise<string | null> {
