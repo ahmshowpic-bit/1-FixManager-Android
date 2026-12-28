@@ -91,7 +91,9 @@ jobs:
       - name: Sync and money proofs
         shell: bash
         run: |
-          set -o pipefail
+          # GitHub runs this script with `bash -eo pipefail`, so the failing proof would abort the script before the
+          # annotation is printed. `set +e` keeps the runner alive long enough to say WHICH proof failed.
+          set +e
           npm run test:sync 2>&1 | tee sync-proofs.log
           code=$?
           if [ $code -ne 0 ]; then
