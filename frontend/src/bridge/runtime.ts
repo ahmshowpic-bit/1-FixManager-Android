@@ -64,6 +64,18 @@ export class BridgeError extends Error {
   }
 }
 let bootStage = 'START';
+/**
+ * A platform call that never answers must not become an endless splash. Every call the bridge makes into the shell is
+ * given a deadline: if the plugin never settles, the startup fails with a name instead of spinning for ever, and the app
+ * shows its recovery screen with a code to report (28 Dec 2026: a phone sat on the branded splash with nothing to send).
+ */
+function withDeadline<T>(label: string, promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not answer within ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
+}
 /** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
 import { setBootFailure } from './bootState';
 import { createRequestQueue } from './requestQueue';
@@ -89,9 +101,9 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
 async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   if (!platform) throw new Error('bridge not configured');
   bootStage = 'DB_OPEN';
-  const db = await platform.openDb();
+  const db = await withDeadline('DB_OPEN', platform.openDb(), 30_000);
   bootStage = 'MIGRATIONS';
-  await platform.migrate(db);
+  await withDeadline('MIGRATIONS', platform.migrate(db), 120_000);
   // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
   // able to mark this journal's work as delivered.
   if (consumeSyncInstanceReset()) {
@@ -112,7 +124,7 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   // the staged batch or clean-restarts by itself.
   await recoverInterruptedApply(db);
   bootStage = 'FTS_PROBE';
-  const fts5Trigram = await platform.probeFts5Trigram(db);
+  const fts5Trigram = await withDeadline('FTS_PROBE', platform.probeFts5Trigram(db), 20_000);
   const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
   // Pin this device's row-id block so a merge with the computer can never allocate the same id twice. A device id
   // that cannot be read is already a licence-level failure; ids then stay as they are and the next start pins them.
@@ -331,7 +343,7 @@ function licenseStorage(db: ADb): AsyncLicenseStorage {
 /** The license router expects the synchronous desktop service TYPE, but its handlers await every call,
  *  so the async WebCrypto service drops in at runtime (the cast documents the intentional substitution). */
 async function buildLicenseService(p: BridgePlatform, db: ADb): Promise<LicenseService> {
-  const deviceId = await p.deviceId();
+  const deviceId = await withDeadline('DEVICE_ID', p.deviceId(), 20_000);
   const svc = await AsyncLicenseService.open({ deviceId, storage: licenseStorage(db), pub: LICENSE_PUBLIC_KEY });
   return svc as unknown as LicenseService;
 }

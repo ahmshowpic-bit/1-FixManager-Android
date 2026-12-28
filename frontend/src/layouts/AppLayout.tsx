@@ -39,6 +39,11 @@ import { NAV } from './nav';
 import { QuickActionsProvider } from './QuickActions';
 import { ShortcutsDialog } from './ShortcutsDialog';
 
+/** How long the first screen may wait for its numbers before it says so instead of spinning. */
+const BOOT_WATCHDOG_MS = 20_000;
+/** The same, for the very first answer from the local backend: a startup that never answers must never look like progress. */
+const STARTUP_WATCHDOG_MS = 25_000;
+
 /** Warms the home numbers while the branded splash is still up, so the shell paints with them already in place
  *  and the figures cannot appear after it. Capped, so a slow bridge can never hold the splash. */
 function useBootData(enabled: boolean): boolean {
@@ -46,10 +51,15 @@ function useBootData(enabled: boolean): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!enabled || ready) return;
+    // A prefetch that never settles must not hold the shell: the screens show their own loading and error states, and a
+    // shop that cannot open is worse than a screen that fills in a second late. Same rule as the queue's slot: nothing
+    // holds the app for ever.
+    const watchdog = setTimeout(() => setReady(true), BOOT_WATCHDOG_MS);
     void Promise.allSettled([
       qc.prefetchQuery({ queryKey: ['dashboard', 'current'], queryFn: () => reportsApi.dashboard() }),
       ...(PERSONAL_ANDROID ? [qc.prefetchQuery({ queryKey: ['settings', 'backups'], queryFn: settingsApi.backups })] : []),
     ]).then(() => setReady(true));
+    return () => clearTimeout(watchdog);
   }, [enabled, ready, qc]);
   return ready;
 }
@@ -60,6 +70,7 @@ function useBootData(enabled: boolean): boolean {
  * is not here still shows as-is: a screen that says UNKNOWN turns one bad minute into an evening of guessing.
  */
 const START_HINT: Record<string, string> = {
+  STARTUP_TIMEOUT: 'التطبيق اتأخر في فتح البيانات. اقفل التطبيق وافتحه تاني، ولو حصل كده تاني ابعت رمز التشخيص للدعم. بياناتك زي ما هي.',
   DB_TOO_NEW: 'بياناتك أحدث من هذه النسخة من التطبيق. حدّث التطبيق إلى أحدث نسخة، واترك بياناتك كما هي.',
   MIGRATION_FAILED: 'لم يكتمل تجهيز البيانات، ولم تتغير بياناتك. أغلق التطبيق ثم افتحه مرة أخرى.',
   DB_KEY_INVALID: 'تعذّر فتح بياناتك. ما زالت على الهاتف؛ لا تحذف بيانات التطبيق، واستعدها من نسخة احتياطية.',
@@ -123,6 +134,15 @@ export function AppLayout() {
   // first boot, never unmount the entire shell again for that background retry.
   const startupSettled = useRef(false);
   if (shop.data || shop.isError) startupSettled.current = true;
+  // The splash must never be the whole story: if the first answer from the local backend does not arrive in time, say so
+  // with a way forward. A startup that throws already lands on StartupBlocked; a startup that HANGS used to sit here for
+  // ever (28 Dec 2026: a phone stuck on the branded splash with no way out and nothing to report).
+  const [startupTimedOut, setStartupTimedOut] = useState(false);
+  useEffect(() => {
+    if (startupSettled.current || startupTimedOut) return;
+    const t = setTimeout(() => setStartupTimedOut(true), STARTUP_WATCHDOG_MS);
+    return () => clearTimeout(t);
+  }, [startupTimedOut]);
   const shopName = shop.data?.shopName || (PERSONAL_ANDROID ? '' : DEFAULT_SHOP_NAME);
   const { pathname } = useLocation();
   const [helpOpen, setHelpOpen] = useState(false);
@@ -176,6 +196,10 @@ export function AppLayout() {
     : TONE_SHELL;
   useStatusBarTone('app', barTone);
 
+  if (!shop.data && !shop.isError && startupTimedOut) {
+    return <StartupBlocked error={new ApiError('STARTUP_TIMEOUT', '', 0)} retrying={shop.isFetching}
+      onRetry={() => { setStartupTimedOut(false); void shop.refetch(); }} />;
+  }
   if (!startupSettled.current && !shop.data && !shop.isError) return <StartupSplash />;
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
