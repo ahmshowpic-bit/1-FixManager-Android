@@ -18,7 +18,9 @@ import path from 'node:path';
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
 
-const dir = path.join(process.cwd(), 'backend/src/migrations');
+// resolved from this file, not the working directory: the release gate runs it with cwd=backend/
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const dir = path.join(root, 'backend/src/migrations');
 const pinFile = path.join(dir, 'checksums.json');
 const pins = (JSON.parse(fs.readFileSync(pinFile, 'utf8')) as { pinned: Record<string, string> }).pinned;
 const files = fs.readdirSync(dir).filter((f) => /^\d{3,}_[a-z0-9_]+\.sql$/.test(f)).sort();
@@ -27,7 +29,8 @@ const digest = (f: string): string => createHash('sha256').update(fs.readFileSyn
 // The schema maximum the app refuses to open a database above. It must be the highest migration that ships, or the app
 // applies a migration and then locks itself out of the database it just wrote (Windows 0.5.241, 28 Dec 2026: migration 062
 // shipped with APP_SCHEMA_MAX still at 61; the same mistake here would brick every phone on the next launch).
-const settings = fs.readFileSync(path.join(process.cwd(), 'shared/types/settings.ts'), 'utf8');
+// resolved from the migrations folder, not the working directory: the proof runs with cwd=backend/ inside the release gate
+const settings = fs.readFileSync(path.join(root, 'shared/types/settings.ts'), 'utf8');
 const declaredMax = Number(/APP_SCHEMA_MAX\s*=\s*(\d+)/.exec(settings)?.[1] ?? 0);
 const highest = Math.max(...files.map((f) => Number(/^(\d+)_/.exec(f)![1])));
 check('APP_SCHEMA_MAX is the highest migration that ships', declaredMax === highest, `declared ${declaredMax}, highest file ${highest}`);
