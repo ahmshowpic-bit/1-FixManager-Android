@@ -132,7 +132,6 @@ export function SyncCard() {
   const reports = useQuery({ queryKey: ['sync', 'reports'] as const, queryFn: syncApi.reports, enabled: !syncLocked, refetchInterval: 15_000 });
   const [later, setLater] = useState<number[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
-  const [compareStartToken, setCompareStartToken] = useState(0);
   const [pairCode, setPairCode] = useState('');
   const [pairing, setPairing] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
@@ -672,14 +671,12 @@ export function SyncCard() {
             {(reports.data ?? []).slice(0, 5).map((r) => <li key={r.id} className="text-xs leading-6">{r.detail}<span className="block text-[11px] text-muted">{formatDateTime(r.at)}</span></li>)}
           </ul>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => setCompareStartToken((n) => n + 1)}>
-              بدء مقارنة القوائم لمعرفة ما لم يصل
-            </Button>
             <Button size="sm" variant="outline" onClick={() => void markReportsSeen()}>تعليم الكل كمقروء</Button>
+            <span className="self-center text-xs text-muted">مقارنة القوائم بتتعمل من الكمبيوتر، وهنا بتدخل معرّف الجلسة بس.</span>
           </div>
         </div>
       ) : null}
-      <LedgerCompareControl startToken={compareStartToken} />
+      <LedgerCompareControl />
       <DuplicateNotice />
 
     </Card>

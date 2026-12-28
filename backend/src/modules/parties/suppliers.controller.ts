@@ -34,8 +34,13 @@ export class SuppliersController {
   };
   deletePurchase = async (_req: Request, res: Response): Promise<void> => {
     const { params } = valid<typeof SUP.deletePurchase>(res);
-    await this.svc.removePurchase(params.id, params.purchaseId);
-    ok(res, { deleted: true });
+    await this.svc.cancelPurchase(params.id, params.purchaseId);
+    ok(res, { cancelled: true });
+  };
+  restorePurchase = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = valid<typeof SUP.deletePurchase>(res);
+    await this.svc.restorePurchase(params.id, params.purchaseId);
+    ok(res, { restored: true });
   };
   returns = async (_req: Request, res: Response): Promise<void> => { ok(res, await this.svc.listReturns(valid<typeof SUP.returns>(res).params.id)); };
   addReturn = async (_req: Request, res: Response): Promise<void> => {

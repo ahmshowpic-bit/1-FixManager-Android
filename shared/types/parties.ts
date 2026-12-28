@@ -32,6 +32,8 @@ export interface SupplierPurchaseRow {
   kind?: ItemKind | null;
   /** How much of this line already went back to the supplier, and how much can still go back. */
   returnedQty: number; returnableQty: number;
+  /** When the line was cancelled. A cancelled line stays in the statement; it is never removed. */
+  cancelledAt?: IsoDateTime | null;
 }
 
 /** A return to the supplier, made from the invoice line it came from (never from the supplier row). */

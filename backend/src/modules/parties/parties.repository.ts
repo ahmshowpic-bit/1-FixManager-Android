@@ -196,11 +196,24 @@ export class SupplierPurchaseRepository extends ABaseRepository {
     })).lastId);
   }
   async getById(id: number): Promise<SupplierPurchase | undefined> {
-    const r = (await this.db.get(`SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+    const r = (await this.db.get(`SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
                                 p.quantity - p.returned_qty AS returnable_qty, it.kind AS kind
                          FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
                          WHERE p.id = ? AND p.deleted_at IS NULL`, id));
     return r ? mapRow<SupplierPurchase>(r) : undefined;
+  }
+  /** The same line, cancelled or not: a cancelled line is still in the statement and can be brought back. */
+  async getByIdIncludingCancelled(id: number): Promise<SupplierPurchase | undefined> {
+    const r = (await this.db.get(`SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+                                p.quantity - p.returned_qty AS returnable_qty, it.kind AS kind
+                         FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
+                         WHERE p.id = ?`, id));
+    return r ? mapRow<SupplierPurchase>(r) : undefined;
+  }
+  /** Bring a cancelled line back. Nothing is created: the same row loses its cancellation date. */
+  async restore(id: number): Promise<boolean> {
+    await this.requireTx('supplierPurchases.restore');
+    return (await this.db.run('UPDATE supplier_purchases SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL', id)).changes > 0;
   }
   async softDelete(id: number): Promise<boolean> {
     await this.requireTx('supplierPurchases.softDelete');
@@ -209,10 +222,10 @@ export class SupplierPurchaseRepository extends ABaseRepository {
   /** Supplier account statement: every invoice. */
   async listBySupplier(supplierId: number): Promise<SupplierPurchase[]> {
     return mapRows<SupplierPurchase>((await this.db.all(`
-      SELECT p.*, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
+      SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
              p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
       FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
-      WHERE p.supplier_id = ? AND p.deleted_at IS NULL ORDER BY p.purchased_at DESC, p.id DESC`, supplierId)));
+      WHERE p.supplier_id = ? ORDER BY p.purchased_at DESC, p.id DESC`, supplierId)));
   }
   /** Rule 3: oldest unpaid first. */
   async listOpenOldestFirst(supplierId: number): Promise<SupplierPurchase[]> {

@@ -132,7 +132,7 @@ export class SupplierService {
           const categoryId = line.newItem.categoryId ?? (kind === 'part' ? null : await this.deps.inventory.toolsCategoryId());
           if (categoryId === null) throw new AppError('VALIDATION_ERROR', 'التصنيف مطلوب', 422);
           const key = `${categoryId}|${line.newItem.name.trim().toLowerCase()}`;
-          itemId = created.get(key) ?? null;
+          itemId = created.get(key) ?? (await this.deps.inventory.findByNameAndKind(line.newItem.name, kind))?.id ?? null;
           if (itemId === null) {
             itemId = (await this.deps.inventory.create({
               name: line.newItem.name, categoryId, brand: line.newItem.brand ?? null, kind,
@@ -180,14 +180,30 @@ export class SupplierService {
   }
 
   /** Only an UNPAID invoice can be deleted (a paid one already moved capital). Stock it received is taken back. */
-  async removePurchase(supplierId: number, purchaseId: number): Promise<void> {
+  /** Cancel a line: it stays in the statement marked «ملغي» and its stock goes back out. Nothing is ever removed. */
+  async cancelPurchase(supplierId: number, purchaseId: number): Promise<void> {
     await this.deps.tx.run(async () => {
       const p = await this.purchases.getById(purchaseId);
       if (!p || p.supplierId !== supplierId) throw new AppError('NOT_FOUND', 'الفاتورة غير موجودة', 404);
-      if (p.paidAmount > 0) throw new AppError('CONFLICT', 'لا يمكن حذف فاتورة سُدِّد منها مبلغ', 409);
-      if (await this.returns.countByPurchase(purchaseId) > 0) throw new AppError('CONFLICT', 'لا يمكن حذف فاتورة رجع منها للمورد', 409);
-      if (!await this.purchases.softDelete(purchaseId)) throw new AppError('CONFLICT', 'تعذّر حذف الفاتورة', 409);
+      if (p.paidAmount > 0) throw new AppError('CONFLICT', 'لا يمكن إلغاء سطر سُدِّد منه مبلغ', 409);
+      if (await this.returns.countByPurchase(purchaseId) > 0) throw new AppError('CONFLICT', 'لا يمكن إلغاء سطر رجع منه للمورد', 409);
+      if (!await this.purchases.softDelete(purchaseId)) throw new AppError('CONFLICT', 'تعذّر إلغاء السطر', 409);
       if (p.itemId != null) await this.deps.inventory.reversePurchase({ itemId: p.itemId, quantity: p.quantity, unitCost: p.unitCost, purchaseId });
+    });
+  }
+  /** Bring a cancelled line back: the stock it had brought in goes in again, and the balance counts it again. */
+  async restorePurchase(supplierId: number, purchaseId: number): Promise<void> {
+    await this.deps.tx.run(async () => {
+      const p = await this.purchases.getByIdIncludingCancelled(purchaseId);
+      if (!p || p.supplierId !== supplierId) throw new AppError('NOT_FOUND', 'السطر غير موجود', 404);
+      if (!p.cancelledAt) throw new AppError('CONFLICT', 'السطر مش ملغي أصلاً', 409);
+      if (p.itemId != null && !(await this.deps.inventory.getItem(p.itemId))) {
+        throw new AppError('CONFLICT', 'الصنف اللي كان على السطر ده اتحذف من المخزن. رجّعه الأول وبعدين رجّع السطر.', 409);
+      }
+      if (!await this.purchases.restore(purchaseId)) throw new AppError('CONFLICT', 'تعذّر إرجاع السطر', 409);
+      if (p.itemId != null) {
+        await this.deps.inventory.receivePurchase({ itemId: p.itemId, quantity: p.quantity, unitCost: p.unitCost, purchaseId, note: 'إرجاع سطر ملغي' });
+      }
     });
   }
 

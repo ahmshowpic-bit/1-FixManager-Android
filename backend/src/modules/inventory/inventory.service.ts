@@ -113,17 +113,25 @@ export class InventoryService {
   async toolsStats(now: Date = new Date()): Promise<ToolStats> { return await this.items.toolsStats(cairoMonthRange(now).from); }
   async toolsValue(): Promise<number> { return await this.items.toolsValue(); }
   async toolsCategoryId(): Promise<number | null> { return await this.items.toolsCategoryId(); }
+  /** The row with this name and kind, if the shop already has it (a cash purchase or an invoice line goes onto it). */
+  async findByNameAndKind(name: string, kind: 'tool' | 'consumable' | 'part'): Promise<{ id: number; purchasePrice: number } | undefined> {
+    return await this.items.findByNameAndKind(name, kind);
+  }
 
   /** A tool or consumable bought from OUTSIDE the suppliers and paid out of the drawer: item + stock + drawer in one transaction. */
   async cashPurchase(a: CashPurchaseInput): Promise<Item> {
     const id = await this.tx.run(async () => {
       if (a.kind === 'part') throw new AppError('VALIDATION_ERROR', 'الشراء النقدي هنا للأدوات والمستلزمات فقط', 422);
-      const categoryId = a.categoryId ?? await this.items.toolsCategoryId();
-      if (!categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
-      const itemId = await this.items.create({
-        name: a.name, categoryId, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
+      // The same name and kind is the same tool: the quantity goes onto that row instead of opening a second one.
+      const existing = await this.items.findByNameAndKind(a.name, a.kind);
+      const categoryId = existing ? null : (a.categoryId ?? await this.items.toolsCategoryId());
+      if (!existing && !categoryId) throw new AppError('VALIDATION_ERROR', 'لا يوجد تصنيف متاح للأدوات', 422);
+      const itemId = existing ? existing.id : await this.items.create({
+        name: a.name, categoryId: categoryId as number, kind: a.kind, purchasePrice: a.unitCost, sellPrice: 0, minQuantity: a.minQuantity ?? 1,
         condition: 'new', notes: a.boughtFrom ? `اشتريت من: ${a.boughtFrom}` : null, compatibleModelIds: [],
       });
+      // the price follows the latest purchase, so the row shows what he actually pays now
+      if (existing && existing.purchasePrice !== a.unitCost) await this.items.update(itemId, { purchasePrice: a.unitCost });
       const movementId = await this.stock.append({
         itemId, changeQty: a.quantity, reason: 'purchase_receipt', priceAtTime: a.unitCost, refType: null, refId: null,
         note: a.note ?? (a.boughtFrom ? `شراء من ${a.boughtFrom}` : null), ...(a.purchasedAt ? { createdAt: a.purchasedAt } : {}),

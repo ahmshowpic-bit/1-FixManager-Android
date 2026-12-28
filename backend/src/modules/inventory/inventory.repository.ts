@@ -2,6 +2,7 @@ import { AppError } from '../../core/errors';
 import { ABaseRepository, mapRow, mapRows } from '../../core/database/abaseRepository';
 import type { DbCapabilities } from '../../core/database/connection';
 import type { ADb } from '../../core/database/adb';
+import type { ItemKind } from '../../../../shared/types/enums';
 import { nowIso } from '../../core/utils/dates';
 import { assertPiastres } from '../../core/utils/money';
 import { buildSearchText, normalizeSearch, queryTokens } from '../../core/utils/search';
@@ -78,6 +79,12 @@ const ITEM_COLUMNS: Record<string, string> = {
 export class ItemRepository extends ABaseRepository {
   constructor(db: ADb, private readonly caps: Pick<DbCapabilities, 'fts5Trigram'>) { super(db); }
 
+  /** The row a cash purchase or a new invoice line should go onto: the same name and kind is the same item. */
+  async findByNameAndKind(name: string, kind: ItemKind): Promise<{ id: number; purchasePrice: number } | undefined> {
+    const r = (await this.db.get(`SELECT id, purchase_price AS purchasePrice FROM items
+                                  WHERE name_norm = ? AND kind = ? AND deleted_at IS NULL ORDER BY id LIMIT 1`, normalizeSearch(name), kind));
+    return r ? mapRow<{ id: number; purchasePrice: number }>(r) : undefined;
+  }
   async create(input: CreateItemInput): Promise<number> {
     await this.requireTx('items.create');
     assertPiastres(input.purchasePrice, 'purchasePrice'); assertPiastres(input.sellPrice, 'sellPrice');

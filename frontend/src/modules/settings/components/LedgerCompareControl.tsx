@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { syncApi, type SyncCompareLists, type SyncCompareSession, type SyncCompareSelection } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { customerError } from '@/lib/customerMessage';
+import { pasteText } from '@/lib/clipboard';
 
 const labels: Record<keyof SyncCompareLists, string> = {
   capital_transactions: 'حركات رأس المال', profit_transactions: 'حركات الأرباح',
@@ -13,7 +14,7 @@ const listTables = Object.keys(labels) as Array<keyof SyncCompareLists>;
 const tupleText = (tuple: Record<string, string | number | null>): string =>
   Object.entries(tuple).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' | ');
 
-export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }) {
+export function LedgerCompareControl() {
   const [sessionId, setSessionId] = useState('');
   const [view, setView] = useState<SyncCompareSession | null>(null);
   const [selected, setSelected] = useState<Record<string, SyncCompareSelection>>({});
@@ -30,10 +31,13 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
     } catch (e) { toast.error(customerError(e, 'تعذّرت مقارنة القوائم. تحقق من اتصال الجهازين وحاول مرة أخرى.')); }
     finally { setBusy(false); }
   };
-  useEffect(() => {
-    if (startToken > 0) void run(() => syncApi.compareResendCreate());
-  }, [startToken]);
-  const start = (): void => { void run(() => syncApi.compareResendCreate(), 'تم إنشاء جلسة المقارنة. أدخل معرّفها على الجهاز الآخر.'); };
+  // The session is created on the PC only; the phone just enters it, so it needs a paste button.
+  const paste = async (): Promise<void> => {
+    const text = (await pasteText())?.trim();
+    if (!text) { toast.error('مفيش نص في الحافظة. الصق المعرّف يدويًا.'); return; }
+    setSessionId(text);
+    toast.success('تم لصق معرّف الجلسة');
+  };
   const load = (): void => {
     const id = sessionId.trim();
     if (!id) { toast.error('أدخل معرّف جلسة المقارنة.'); return; }
@@ -87,8 +91,8 @@ export function LedgerCompareControl({ startToken = 0 }: { startToken?: number }
       <h3 id="ledger-compare-title" className="text-sm font-bold">مقارنة قوائم الحركات</h3>
       <p className="mt-1 text-xs leading-6 text-muted">تنشئ الجلسة قائمة مقارنة فقط. لن يعاد إرسال أي قيد حتى تختاره صراحةً بعد ظهور الفروق.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={busy} onClick={start}>{busy ? 'جارٍ التحضير…' : 'إنشاء جلسة جديدة'}</Button>
-        <Input aria-label="معرّف جلسة المقارنة" value={sessionId} onChange={(event) => setSessionId(event.target.value)} placeholder="أدخل معرّف الجلسة من الجهاز الآخر" className="min-w-[16rem] flex-1" />
+        <Input aria-label="معرّف جلسة المقارنة" value={sessionId} onChange={(event) => setSessionId(event.target.value)} placeholder="أدخل معرّف الجلسة من الكمبيوتر" className="min-w-[16rem] flex-1" />
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void paste()}>لصق المعرّف</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={load}>تحديث المقارنة</Button>
         <Button size="sm" variant="outline" disabled={busy || !sessionId.trim()} onClick={publish}>إرسال قائمة هذا الجهاز</Button>
       </div>
