@@ -4,7 +4,6 @@ import { CloudDownload, Loader2, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DuplicateNotice } from '@/modules/sync/components/DuplicateBanner';
-import { LedgerCompareControl } from './LedgerCompareControl';
 import { syncApi, type SyncConflict } from '@/api/sync';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -550,6 +549,19 @@ export function SyncCard() {
       {/* Rows that have not landed yet. Money no longer waits behind a question, so this is the one case left: the
           record a row points at has not arrived. It was invisible before, which is how a payment could sit on the
           computer and never show on the phone without a word on screen. */}
+      {/* The automatic pass repairs by itself; the only thing worth a line is what it gave up on after its attempts. */}
+      {(status.data?.reconcileUnresolved ?? []).length ? (
+        <div className="mt-4 rounded-xl border border-warning/40 bg-warning-soft/40 p-3">
+          <h3 className="text-sm font-bold">سطور لسه مش متطابقة بين الجهازين</h3>
+          <ul className="mt-1 space-y-1 text-xs leading-6 text-muted">
+            {(status.data?.reconcileUnresolved ?? []).map((u) => (
+              <li key={u.tbl}>{u.tbl === 'capital_transactions' ? 'حركات الدرج' : u.tbl === 'profit_transactions' ? 'حركات الأرباح' : u.tbl === 'repair_payments' ? 'مدفوعات الإصلاح' : 'حركات المخزون'}: {u.count}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs leading-6 text-muted">المزامنة بتحاول لوحدها كل شوية. لو الرقم فضل ثابت، ابعت تشخيص المزامنة للدعم.</p>
+        </div>
+      ) : null}
+
       {(status.data?.waiting ?? 0) > 0 ? (
         <div className="mt-4 rounded-xl border border-border p-3">
           <h3 className="flex items-center gap-2 text-sm font-bold">
@@ -676,7 +688,6 @@ export function SyncCard() {
           </div>
         </div>
       ) : null}
-      <LedgerCompareControl />
       <DuplicateNotice />
 
     </Card>

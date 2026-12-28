@@ -65,6 +65,8 @@ export interface SyncStatus {
   dropped?: number;
   /** rows held here because the row they point at has not arrived: they apply by themselves, nothing to answer */
   waiting?: number;
+  /** rows the automatic pass still cannot place on the peer: the only reconciliation state a person may need */
+  reconcileUnresolved?: Array<{ tbl: string; count: number }>;
   /** the feed that makes sync instant; null when it is not running at all */
   listener?: SyncListenerHealth | null;
   listenerWhy?: 'no-config' | 'no-session' | 'no-token' | 'unpaired' | 'sdk' | null;

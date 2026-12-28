@@ -31,7 +31,8 @@ import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
-import { createCompareSession, openCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
+import { autoReconcile, unresolvedFromStore } from '../../../backend/src/core/sync/autoReconcile';
+import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
 /** The row a question is about, in his words: «جهاز PC-0001», «عميل: محمد». */
@@ -177,6 +178,18 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         // Event-driven idle: listener live + verified + empty queue touches
         // Firebase zero times; changes publish/apply by nudge/listener push.
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
+    // «المصالحة التلقائية»: the card polls this route, so the pass runs while the app is open. It gates itself to one pass
+    // every five minutes, and does nothing unless the peer is online with a fresh digest and both queues are empty.
+    if (appVisible && boot?.state === 'verified') {
+      void (async () => {
+        try {
+          const cfg = loadFirestoreConfig();
+          const local = await localBootstrap(db).catch(() => null);
+          const shopId = await linkedShopId(db).catch(() => null) ?? local?.shop_id ?? null;
+          if (cfg && local && shopId) await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation));
+        } catch { /* a pass that cannot run changes nothing; the next poll tries again */ }
+      })();
+    }
         const localNow = await localBootstrap(db).catch(() => null);
         const listenerLiveNow = listener?.health().state === 'live';
         const pairedNow = !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: appVisible });
@@ -310,6 +323,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       pending: await pendingCount(db), conflicts: await openConflictCount(db), notices: await openNoticeCount(db),
       // rows held because the row they point at has not arrived yet: they apply by themselves, nothing to answer
       waiting: await waitingCount(db),
+      // rows the automatic pass could not place on the peer: the only reconciliation state a person may need
+      reconcileUnresolved: await unresolvedFromStore(db).catch(() => []),
       dropped: await droppedCount(db) + await suspectCount(db),
       // the listener, so a dead feed can never look alive: state, how many changes it delivered, and why it stopped
       listener: (listener?.health().state === 'live' ? listener.health() : watch?.health().state === 'live' ? watch.health() : listener?.health() ?? watch?.health() ?? null),
@@ -546,10 +561,6 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
 
   r.post('/compare-resend/session', compareRoute('compare-resend.session-create', async (_req, res) => {
     res.json({ success: true, data: await withCompareClient((client) => createCompareSession(db, client, mine)) });
-  }));
-  // the session the computer opened, joined without copying an id
-  r.post('/compare-resend/open', compareRoute('compare-resend.open', async (_req, res) => {
-    res.json({ success: true, data: await withCompareClient((client) => openCompareSession(db, client, mine)) });
   }));
   r.get('/compare-resend', compareRoute('compare-resend.read', async (req, res) => {
     const sessionId = String((req.query as Record<string, string> | undefined)?.session ?? '');
