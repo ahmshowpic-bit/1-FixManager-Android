@@ -225,7 +225,7 @@ export class SupplierPurchaseRepository extends ABaseRepository {
       SELECT p.*, p.deleted_at AS cancelled_at, p.total_cost - p.paid_amount - p.returned_qty * p.unit_cost AS remaining,
              p.quantity - p.returned_qty AS returnable_qty, it.brand AS item_brand, it.kind AS kind
       FROM supplier_purchases p LEFT JOIN items it ON it.id = p.item_id
-      WHERE p.supplier_id = ? ORDER BY p.purchased_at DESC, p.id DESC`, supplierId)));
+      WHERE p.supplier_id = ? ORDER BY substr(p.purchased_at, 1, 10) DESC, p.created_at DESC, p.id DESC`, supplierId)));
   }
   /** Rule 3: oldest unpaid first. */
   async listOpenOldestFirst(supplierId: number): Promise<SupplierPurchase[]> {
@@ -250,7 +250,7 @@ export class SupplierPaymentRepository extends ABaseRepository {
     (await this.db.run('INSERT INTO supplier_payment_allocations (payment_id, purchase_id, amount) VALUES (?, ?, ?)', paymentId, purchaseId, amount));
   }
   async listBySupplier(supplierId: number): Promise<SupplierPayment[]> {
-    return mapRows<SupplierPayment>((await this.db.all('SELECT * FROM supplier_payments WHERE supplier_id = ? ORDER BY paid_at DESC, id DESC', supplierId)));
+    return mapRows<SupplierPayment>((await this.db.all('SELECT * FROM supplier_payments WHERE supplier_id = ? ORDER BY substr(paid_at, 1, 10) DESC, created_at DESC, id DESC', supplierId)));
   }
   async listAllocations(paymentId: number): Promise<SupplierPaymentAllocation[]> {
     return mapRows<SupplierPaymentAllocation>((await this.db.all('SELECT * FROM supplier_payment_allocations WHERE payment_id = ?', paymentId)));
@@ -275,7 +275,7 @@ export class SupplierReturnRepository extends ABaseRepository {
     return r ? mapRow<SupplierReturn>(r) : undefined;
   }
   async listBySupplier(supplierId: number): Promise<SupplierReturn[]> {
-    return mapRows<SupplierReturn>((await this.db.all('SELECT * FROM supplier_returns WHERE supplier_id = ? AND deleted_at IS NULL ORDER BY returned_at DESC, id DESC', supplierId)));
+    return mapRows<SupplierReturn>((await this.db.all('SELECT * FROM supplier_returns WHERE supplier_id = ? AND deleted_at IS NULL ORDER BY substr(returned_at, 1, 10) DESC, created_at DESC, id DESC', supplierId)));
   }
   async listByPurchase(purchaseId: number): Promise<SupplierReturn[]> {
     return mapRows<SupplierReturn>((await this.db.all('SELECT * FROM supplier_returns WHERE purchase_id = ? AND deleted_at IS NULL ORDER BY id', purchaseId)));
