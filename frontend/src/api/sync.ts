@@ -126,7 +126,6 @@ export const syncApi = {
   headlineMismatches: async () => (await request<SyncHeadlineMismatch[]>({ method: 'GET', url: '/sync/headline-mismatches', timeout: 30_000 })).data,
   compareResendCreate: async () => (await request<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/session', data: {} })).data,
   /** the shop's current session: joins the one the computer opened, no id to copy */
-  compareResendOpen: async () => (await request<SyncCompareSession>({ method: 'POST', url: '/sync/compare-resend/open', data: {} })).data,
   compareResendRead: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'GET', url: '/sync/compare-resend', params: { session: sessionId } })).data,
   compareResendPublish: async (sessionId: string) => (await request<SyncCompareSession>({ method: 'POST', url: `/sync/compare-resend/${encodeURIComponent(sessionId)}/publish`, data: {} })).data,
   compareResendRows: async (rows: SyncCompareSelection[]) => (await request<{ reJournaled: number }>({ method: 'POST', url: '/sync/compare-resend/resend', data: { rows } })).data,
