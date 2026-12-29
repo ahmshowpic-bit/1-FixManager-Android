@@ -29,6 +29,7 @@ import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from 
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
 import { startReconcileTimer, type ReconcileTimer } from '../lib/reconcileTimer';
+import { requestBatteryExemption, syncBackgroundPersistent } from '../lib/syncBackground';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
@@ -101,6 +102,13 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   // Hidden = zero Firebase calls/arrivals. Unknown (proofs) counts as hidden
   // until the app explicitly reports itself in front via /watch on:true.
   let appVisible = typeof document !== 'undefined' && document.visibilityState !== 'hidden';
+  /**
+   * «شغالة في الخلفية»: Android freezes the app's network once the screen is off, so the exchange and the pass both stopped
+   * and the computer reported the phone offline. A dataSync foreground service keeps the process alive; while it is up,
+   * hidden is not a reason to stop syncing.
+   */
+  let backgroundSyncOn = false;
+  const syncActive = (): boolean => appVisible || backgroundSyncOn;
   // Instant publish: a local save nudges the exchange within ~200ms (burst-coalesced),
   // and a listener-applied change nudges it too so the ack leaves at once.
   const instant = createInstantSync({ run: async () => {
@@ -118,8 +126,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       appVisible = document.visibilityState !== 'hidden';
       // The pass is woken by the front of the app, not by the exchange tick: a phone that opens and sits on the home
       // screen must still publish its digest and heal. Hidden, it makes no calls at all, like the feed.
-      if (!appVisible) { stopWatch(); stopReconcileTimer(); } // hidden: no calls, nothing arrives
-      else ensureReconcileTimer();
+      if (!appVisible && !backgroundSyncOn) { stopWatch(); stopReconcileTimer(); } // hidden and no service: no calls
+      else { ensureReconcileTimer(); void startWatch().catch(() => undefined); }
     });
   }
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
@@ -136,9 +144,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const startWatchOnce = async (): Promise<boolean> => {
     const generation = watchGeneration;
     if (!(await syncEntitled().catch(() => false))) { stopWatch(); return false; }
-    if (watch?.running() && appVisible && listenerRecovery(null, listener?.health().state) === 'none') return true;
+    if (watch?.running() && syncActive() && listenerRecovery(null, listener?.health().state) === 'none') return true;
     if (listenerRecovery(null, listener?.health().state, { visible: appVisible }).startsWith('cleanup')) { const dead = listener!; listener = null; watch?.stop(); watch = null; setSyncListenerLive(false); await dead.stop().catch(() => undefined); }
-    if (!appVisible) { stopWatch(); return false; }
+    if (!syncActive()) { stopWatch(); return false; }
     const cfg = loadFirestoreConfig();
     if (!cfg) { watchWhy = 'no-config'; return false; }   // no config: nothing to watch
     if (isExplicitlyDisconnected()) { stopWatch(); watchWhy = 'no-session'; return false; } // explicit disconnect only; expired Google session must not strand authorised transfer
@@ -153,7 +161,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     // Not started because this phone is not paired yet — a fact about the pairing, never about the Google session.
     // It used to report 'no-session' here, and the card reads that word as «الحساب غير مرتبط»: a phone that had just
     // linked its account was told to link it again and never saw the pairing-code entry (lib/syncLinkState).
-    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) { stopWatch(); watchWhy = 'unpaired'; return false; }
+    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: syncActive() })) { stopWatch(); watchWhy = 'unpaired'; return false; }
     // The feed is the SAME exchange tick the launch runs, on a five-second timer while the app is in front: pairing
     // approval, the bootstrap download and ordinary changes all arrive through this one path, and the tick never
     // runs twice at once, so a slow one delays the next rather than piling up.
@@ -184,9 +192,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
         const localNow = await localBootstrap(db).catch(() => null);
         const listenerLiveNow = listener?.health().state === 'live';
-        const pairedNow = !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: appVisible });
+        const pairedNow = !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: syncActive() });
         const now = Date.now();
-        if (appVisible && await syncEntitled().catch(() => false) && boot?.state === 'verified' && pairedNow && !listenerLiveNow
+        if (syncActive() && await syncEntitled().catch(() => false) && boot?.state === 'verified' && pairedNow && !listenerLiveNow
             && now - lastPresenceAt >= 60_000) {
           lastPresenceAt = now;
           await refreshPeerPresenceOverQueue(db, mine, localNow?.peer_instance ?? null, now).catch(() => undefined);
@@ -199,7 +207,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
           pending: await pendingCount(db).catch(() => 1), waiting: await waitingCount(db).catch(() => 0), peerPending, peerHasWork: peerPending > 0,
           conflicts: await openConflictCount(db).catch(() => 0),
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
-          pairingOrTransfer: boot?.state !== 'verified', visible: appVisible, paired: pairedNow, bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
+          pairingOrTransfer: boot?.state !== 'verified', visible: syncActive(), paired: pairedNow, bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
         })) return 0;
         if (!listenerLiveNow) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
         const r = await exchangeOverQueue(db, mine, headlineSource);
@@ -222,9 +230,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
    */
   let reconcileTimer: ReconcileTimer | null = null;
   const reconcilePass = async (): Promise<void> => {
-    if (!appVisible) return;
-    if (!(await syncEntitled().catch(() => false))) return;
-    if (isExplicitlyDisconnected()) return;
+    if (!syncActive()) return;
+    if (!(await syncEntitled().catch(() => false))) { if (backgroundSyncOn) { backgroundSyncOn = false; void syncBackgroundPersistent(false).catch(() => undefined); } return; }
+    if (isExplicitlyDisconnected()) { if (backgroundSyncOn) { backgroundSyncOn = false; void syncBackgroundPersistent(false).catch(() => undefined); } return; }
     const cfg = loadFirestoreConfig();
     if (!cfg) return;
     const boot = await bootstrapStatus(db, 'android').catch(() => null);
@@ -233,17 +241,22 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) return;
     const shopId = (await linkedShopId(db).catch(() => null)) ?? local.shop_id ?? null;
     if (!shopId) return;
+    if (!backgroundSyncOn) {
+      backgroundSyncOn = true;
+      await syncBackgroundPersistent(true).catch(() => undefined);
+      void requestBatteryExemption().catch(() => undefined);
+    }
     await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation));
   };
   /** The pass's own five-minute gate, read before waking it: a pass that already ran is left alone, so the timer never
    *  re-enters it and the record keeps the reason of the last real attempt instead of saying «throttled» every minute. */
   const reconcileDue = async (): Promise<boolean> => {
-    if (!appVisible) return false;
+    if (!syncActive()) return false;
     const last = await lastPassAt(db).catch(() => 0);
     return !last || Date.now() - last >= PASS_INTERVAL_MS;
   };
   const ensureReconcileTimer = (): void => {
-    if (!appVisible) return;
+    if (!syncActive()) return;
     reconcileTimer ??= startReconcileTimer({ pass: reconcilePass, due: reconcileDue });
   };
   const stopReconcileTimer = (): void => { reconcileTimer?.stop(); reconcileTimer = null; };

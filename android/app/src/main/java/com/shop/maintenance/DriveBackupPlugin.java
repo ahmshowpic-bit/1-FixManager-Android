@@ -365,8 +365,27 @@ public class DriveBackupPlugin extends Plugin {
   JSObject r=new JSObject();
   try{android.content.Intent i=new android.content.Intent(getContext(),SyncKeepAliveService.class);
    i.putExtra("progress",call.getInt("progress",-1));i.putExtra("text",call.getString("text",""));i.putExtra("title",call.getString("title",""));
+   i.putExtra("persistent",Boolean.TRUE.equals(call.getBoolean("persistent",false)));
    androidx.core.content.ContextCompat.startForegroundService(getContext(),i);r.put("started",true);}
   catch(Exception e){r.put("started",false);}
+  call.resolve(r);
+ }
+ /**
+  * One system dialog, once, so Android stops freezing the background sync while the screen is off. Nothing hostile: if the
+  * owner says no, sync still runs whenever the app is open, and the question is never asked again on its own.
+  */
+ @PluginMethod public void requestBatteryExemption(PluginCall call){
+  JSObject r=new JSObject();r.put("asked",false);
+  try{
+   if(android.os.Build.VERSION.SDK_INT<23){call.resolve(r);return;}
+   android.os.PowerManager pm=(android.os.PowerManager)getContext().getSystemService(android.content.Context.POWER_SERVICE);
+   if(pm!=null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName())){r.put("asked",true);r.put("already",true);call.resolve(r);return;}
+   android.content.Intent i=new android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+   i.setData(android.net.Uri.parse("package:"+getContext().getPackageName()));
+   i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+   getContext().startActivity(i);
+   r.put("asked",true);
+  }catch(Exception ignored){}
   call.resolve(r);
  }
  @PluginMethod public void syncReleaseKeepAlive(PluginCall call){

@@ -25,14 +25,26 @@ public class SyncKeepAliveService extends Service {
   * instead of leaving «جارٍ المزامنة» in the shade for hours. He reported exactly that on 20/12.
   */
  public static final long STALE_MS = 20000L;
+ /**
+  * «شغالة في الخلفية»: a persistent banner for the background sync, not a progress banner for one transfer. In this mode
+  * there is no watchdog and no progress: the exchange and the pass keep running while the screen is off, and the service
+  * is stopped only when sync is turned off or the device is unlinked. Android requires the visible notification for a
+  * dataSync foreground service, so the text is written for a shop owner, not for a log.
+  */
+ public static final String DEFAULT_TITLE = "المزامنة مع الكمبيوتر شغالة";
+ public static final String DEFAULT_TEXT = "بيانات المحل بتتطابق مع الكمبيوتر وانت مش فاتح البرنامج.";
+ private boolean persistent = false;
  private long lastUpdateAt = 0L;
  private final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable stale = new Runnable(){ @Override public void run(){
+  if(persistent) return;   // the background sync is meant to stay; nothing to expire
   if(lastUpdateAt>0 && System.currentTimeMillis()-lastUpdateAt>=STALE_MS){ try{stopForeground(Service.STOP_FOREGROUND_REMOVE);}catch(Exception ignored){} stopSelf(); }
   else watchdog.postDelayed(this, STALE_MS);
  }};
  @Override public int onStartCommand(Intent intent,int flags,int startId){
   lastUpdateAt = System.currentTimeMillis();
+  if(intent != null && intent.getBooleanExtra("persistent", false)) persistent = true;
+  if(intent != null && intent.getBooleanExtra("persistent", false) == false && intent.hasExtra("persistent")) persistent = false;
   watchdog.removeCallbacks(stale); watchdog.postDelayed(stale, STALE_MS);
   try{
    if(Build.VERSION.SDK_INT>=26){NotificationManager m=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);if(m.getNotificationChannel(CH)==null)m.createNotificationChannel(new NotificationChannel(CH,"المزامنة مع الكمبيوتر",NotificationManager.IMPORTANCE_LOW));}
@@ -41,14 +53,15 @@ public class SyncKeepAliveService extends Service {
    String title = intent != null ? intent.getStringExtra("title") : null;
    NotificationCompat.Builder b = new NotificationCompat.Builder(this,CH)
      .setSmallIcon(R.drawable.ic_notification)
-     .setContentTitle(title != null && !title.isEmpty() ? title : "المزامنة مع الكمبيوتر")
-     .setContentText(text != null && !text.isEmpty() ? text : "تحديث الحالة…")
+     .setContentTitle(title != null && !title.isEmpty() ? title : (persistent ? DEFAULT_TITLE : "المزامنة مع الكمبيوتر"))
+     .setContentText(text != null && !text.isEmpty() ? text : (persistent ? DEFAULT_TEXT : "تحديث الحالة…"))
      .setOngoing(true).setOnlyAlertOnce(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE);
    if(pct >= 0) b.setProgress(100, Math.min(100, pct), false);
    Notification n = b.build();
    if(Build.VERSION.SDK_INT>=29)startForeground(SID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);else startForeground(SID,n);
   }catch(Exception e){stopSelf();}
-  return START_NOT_STICKY;
+  // A persistent banner is the app's own promise that the shop keeps syncing: let Android restart it if it is killed.
+  return persistent ? START_STICKY : START_NOT_STICKY;
  }
  @Override public void onDestroy(){watchdog.removeCallbacksAndMessages(null);try{stopForeground(Service.STOP_FOREGROUND_REMOVE);}catch(Exception ignored){}super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
