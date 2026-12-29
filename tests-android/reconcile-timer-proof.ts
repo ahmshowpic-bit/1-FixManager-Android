@@ -12,7 +12,10 @@
 import http from 'node:http';
 import { makeWorld, claim, count, checker, pairAndBootstrap, type Device } from './protocol-harness';
 import { firestoreExchange } from '../backend/src/core/sync/firestore';
-import { localBootstrap } from '../backend/src/core/sync/protocol';
+import { bootstrapStatus, linkedShopId, localBootstrap } from '../backend/src/core/sync/protocol';
+import { loadFirestoreConfig } from '../backend/src/core/sync/firestoreConfig';
+import { withDeviceClient } from '../backend/src/core/sync/deviceAuth';
+import { autoReconcile } from '../backend/src/core/sync/autoReconcile';
 import { PASS_INTERVAL_MS } from '../backend/src/core/sync/autoReconcile';
 import { pendingCount } from '../backend/src/core/database/changeLog';
 import { forgetDeviceToken } from '../backend/src/core/sync/deviceAuth';
@@ -113,6 +116,21 @@ forgetDeviceToken();
 };
 const router = new MiniRouter();
 router.use('/sync', createSyncRouter(phone.db, 'android') as never);
+
+// Diagnostics: if the timer's pass never lands, say exactly which precondition refused and what the pass threw.
+{
+  const boot = await bootstrapStatus(phone.db, 'android').catch((e) => { console.error('FAIL bootstrapStatus — ' + String(e)); return null; });
+  const local = await localBootstrap(phone.db).catch(() => null);
+  const cfg = loadFirestoreConfig();
+  const shopId = (await linkedShopId(phone.db).catch(() => null)) ?? local?.shop_id ?? null;
+  console.log(`DIAG boot=${boot?.state} gen=${local?.generation} shop=${shopId ? 'yes' : 'no'} cfg=${cfg ? 'yes' : 'no'} visible=${(globalThis as unknown as { document?: { visibilityState?: string } }).document?.visibilityState}`);
+  if (cfg && shopId && local) {
+    try {
+      const r = await withDeviceClient(phone.db, cfg, shopId, (client) => autoReconcile(phone.db, client, 'android', local.generation));
+      console.log('DIAG direct pass returned ' + JSON.stringify(r));
+    } catch (e) { console.error('FAIL a direct pass threw — ' + String((e as Error)?.message ?? e)); }
+  }
+}
 
 const until = async (fn: () => Promise<boolean>, ms = 20_000): Promise<boolean> => {
   const end = Date.now() + ms;
