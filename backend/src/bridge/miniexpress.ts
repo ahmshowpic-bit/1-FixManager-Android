@@ -102,7 +102,10 @@ export async function dispatch(
     const eq = pair.indexOf('=');
     const k = decodeURIComponent(eq < 0 ? pair : pair.slice(0, eq));
     const v = eq < 0 ? '' : decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '));
-    query[k] = v;
+    // A repeated `kinds[]=…` pair (how axios sends an array) keeps every value, comma-joined, so the
+    // schema's fold sees them all instead of only the last one.
+    if (k in query) { if (k.endsWith('[]')) query[k] = `${query[k]},${v}`; }
+    else query[k] = v;
   }
 
   const outHeaders: Record<string, string> = {};

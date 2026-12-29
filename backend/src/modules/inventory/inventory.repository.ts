@@ -207,7 +207,8 @@ export class ItemRepository extends ABaseRepository {
                     WHEN i.name_norm LIKE '%' || @whole || '%' THEN 2
                     ELSE 3 END,
                i.usage_count DESC, i.name_norm
-      LIMIT @limit`, { categoryId: p.categoryId ?? null, inStockOnly: p.inStockOnly ? 1 : 0, whole, limit: Math.min(p.limit ?? 20, 100) },
+      LIMIT @limit`, { categoryId: p.categoryId ?? null, inStockOnly: p.inStockOnly ? 1 : 0, whole,
+        kinds: p.kinds?.length ? JSON.stringify(p.kinds) : null, limit: Math.min(p.limit ?? 20, 100) },
       ...params,));
     const found = mapRows<ItemSearchResult>(rows, ['hasFrame']);
     const models = await this.modelsByItem(found.map((i) => i.id));

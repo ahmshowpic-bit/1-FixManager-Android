@@ -70,6 +70,11 @@ const api = (app: MiniRouter, method: string, p: string, body?: unknown) => disp
     const [a, b] = await Promise.all([api(on.app, 'GET', q), api(off.app, 'GET', q)]);
     check(`fts parity ${q}`, a.status === 200 && shape(a) === shape(b), `on=${shape(a)} off=${shape(b)}`);
   }
+  // The تجهيز parts picker asks for kinds: ['part','consumable'], which axios sends as kinds[]=part&kinds[]=consumable.
+  // That bracketed key used to be rejected as unknown (422 → «تعذّر تحميل القطع» in the delivery dialog). Both forms must answer.
+  const bracket = await api(on.app, 'GET', '/api/inventory/items/search?q=&kinds%5B%5D=part&kinds%5B%5D=consumable&limit=30');
+  const comma = await api(on.app, 'GET', '/api/inventory/items/search?q=&kinds=part,consumable&limit=30');
+  check('repairs picker accepts the axios kinds[] form', bracket.status === 200 && shape(bracket) === shape(comma), `bracket=${shape(bracket)} comma=${shape(comma)}`);
 }
 
 // ---------- 2) Atomicity: a repair create that fails AFTER the customer insert must not leave orphans ----------
