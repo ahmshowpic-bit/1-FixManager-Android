@@ -411,5 +411,13 @@ export async function unresolvedFromStore(db: ADb): Promise<UnresolvedRow[]> {
   return [...counts.entries()].map(([tbl, count]) => ({ tbl, count }));
 }
 
+/**
+ * When the pass was last attempted — a pass that stopped at a gate counts as an attempt. The timer that wakes the pass
+ * reads this so it never re-enters a pass the interval has not reached yet; the pass keeps the gate either way.
+ */
+export async function lastPassAt(db: ADb): Promise<number> {
+  return Number((await setting(db, `${STATUS_KEY}_at`)) ?? 0);
+}
+
 /** Forget a row's attempts: called when the peer digest changes, so a repaired shop is retried from scratch. */
 export async function clearThrottle(db: ADb): Promise<void> { await putSetting(db, THROTTLE_KEY, '{}'); }

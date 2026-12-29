@@ -42,6 +42,8 @@ const proofs = [
   'ledger-proof',
   'ledger-dedupe-proof',
   'owing-reconcile-proof',
+  // The pass on its own timer: the wiring that made a phone sitting on the home screen publish no digest at all.
+  'reconcile-timer-proof',
   'uid-identity-proof',
   'duplicate-identity-proof',
   'two-instance-proof',

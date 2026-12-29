@@ -20,7 +20,7 @@ import { listenQueue, type QueueListener } from '../../../backend/src/core/sync/
 import { quotaSupervisorState } from '../../../backend/src/core/sync/firestore';
 import { compareRulesRefusal, type HeadlineFigures } from '../../../backend/src/core/sync/firestoreClient';
 import { storedFigureMismatches } from '../../../backend/src/core/sync/presence';
-import { bootstrapStatus, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
+import { bootstrapStatus, linkedShopId, localBootstrap, replacePhoneDataWithPcSnapshot } from '../../../backend/src/core/sync/protocol';
 import { recordBackupClaim, recordBackupDone } from '../../../backend/src/core/sync/presence';
 import { markReviewSeen, openReview, resolveReviewChoice, reviewCount } from '../../../backend/src/core/sync/merge';
 import { sessionActionNeeded, syncTruth } from '../../../backend/src/core/sync/sessionState';
@@ -28,10 +28,11 @@ import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, sync
 import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
+import { startReconcileTimer, type ReconcileTimer } from '../lib/reconcileTimer';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
-import { autoReconcile, unresolvedFromStore } from '../../../backend/src/core/sync/autoReconcile';
+import { autoReconcile, lastPassAt, unresolvedFromStore, PASS_INTERVAL_MS } from '../../../backend/src/core/sync/autoReconcile';
 import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -115,7 +116,10 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       appVisible = document.visibilityState !== 'hidden';
-      if (!appVisible) stopWatch(); // hidden: no calls, nothing arrives
+      // The pass is woken by the front of the app, not by the exchange tick: a phone that opens and sits on the home
+      // screen must still publish its digest and heal. Hidden, it makes no calls at all, like the feed.
+      if (!appVisible) { stopWatch(); stopReconcileTimer(); } // hidden: no calls, nothing arrives
+      else ensureReconcileTimer();
     });
   }
   /** Why there is no feed, in a word the card can turn into his language. Null when there is one. */
@@ -178,18 +182,6 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
         // Event-driven idle: listener live + verified + empty queue touches
         // Firebase zero times; changes publish/apply by nudge/listener push.
         const boot = await bootstrapStatus(db, 'android').catch(() => null);
-    // «المصالحة التلقائية»: the card polls this route, so the pass runs while the app is open. It gates itself to one pass
-    // every five minutes, and does nothing unless the peer is online with a fresh digest and both queues are empty.
-    if (appVisible && boot?.state === 'verified') {
-      void (async () => {
-        try {
-          const cfg = loadFirestoreConfig();
-          const local = await localBootstrap(db).catch(() => null);
-          const shopId = await linkedShopId(db).catch(() => null) ?? local?.shop_id ?? null;
-          if (cfg && local && shopId) await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation));
-        } catch { /* a pass that cannot run changes nothing; the next poll tries again */ }
-      })();
-    }
         const localNow = await localBootstrap(db).catch(() => null);
         const listenerLiveNow = listener?.health().state === 'live';
         const pairedNow = !!localNow && feedMayStart({ state: localNow.state, generation: localNow.generation, deviceUid: localNow.device_uid, peerInstance: localNow.peer_instance, visible: appVisible });
@@ -221,6 +213,40 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     return true;
   };
   const stopWatch = (): void => { watchGeneration += 1; watch?.stop(); watch = null; void listener?.stop(); listener = null; setSyncListenerLive(false); };
+  /**
+   * «المصالحة التلقائية» on its own timer (lib/reconcileTimer). It used to be called from inside the exchange tick's drain,
+   * and the tick only starts from the watch, which only starts from the sync card's routes or a save publishing through the
+   * instant path. A phone that opened the app and sat on the home screen therefore never ran the pass, never published its
+   * digest, and the computer reported it offline for ever. The timer starts when the app comes to the front and the device
+   * is verified, and the pass keeps its own five-minute gate — this only decides when to ask, never what the pass does.
+   */
+  let reconcileTimer: ReconcileTimer | null = null;
+  const reconcilePass = async (): Promise<void> => {
+    if (!appVisible) return;
+    if (!(await syncEntitled().catch(() => false))) return;
+    if (isExplicitlyDisconnected()) return;
+    const cfg = loadFirestoreConfig();
+    if (!cfg) return;
+    const boot = await bootstrapStatus(db, 'android').catch(() => null);
+    if (boot?.state !== 'verified') return;
+    const local = await localBootstrap(db).catch(() => null);
+    if (!local || !feedMayStart({ state: local.state, generation: local.generation, deviceUid: local.device_uid, peerInstance: local.peer_instance, visible: appVisible })) return;
+    const shopId = (await linkedShopId(db).catch(() => null)) ?? local.shop_id ?? null;
+    if (!shopId) return;
+    await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation));
+  };
+  /** The pass's own five-minute gate, read before waking it: a pass that already ran is left alone, so the timer never
+   *  re-enters it and the record keeps the reason of the last real attempt instead of saying «throttled» every minute. */
+  const reconcileDue = async (): Promise<boolean> => {
+    if (!appVisible) return false;
+    const last = await lastPassAt(db).catch(() => 0);
+    return !last || Date.now() - last >= PASS_INTERVAL_MS;
+  };
+  const ensureReconcileTimer = (): void => {
+    if (!appVisible) return;
+    reconcileTimer ??= startReconcileTimer({ pass: reconcilePass, due: reconcileDue });
+  };
+  const stopReconcileTimer = (): void => { reconcileTimer?.stop(); reconcileTimer = null; };
   // In-app supervisor: runs from launch on every page/background, heals a dead
   // watch/session/stuck queue by itself; customer sees only action/problem.
   let pendingSince = 0; let lastPending = 0;
@@ -288,6 +314,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     },
   });
   void supervisor.tick().catch(() => undefined);
+  // The app is already in front at this point (the shell reports visibility, and the router is built at boot): the pass
+  // timer starts here, before and independently of any watch, any card poll or any save.
+  ensureReconcileTimer();
   let lastWatchError: string | null = null;
   /**
    * Why the feed is not running, worked out from the state itself and not only from a failed attempt: the card asks for it
@@ -543,8 +572,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
     const b = bodyOf(req);
     // Hidden: feed stops — no Firebase calls and nothing arrives; shown again
     // catches up from the cursor in one exchange.
-    if (b.on === false) { appVisible = false; stopWatch(); res.json({ success: true, data: { watching: false } }); return; }
+    if (b.on === false) { appVisible = false; stopWatch(); stopReconcileTimer(); res.json({ success: true, data: { watching: false } }); return; }
     appVisible = true;
+    ensureReconcileTimer();   // the pass does not wait for the feed: it is woken by the app being in front
     const started = await startWatch();
     if (started) void exchangeOverQueue(db, mine, headlineSource).catch(() => undefined);   // catch up in background, never block the UI
     res.json({ success: true, data: { watching: started } });
