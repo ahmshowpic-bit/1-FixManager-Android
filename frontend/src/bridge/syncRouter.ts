@@ -200,7 +200,9 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
           await refreshPeerPresenceOverQueue(db, mine, localNow?.peer_instance ?? null, now).catch(() => undefined);
         }
         const peerPending = Number((await db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'sync_peer_pending'").catch(() => null))?.value ?? 0);
-        const catchupDue = listenerLiveNow || Date.now() - Number((await db.get<{ value: string }>(
+        // One journal read a minute, whatever the listener claims: a live listener that delivers nothing must not be
+        // able to freeze the pull (see shouldTouchFirebase).
+        const catchupDue = Date.now() - Number((await db.get<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'sync_listener_dead_catchup_at'").catch(() => null))?.value ?? 0) > 60_000;
         if (!shouldTouchFirebase({
           verified: boot?.state === 'verified', listenerLive: listenerLiveNow,
@@ -209,7 +211,7 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
           duplicates: 0, reconcileNeeded: !!boot?.reconciling, backupDue: false,
           pairingOrTransfer: boot?.state !== 'verified', visible: syncActive(), paired: pairedNow, bootstrapState: boot?.state, peerKnown: true, listenerDeadCatchupDue: catchupDue,
         })) return 0;
-        if (!listenerLiveNow) await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
+        await db.run(`INSERT INTO settings (key, value) VALUES ('sync_listener_dead_catchup_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, String(Date.now())).catch(() => undefined);
         const r = await exchangeOverQueue(db, mine, headlineSource);
         // A contained exchange failure still backs the REST feed off; the
         // raw detail stays in the diagnostic file, never on the card.
