@@ -86,6 +86,9 @@ let initPromise: Promise<{ app: MiniRouter; container: Container }> | null = nul
 /** Called once by the Android shell entry before the UI loads. */
 export function configureBridge(p: BridgePlatform): void {
   platform = p;
+  // The first thing the web side says. It reaches the native startup trace, so a phone that never opens still proves
+  // whether the JavaScript ever started at all — the difference between a WebView problem and a database problem.
+  console.info('[bridge] the web app is running');
 }
 
 async function init(): Promise<{ app: MiniRouter; container: Container }> {

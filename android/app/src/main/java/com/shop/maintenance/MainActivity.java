@@ -14,11 +14,16 @@ public class MainActivity extends BridgeActivity {
   super.attachBaseContext(base.createConfigurationContext(c));
  }
  @Override public void onCreate(Bundle state){
+  // The trace starts here, before anything that can block: it is the only record that survives the app never opening.
+  StartupTrace.start(this);
+  StartupTrace.write("activity created");
   registerPlugin(PhoneFeaturesPlugin.class);registerPlugin(ShortagesPdfPlugin.class);registerPlugin(DocumentFilesPlugin.class);registerPlugin(SecretStorePlugin.class);registerPlugin(DriveBackupPlugin.class);registerPlugin(AppUpdatePlugin.class);registerPlugin(DatabaseRecoveryPlugin.class);
   DriveBackupPlugin.launcher=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),DriveBackupPlugin::onConsentResult);
   // the identity half: Sign in with Google, whose id_token is what the queue signs in with
   DriveBackupPlugin.googleLauncher=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),DriveBackupPlugin::onGoogleSignInResult);
   super.onCreate(state);
+  StartupTrace.write("bridge activity created");
+  try { StartupTrace.attach(getBridge() == null ? null : getBridge().getWebView()); } catch (Throwable t) { StartupTrace.write("could not attach to the webview: " + t); }
   // Light first frame: the WebView is still empty right now and would otherwise paint black until the page's
   // first frame arrives. This is the «black flash» seen when opening the app.
   com.getcapacitor.Bridge bridge=getBridge();
