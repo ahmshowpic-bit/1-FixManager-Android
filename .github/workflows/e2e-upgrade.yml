@@ -55,11 +55,12 @@ jobs:
           keytool -list -v -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/keystore.txt"
           alias=$(sed -n 's/^Alias name: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)
           # build.gradle reads the signing material from the environment, the same four variables the release gate sets.
-          {
-            echo "ANDROID_KEYSTORE_PATH=$keystore"
-            echo "ANDROID_KEYSTORE_ALIAS=$alias"
-            echo "ANDROID_KEYSTORE_TYPE=$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)"
-          } >> "$GITHUB_ENV"
+          # Exported here, in this step: writing them to $GITHUB_ENV only reaches the NEXT step, and the first run of this
+          # job died in packageRelease with «SigningConfig "release" is missing required property "storeFile"».
+          export ANDROID_KEYSTORE_PATH="$keystore"
+          export ANDROID_KEYSTORE_ALIAS="$alias"
+          export ANDROID_KEYSTORE_TYPE="$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)"
+          export ANDROID_KEYSTORE_PASSWORD
           cd android
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease
