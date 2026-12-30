@@ -118,6 +118,13 @@ export function initAndroidBridge(): void {
     },
   };
   platform.safetyCopies = { list: listSafetyCopies, restore: restoreSafetyCopy };
+  // The blocked screen is rendered by code the frontend's typecheck owns, and this module is deliberately outside it (it
+  // pulls the native database stack). So the door is handed over on the window instead of through an import: the screen
+  // can offer it without dragging the whole bridge into the UI's program.
+  (window as unknown as { shopSafetyDoor?: unknown }).shopSafetyDoor = {
+    list: listSafetyCopies,
+    restore: restoreSafetyCopy,
+  };
   configureBridge(platform);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void handleApi('GET','/settings',undefined,{}).catch(()=>{});});
 }

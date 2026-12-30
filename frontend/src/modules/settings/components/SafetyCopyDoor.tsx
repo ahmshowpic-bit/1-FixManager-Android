@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { listSafetyCopies, restoreSafetyCopy, type SafetyCopyInfo } from '@/bridge/platform';
+
+interface SafetyCopyInfo { name: string; size: number; createdAt: string }
+/** Handed over by the bridge on the window; absent in a browser build, which never shows this screen. */
+interface SafetyDoor { list(): Promise<SafetyCopyInfo[]>; restore(name: string): Promise<{ bytes: number }> }
+const door = (): SafetyDoor | null => (window as unknown as { shopSafetyDoor?: SafetyDoor }).shopSafetyDoor ?? null;
 
 /**
  * The door out of a startup that cannot read the database.
@@ -27,7 +31,9 @@ export function SafetyCopyDoor(): React.ReactElement {
   useEffect(() => {
     if (!open || copies !== null) return;
     let alive = true;
-    void listSafetyCopies()
+    const d = door();
+    if (!d) { setCopies([]); return; }
+    void d.list()
       .then((r) => { if (alive) setCopies(r); })
       .catch(() => { if (alive) setCopies([]); });
     return () => { alive = false; };
@@ -42,10 +48,11 @@ export function SafetyCopyDoor(): React.ReactElement {
   const mb = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} م.ب`;
 
   const doRestore = async (): Promise<void> => {
-    if (!chosen) return;
+    const d = door();
+    if (!chosen || !d) return;
     setBusy(true); setError(null);
     try {
-      await restoreSafetyCopy(chosen.name);
+      await d.restore(chosen.name);
       // the connection has been swapped and reopened: a reload is what makes the app read the restored database
       window.location.reload();
     } catch (e) {
