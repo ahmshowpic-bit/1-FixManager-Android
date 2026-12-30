@@ -79,8 +79,9 @@ assert.ok(!cloud.docs.has(repairInboxPath('pc')), 'the request is cleared once i
 // The phone applies it through the merge.
 const applied = await applyAnswer(adb(phone), client, 'android', at);
 assert.equal(applied.applied, 1, 'the phone applied one row');
+const rejectedRow = (phone.prepare("SELECT detail, remote_row FROM sync_conflict WHERE reason = 'rejected' LIMIT 1").get() as { detail: string; remote_row: string } | undefined);
 assert.deepEqual(applied.merge, { capital_transactions: { inserted: 1, updated: 0, unchanged: 0, conflicts: 0, deferred: 0, rejected: 0, skipped: 0 } },
-  `the merge must have INSERTED the row — what it actually did: ${JSON.stringify(applied.merge)}`);
+  `the merge must have INSERTED the row — what it actually did: ${JSON.stringify(applied.merge)} | the row it was given: ${rejectedRow?.remote_row ?? '(none)'}`);
 const landed = phone.prepare("SELECT c.amount, c.kind FROM capital_transactions c JOIN sync_uid s ON s.local_id = c.id AND s.tbl = 'capital_transactions' WHERE s.uid = ?").get(ITEM_UID) as { amount: number; kind: string } | undefined;
 assert.ok(landed, 'the row is on the phone now — this is the assertion that fails before the wiring');
 assert.equal(landed!.amount, 177000, 'with the values the computer held');
