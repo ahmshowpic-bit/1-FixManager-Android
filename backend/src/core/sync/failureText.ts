@@ -10,13 +10,12 @@
 export type FailureKind = 'offline' | 'session' | 'not-authorised' | 'other';
 
 const OFFLINE = /fetch failed|failed to fetch|networkerror|network request failed|network error|enotfound|econnrefused|econnreset|econnaborted|etimedout|err_internet_disconnected|err_network|err_name_not_resolved|offline|unavailable|timed out|timeout/i;
-// A rules 403 is the computer not (or no longer) authorising this installation — the device
-// token refreshes itself and the shop session only names the shop, so demanding a Google
-// re-link for it sent the owner in circles. Only a real auth failure (401 / auth/*) is a session.
+// A Firestore rules 403 is an authorisation/generation fence, not proof the
+// Google grant expired; labelling it expired sent the owner to re-link while
+// linked + reconciling + phone-connected. Only real auth failure is session.
 const NOT_AUTHORISED = /permission-denied|permission_denied|unauthenticated|unauthorized|\b40[13]\b/i;
 const SESSION = /invalid_grant|auth\/(?:user-token-expired|invalid-user-token|user-disabled|user-not-found|requires-recent-login|invalid-credential)/i;
 const ARABIC = /[\u0600-\u06FF]/;
-const TECHNICAL = /fetch|listener|generation|chunk|firestore|firebase|token|stack|undefined|[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+/i;
 
 /** Which kind of failure this is. A dropped connection and a lost session need different sentences. */
 export const failureKind = (e: unknown): FailureKind => {
@@ -40,21 +39,22 @@ export const failureDetail = (e: unknown): string =>
 export const failureText = (e: unknown): string => {
   switch (failureKind(e)) {
     case 'offline':
-      return 'انقطع الاتصال بالإنترنت. عملك محفوظ، وستكتمل المزامنة تلقائيًا عند عودة الاتصال.';
+      return 'انقطع الاتصال بالإنترنت. عملك محفوظ، وستتم المزامنة تلقائيًا عند عودة الاتصال.';
     case 'session':
-      return 'انتهت جلسة الحساب. أعد ربط حساب Google من بطاقة المزامنة.';
+      return 'انتهت جلسة حساب Google. أعد ربط الحساب من بطاقة المزامنة.';
     case 'not-authorised':
-      return 'لم يوافق الكمبيوتر على هذا الهاتف بعد. اترك الكمبيوتر مفتوحًا، وأدخل كود الربط الظاهر على شاشته في بطاقة المزامنة.';
+      return 'لم تكتمل المزامنة بعد. عملك محفوظ، وستُعاد المحاولة تلقائيًا دون إعادة ربط الحساب.';
     default: {
       const raw = String((e as Error)?.message ?? e ?? '').trim();
-      return raw && ARABIC.test(raw) && !TECHNICAL.test(raw) ? raw : 'لم تكتمل المزامنة. عملك محفوظ، وستتم المحاولة تلقائيًا مرة أخرى.';
+      return raw && ARABIC.test(raw) && !/[a-z]+_[a-z_]+|\[|sqlite|constraint/i.test(raw) ? raw : 'تعذّرت إتمام المزامنة. عملك محفوظ، وستُعاد المحاولة تلقائيًا.';
     }
   }
 };
 
 /**
- * How long to wait before the next attempt. A dropped connection is retried soon and then backs off so a long outage does
- * not hammer the network: 5s, 10s, 20s, 40s, then every 60s. A success resets it to the base.
+ * A rules refusal, named. A refused write is silent from the outside — it looks exactly like «nothing happened» — so the
+ * three facts that identify it travel together: the document that was refused, the generation this device wrote under, and
+ * the generation the shop is actually on. The export carries this line; the card never does.
  */
-export const retryDelayMs = (failures: number, baseMs = 5_000, capMs = 60_000): number =>
-  failures <= 0 ? baseMs : Math.min(baseMs * 2 ** Math.min(failures - 1, 5), capMs);
+export const rulesRefusalLine = (path: string, usedGeneration: number, shopGeneration: number | null): string =>
+  `rules-refused ${path} generation=${usedGeneration} shop-generation=${shopGeneration ?? 'unknown'}`;

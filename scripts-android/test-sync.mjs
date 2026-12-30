@@ -12,6 +12,7 @@ const proofs = [
   'revision-order-proof',
   'revision-duplicate-proof',
   'accounting-identity-proof',
+  'rules-refusal-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',
