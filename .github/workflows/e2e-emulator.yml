@@ -52,7 +52,8 @@ jobs:
 
       - name: Build the app (debug, for the emulator)
         run: |
-          npm ci --no-audit --no-fund
+          # Both dependency trees: the frontend has its own package.json and vite lives there.
+          npm run install:all
           # The web bundle must be built from source first: `cap sync` copies it into the Android project. Without this the
           # APK packages whatever assets are committed, which is how the emulator ended up running a bundle nobody had just
           # built — and how the es2019 fix appeared to do nothing.
