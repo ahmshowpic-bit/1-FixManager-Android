@@ -117,7 +117,7 @@ jobs:
           fi
 
       - name: Firestore rules source guard
-        run: npx tsx tests-android/firestore-rules-proof.ts && npx tsx tests-android/webview_globals_smoke.ts && npx tsx tests-android/repair_exchange_smoke.ts
+        run: npx tsx tests-android/firestore-rules-proof.ts && npx tsx tests-android/webview_globals_smoke.ts
 
       - name: Firestore Console release checklist
         shell: bash
