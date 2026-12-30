@@ -8,7 +8,10 @@ on:
   # stable on purpose. So the job also runs when this file itself changes: that is enough to run it from a branch without
   # touching main.
   push:
-    paths: ['.github/workflows/e2e-emulator.yml']
+    paths:
+      - '.github/workflows/e2e-emulator.yml'
+      - 'frontend/**'
+      - 'android/**'
   workflow_dispatch:
     inputs:
       api_level:
