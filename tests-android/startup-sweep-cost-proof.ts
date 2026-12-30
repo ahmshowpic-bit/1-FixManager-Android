@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
 import { sweepUnjournaled } from '../backend/src/core/sync/merge';
-import { journalState } from '../backend/src/core/database/journalRepair';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-cost-'));
 const opened = openDatabase({ path: path.join(dir, 'shop.db'), key: crypto.randomBytes(32) });
@@ -43,7 +42,8 @@ try {
   const swept = await sweepUnjournaled(db);
   const sweepMs = Date.now() - t1;
   console.log(`MIGRATIONS ${migrateMs}ms · SWEEP_UNJOURNALED ${sweepMs}ms over ${rows} rows (scanned ${swept.scanned}, journaled ${swept.journaled})`);
-  console.log(`journal after the sweep: ${journalState(db)}`);
+  const journalRows = (db.prepare('SELECT COUNT(*) n FROM change_log').get() as { n: number }).n;
+  console.log(`journal after the sweep: ${journalRows} rows`);
 
   // the bar: whatever the sweep costs, the app must be able to answer its first read while it runs. The sweep is now
   // started AFTER the router exists, so this number is a diagnostic, not a gate on opening.
