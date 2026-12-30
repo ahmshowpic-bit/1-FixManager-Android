@@ -23,12 +23,17 @@ import { NodeADb } from '../backend/src/core/database/adb-node';
 import { applyMergeBundle } from '../backend/src/core/sync/merge';
 import type { Row } from '../backend/src/core/sync/canonical';
 
+// The migrations live beside this file, not beside whatever directory the runner happens to use: the gate runs
+// the proofs from the repo root, and a proof that cannot find the migrations proves nothing.
+const here = path.dirname(new URL(import.meta.url).pathname);
+const MIGRATIONS = path.join(here, '../backend/src/migrations');
+
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rev-dup-'));
 const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
-const dir = path.join(process.cwd(), 'backend/src/migrations');
+const dir = MIGRATIONS;
 const opened = openDatabase({ path: path.join(tmp, 'shop.db'), key: crypto.randomBytes(32) });
 migrate({ db: opened.db, dir, capabilities: caps });
 const db = new NodeADb(opened.db);
