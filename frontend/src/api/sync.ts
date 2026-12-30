@@ -96,6 +96,9 @@ export interface SyncConflict {
   fields: SyncConflictField[];
   /** the row in his words («PC-0001», «محمد»), worked out where the row is read */
   label: string;
+  /** which device the change came from, when the record carries it: the conflict row has a peer column, and the banner
+   *  names the device only when this is present rather than showing a value nothing produced. */
+  peer?: string | null;
 }
 
 /** The exchange with the computer (phone build only: the router lives in the Android bridge). */

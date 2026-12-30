@@ -1109,14 +1109,13 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               } catch (e) {
                 if (!isRowRejection(e)) throw e;
                 if (tbl === 'stock_movements') {
-                  const itemId = values.item_id === undefined ? null : Number(values.item_id);
-                  const balance = itemId === null ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', itemId))?.quantity ?? null;
-                  // A movement is a delta, and this device's own cached number must never swallow it. The row it is
-                  // missing — the purchase that brought the item in — is on the other device, and the automatic pass
-                  // brings it. So the movement is parked against its item and retried by every later merge.
+                  // A movement is a delta, and this device's own cached number must never swallow it: the balance is
+                  // deliberately NOT read here. The row it is missing — the purchase that brought the item in — is on
+                  // the other device, and the automatic pass brings it. So the movement is parked against its item and
+                  // retried by every later merge. (An earlier draft read the balance and a last-attempt time and used
+                  // neither; both are gone rather than left to look like they decide something.)
                   const parked = await db.get<{ tries: number; at: string | null }>(
                     'SELECT tries, at FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
-                  const lastAt = parked?.at ? Date.parse(parked.at) : 0;
                   // This row is never a report: it is a movement waiting for the row that brought the item in, and the
                   // card counts it while it waits. Whatever an older build said about it not applying is no longer true.
                   await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND remote_id = ?", remoteId);
