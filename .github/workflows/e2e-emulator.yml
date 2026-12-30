@@ -1,0 +1,82 @@
+name: e2e-emulator
+
+# The real app on a real Android emulator. This job exists because a proof that mocks the database proves the code, not the
+# system: the owner asked for tests with the actual apps running, and a green tick that meant less than it looked is worse
+# than an honest gap. Manual only — it never runs on a push, so it can never delay or block a release.
+on:
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: "Android API level for the emulator"
+        required: false
+        default: "34"
+      boot_timeout_minutes:
+        description: "How long to wait for the emulator to boot"
+        required: false
+        default: "20"
+
+permissions: { contents: read }
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || echo "no /dev/kvm — the emulator will fall back to software and may be too slow"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: android/package-lock.json
+
+      - name: Build the app (debug, for the emulator)
+        working-directory: android
+        run: |
+          npm ci --no-audit --no-fund
+          ./gradlew --no-daemon assembleDebug
+          ls -l app/build/outputs/apk/debug/
+
+      - name: Boot the emulator, install the real app, and look at it
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: ${{ inputs.boot_timeout_minutes }}
+          script: |
+            set -x
+            adb wait-for-device
+            adb shell input keyevent 82 || true
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell pm list packages | grep com.shop.maintenance
+            adb shell monkey -p com.shop.maintenance -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell dumpsys activity activities | grep -i com.shop.maintenance | head -20
+            adb exec-out screencap -p > "$RUNNER_TEMP/launch.png"
+            adb logcat -d -t 400 > "$RUNNER_TEMP/logcat.txt" || true
+            grep -iE 'FATAL|AndroidRuntime|ReactNativeJS' "$RUNNER_TEMP/logcat.txt" | tail -40 || true
+            adb shell pidof com.shop.maintenance
+
+      - name: Keep what the emulator showed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-evidence
+          path: |
+            ${{ runner.temp }}/launch.png
+            ${{ runner.temp }}/logcat.txt
+          if-no-files-found: warn
