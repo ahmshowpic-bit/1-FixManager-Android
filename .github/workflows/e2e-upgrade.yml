@@ -11,6 +11,11 @@ name: e2e-upgrade
 # a red job whose evidence nobody can look at is worth less than a green one nobody trusts.
 on:
   workflow_dispatch:
+    inputs:
+      api_level:
+        description: 'Android API level for the emulator (30 ships WebView 83; 34 is a modern WebView, like his phone)'
+        required: false
+        default: '30'
   push:
     paths:
       - '.github/workflows/e2e-upgrade.yml'
@@ -80,7 +85,7 @@ jobs:
       - name: Install the store build, then upgrade it, and look at both screens
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: ${{ inputs.api_level || '30' }}
           target: default
           arch: x86_64
           disable-animations: true
