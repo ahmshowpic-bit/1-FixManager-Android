@@ -24,7 +24,10 @@ const show = (v: unknown): string => {
 /** Which device the other version came from. The declared conflict type does not carry it, and a shared type is not
  *  widened to make a build pass; the payload does carry it, so it is read through a narrow local view and an absent value
  *  simply says «الجهاز التاني» instead of printing «undefined». */
-const peerOf = (c: { peer?: unknown }): string => (typeof c.peer === 'string' && c.peer ? c.peer : 'الجهاز التاني');
+const peerOf = (c: object): string => {
+  const peer = (c as { peer?: unknown }).peer;
+  return typeof peer === 'string' && peer ? peer : 'الجهاز التاني';
+};
 
 export function ConflictBanner() {
   const qc = useQueryClient();
