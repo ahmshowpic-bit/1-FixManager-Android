@@ -11,6 +11,7 @@ const backend = root + 'backend';
 const proofs = [
   'revision-order-proof',
   'revision-duplicate-proof',
+  'accounting-identity-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',
