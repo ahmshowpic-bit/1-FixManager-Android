@@ -7,7 +7,7 @@ import { formatDateTime } from '@/lib/dates';
 import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { columnLabel } from '@/modules/settings/components/SyncCard';
 
-const deviceName = (a: string | null): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر');
+const deviceName = (a: string | null | undefined): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر');
 const show = (v: unknown): string => {
   if (v === null || v === undefined || v === '') return '—';
   if (typeof v === 'object') return 'قيمة سابقة';
