@@ -1,4 +1,5 @@
 import { CacheFreshness } from '@/components/CacheFreshness';
+import { bootStageLine } from '@/bridge/bootState';
 import { StartupSplash } from '@/components/StartupSplash';
 import { Button } from '@/components/ui/button';
 
@@ -92,6 +93,8 @@ function StartupBlocked({ error, onRetry, retrying }: { error: unknown; onRetry:
     <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
       <p role="alert">تعذّر التحقق من حالة قفل التطبيق. لن تُعرض البيانات حتى يكتمل التحقق.</p>
       <p className="max-w-xs text-xs leading-6 text-muted">{hint ?? 'حدث خطأ غير متوقع. أغلق التطبيق ثم افتحه مرة أخرى، ولا تحذف بيانات التطبيق.'}</p>
+      {/* the code and the last startup stage, in one small line: a photograph of this screen is then a diagnosis */}
+      <p className="max-w-xs font-mono text-[10px] leading-5 text-muted" dir="ltr">{code} · {bootStageLine()}</p>
       <Button onClick={onRetry} disabled={retrying} aria-busy={retrying}>
         {retrying
           ? <span className="inline-flex items-center gap-2"><span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />جارٍ إعادة المحاولة…</span>

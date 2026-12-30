@@ -89,13 +89,14 @@ async function timed<T>(stage: string, run: () => Promise<T>): Promise<T> {
   finally {
     const ms = Date.now() - t0;
     bootTimings.push({ stage, ms });
+    try { setBootStage({ stage, ms }); } catch { /* the screen must never break the boot */ }
     console.info(`[bridge] ${stage} took ${ms}ms`);
     try { recordSyncDiag({ gate: 'startup', outcome: ms > 5_000 ? 'slow' : 'ok', ms, detail: stage }); } catch { /* never into the boot */ }
   }
 }
 
 /** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
-import { setBootFailure } from './bootState';
+import { setBootFailure, setBootStage } from './bootState';
 import { createRequestQueue } from './requestQueue';
 import { recordSyncDiag } from '../../../backend/src/core/sync/diagnostics';
 let platform: BridgePlatform | null = null;
