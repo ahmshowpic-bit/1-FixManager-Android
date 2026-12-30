@@ -76,6 +76,24 @@ function withDeadline<T>(label: string, promise: Promise<T>, ms: number): Promis
   });
   return Promise.race([promise, deadline]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 }
+/**
+ * How long each startup stage took, in the app's own log. The 1.0.153 build sat on «تعذّر التحقق من حالة قفل التطبيق»
+ * on the owner's phone while a fresh install opened instantly, and nothing anywhere said WHICH stage was slow: the splash
+ * turned into the lock-check screen after 25 seconds and the log had no timing at all. One line per stage answers it.
+ */
+const bootTimings: Array<{ stage: string; ms: number }> = [];
+async function timed<T>(stage: string, run: () => Promise<T>): Promise<T> {
+  bootStage = stage;
+  const t0 = Date.now();
+  try { return await run(); }
+  finally {
+    const ms = Date.now() - t0;
+    bootTimings.push({ stage, ms });
+    console.info(`[bridge] ${stage} took ${ms}ms`);
+    try { recordSyncDiag({ gate: 'startup', outcome: ms > 5_000 ? 'slow' : 'ok', ms, detail: stage }); } catch { /* never into the boot */ }
+  }
+}
+
 /** What stopped the app from opening its data, if anything did. The recovery screen is the only reader. */
 import { setBootFailure } from './bootState';
 import { createRequestQueue } from './requestQueue';
@@ -100,10 +118,8 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
 
 async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   if (!platform) throw new Error('bridge not configured');
-  bootStage = 'DB_OPEN';
-  const db = await withDeadline('DB_OPEN', platform.openDb(), 30_000);
-  bootStage = 'MIGRATIONS';
-  await withDeadline('MIGRATIONS', platform.migrate(db), 120_000);
+  const db = await timed('DB_OPEN', () => withDeadline('DB_OPEN', platform.openDb(), 30_000));
+  await timed('MIGRATIONS', () => withDeadline('MIGRATIONS', platform.migrate(db), 120_000));
   // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
   // able to mark this journal's work as delivered.
   if (consumeSyncInstanceReset()) {
@@ -114,17 +130,10 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   }
   // a run cut off by the app being closed leaves the journal window open; it is closed here, before any work is done.
   // Its heartbeat says how long it had been up, so a stuck flag is a recorded fact rather than a guess.
-  const openWindow = await journalWindow(db).catch(() => ({ applying: false, since: null as string | null }));
+  const openWindow = await timed('JOURNAL_WINDOW', async () => journalWindow(db).catch(() => ({ applying: false, since: null as string | null })));
   await resetJournalWindow(db);
   if (openWindow.applying) console.warn('[bridge] the journal was left paused by an earlier run; cleared and swept', openWindow);
-  // and anything recorded while it was open is journaled again: without this the row exists on the phone and nowhere
-  // else, which is how a quick job went missing for days without a single number on the screen disagreeing.
-  await sweepUnjournaled(db).catch(() => ({ journaled: 0, scanned: 0 }));
-  // An update/kill mid-apply: clear the stale stage; the exchange on open re-applies
-  // the staged batch or clean-restarts by itself.
-  await recoverInterruptedApply(db);
-  bootStage = 'FTS_PROBE';
-  const fts5Trigram = await withDeadline('FTS_PROBE', platform.probeFts5Trigram(db), 20_000);
+  const fts5Trigram = await timed('FTS_PROBE', () => withDeadline('FTS_PROBE', platform.probeFts5Trigram(db), 20_000));
   const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
   // Pin this device's row-id block so a merge with the computer can never allocate the same id twice. A device id
   // that cannot be read is already a licence-level failure; ids then stay as they are and the next start pins them.
@@ -186,6 +195,15 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   // handleApi injects the token itself; stash it where the dispatcher path can reach it.
   bridgeDb = db;
   bridgeToken = token;
+  // These two used to run BEFORE the router existed, so the whole API — including the lock-state read the first screen
+  // waits for — was unavailable until they finished. On a 1.0.150 database upgraded on his phone that was long enough for
+  // the 25s watchdog to give up and show «تعذّر التحقق من حالة قفل التطبيق» with a retry that could never win. Nothing on
+  // screen depends on either of them: the sweep only journals rows that were recorded while the window was open, and the
+  // exchange on open re-applies a staged batch anyway. They run after the app can answer, and their own time is logged.
+  void (async () => {
+    await timed('SWEEP_UNJOURNALED', async () => { await sweepUnjournaled(db).catch(() => ({ journaled: 0, scanned: 0 })); });
+    await timed('RECOVER_INTERRUPTED_APPLY', async () => { await recoverInterruptedApply(db); });
+  })().catch((e) => console.warn('[bridge] background startup work failed', String((e as Error)?.message ?? e)));
   return { app, container };
 }
 

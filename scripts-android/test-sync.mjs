@@ -45,6 +45,7 @@ const proofs = [
   'sync-truth-proof',
   'sync-diagnostics-facts-proof',
   'sync-log-line-proof',
+  'startup-sweep-cost-proof',
   'sync-update-journal-proof',
   'ledger-proof',
   'ledger-dedupe-proof',
