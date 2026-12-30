@@ -86,7 +86,7 @@ export async function applyAnswer(
       // The merge's own verdict is kept: a row that did not land must say whether it was inserted, deferred for a
       // missing parent, rejected, or a conflict — otherwise "the pull ran and nothing arrived" is unanswerable.
       merge[tbl] = { inserted: res.inserted[tbl] ?? 0, updated: res.updated[tbl] ?? 0, unchanged: res.unchanged,
-        conflicts: res.conflicts.length, deferred: res.deferred.length, rejected: res.rejected.length, skipped: res.skipped.length };
+        conflicts: res.conflicts.length, deferred: (res.deferred ?? []).length, rejected: (res.rejected ?? []).length, skipped: (res.skipped ?? []).length };
       applied += rows.length;
       tables.push(tbl);
     }
