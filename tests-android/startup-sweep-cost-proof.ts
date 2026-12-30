@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { migrate } from '../backend/src/core/database/migrator';
+import { NodeADb } from '../backend/src/core/database/adb-node';
 import { sweepUnjournaled } from '../backend/src/core/sync/merge';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-cost-'));
@@ -40,7 +41,7 @@ try {
 
   // the sweep: the stage that used to stand between the owner and his own data, with no deadline
   const t1 = Date.now();
-  const swept = await sweepUnjournaled(db);
+  const swept = await sweepUnjournaled(new NodeADb(db) as never);
   const sweepMs = Date.now() - t1;
   console.log(`MIGRATIONS ${migrateMs}ms · SWEEP_UNJOURNALED ${sweepMs}ms over ${rows} rows (scanned ${swept.scanned}, journaled ${swept.journaled})`);
   const journalRows = (db.prepare('SELECT COUNT(*) n FROM change_log').get() as { n: number }).n;
