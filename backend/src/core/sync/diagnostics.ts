@@ -115,8 +115,17 @@ export async function syncDiagFacts(db: ADb): Promise<string> {
     const show = (value: unknown): string => JSON.stringify(value === undefined ? null : value);
     const lastExchangeError = (await db.get<{ value: string }>(
       "SELECT value FROM settings WHERE key = 'sync_last_exchange_error'"))?.value;
+    // An error line with no date reads as a fresh failure every time he opens this file, and tonight it made the crash fix
+    // look broken when the error was from before it. The line now carries its own time and says plainly when a later
+    // exchange succeeded after it.
+    const lastOk = (await db.get<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'sync_last_exchange_at'"))?.value ?? '';
+    const errorAt = /^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)/.exec(String(lastExchangeError ?? ''))?.[1] ?? '';
+    const stale = !!errorAt && !!lastOk && Date.parse(errorAt) < Date.parse(lastOk);
     lines.push('آخر خطأ في المزامنة:');
-    lines.push(lastExchangeError ? `  ${show(maskDiag(lastExchangeError))}` : '  لا يوجد');
+    lines.push(lastExchangeError
+      ? `  ${show(maskDiag(lastExchangeError))}${stale ? '  ← قديم: آخر مزامنة ناجحة بعده في ' + show(lastOk) : ''}`
+      : '  لا يوجد');
     const waiting = await db.all<{ tbl: string; column_name: string | null; n: number }>(
       'SELECT tbl, column_name, COUNT(*) AS n FROM sync_waiting GROUP BY 1,2 ORDER BY 3 DESC');
     lines.push('الصفوف المنتظرة حسب الجدول والمرجع:');
