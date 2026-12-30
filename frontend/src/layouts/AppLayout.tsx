@@ -44,7 +44,13 @@ import { ConflictBanner } from '@/modules/sync/components/ConflictBanner';
 /** How long the first screen may wait for its numbers before it says so instead of spinning. */
 const BOOT_WATCHDOG_MS = 20_000;
 /** The same, for the very first answer from the local backend: a startup that never answers must never look like progress. */
-const STARTUP_WATCHDOG_MS = 25_000;
+/**
+ * How long the splash may stay silent before the app says what it is doing. It is NOT a deadline for the database: a
+ * phone with a shop's history can take minutes to open, and 25 seconds of silence was being turned into a failure
+ * screen that told him his data would not be shown (30 Dec 2026 — the app had opened by itself while that screen was
+ * up). Work in progress now gets a progress line and keeps waiting; only a real error reaches StartupBlocked.
+ */
+const STARTUP_WATCHDOG_MS = 8_000;
 
 /** Warms the home numbers while the branded splash is still up, so the shell paints with them already in place
  *  and the figures cannot appear after it. Capped, so a slow bridge can never hold the splash. */
@@ -84,6 +90,25 @@ const START_HINT: Record<string, string> = {
   BRIDGE_UNAVAILABLE: 'تعذّر بدء التطبيق، ولم تتغير بياناتك. أغلقه ثم افتحه مرة أخرى.',
   LICENSE_EXPIRED: 'انتهى الترخيص.',
 };
+
+/** Work in progress is not a failure: say what it is doing, keep waiting, keep the door one tap away. */
+function StartupWaiting() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSeconds((s) => s + 1), 1_000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+      <p role="status" className="inline-flex items-center gap-2">
+        <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" aria-hidden="true" />
+        جارٍ فتح بياناتك… {seconds} ث
+      </p>
+      <p className="max-w-xs text-xs leading-6 text-muted">البيانات كبيرة والتطبيق بيفتحها. سيب التطبيق مفتوح — مفيش حاجة اتغيرت ومفيش حاجة بايظة.</p>
+      <SafetyCopyDoor />
+    </div>
+  );
+}
 
 function StartupBlocked({ error, onRetry, retrying }: { error: unknown; onRetry: () => void; retrying: boolean }) {
   const code = error instanceof ApiError ? error.code : 'UNKNOWN';
@@ -200,10 +225,8 @@ export function AppLayout() {
     : TONE_SHELL;
   useStatusBarTone('app', barTone);
 
-  if (!shop.data && !shop.isError && startupTimedOut) {
-    return <StartupBlocked error={new ApiError('STARTUP_TIMEOUT', '', 0)} retrying={shop.isFetching}
-      onRetry={() => { setStartupTimedOut(false); void shop.refetch(); }} />;
-  }
+  // Slow is not failed. This used to render StartupBlocked — «لن تُعرض البيانات» — for work that was still running.
+  if (!shop.data && !shop.isError && startupTimedOut) return <StartupWaiting />;
   if (!startupSettled.current && !shop.data && !shop.isError) return <StartupSplash />;
   // Numbers of the first screen are already fetched: keep the branded splash one beat longer instead of painting empty tiles first.
   if (!shop.data && shop.error instanceof ApiError && shop.error.code === 'LICENSE_REQUIRED') return <OnboardingFlow />;
