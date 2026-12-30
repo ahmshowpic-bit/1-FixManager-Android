@@ -27,8 +27,9 @@ try {
   const fillCustomers = db.prepare('INSERT INTO customers (name, phone) VALUES (?, ?)');
   db.transaction(() => { for (let i = 0; i < 3_000; i += 1) fillCustomers.run(`عميل ${i}`, `0100000${i}`); })();
   const customers = db.prepare('SELECT id FROM customers').all() as Array<{ id: number }>;
-  const fillRepair = db.prepare("INSERT INTO repairs (repair_number, device_code, customer_id, total, status) VALUES (?, ?, ?, ?, 'delivered')");
-  db.transaction(() => { customers.forEach((c, i) => fillRepair.run(i + 1, `DV-${String(i + 1).padStart(4, '0')}`, c.id, 100)); })();
+  // the ledger's own guard: total must equal parts + labour − discount, so the parts carry the whole amount
+  const fillRepair = db.prepare("INSERT INTO repairs (repair_number, device_code, customer_id, parts_total, labor_cost, discount, total, status) VALUES (?, ?, ?, 100, 0, 0, 100, 'delivered')");
+  db.transaction(() => { customers.forEach((c, i) => fillRepair.run(i + 1, `DV-${String(i + 1).padStart(4, '0')}`, c.id)); })();
   const repairs = db.prepare('SELECT id FROM repairs').all() as Array<{ id: number }>;
   const fillPayment = db.prepare("INSERT INTO repair_payments (repair_id, amount, paid_at) VALUES (?, 10, datetime('now'))");
   db.transaction(() => { repairs.forEach((r) => { fillPayment.run(r.id); fillPayment.run(r.id); }); })();
