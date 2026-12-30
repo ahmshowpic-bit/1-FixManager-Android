@@ -36,6 +36,8 @@ public final class StartupTrace {
     private static final String FILE_NAME = "FixManager-startup.txt";
     private static final String TAG = "StartupTrace";
     private static Context appContext;
+    /** Off in every build that did not ask for it (-PstartupTrace=true). A customer's Downloads is not ours to write. */
+    private static boolean enabled = BuildConfig.STARTUP_TRACE;
     private static Uri documentUri;
     private static final SimpleDateFormat STAMP = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
@@ -43,7 +45,7 @@ public final class StartupTrace {
 
     /** Called as the first thing in onCreate, before anything can block. */
     public static synchronized void start(Context context) {
-        if (appContext != null) return;
+        if (!enabled || appContext != null) return;
         appContext = context.getApplicationContext();
         write("=== app process started, version " + versionName() + " ===");
     }
@@ -58,7 +60,7 @@ public final class StartupTrace {
 
     /** One line, written and closed immediately: nothing is buffered, because the app may never come back. */
     public static synchronized void write(String line) {
-        if (appContext == null) return;
+        if (!enabled || appContext == null) return;
         String text = STAMP.format(new Date()) + "  " + line + "\n";
         try {
             OutputStream out = open();
@@ -109,7 +111,7 @@ public final class StartupTrace {
      * did: the trace file showed ERR_CONNECTION_REFUSED for the CSS and the JS. Subclassing keeps the interception.
      */
     public static void attach(com.getcapacitor.Bridge bridge) {
-        if (bridge == null) return;
+        if (!enabled || bridge == null) return;
         final WebView webView = bridge.getWebView();
         if (webView == null) return;
         write("webview attached");

@@ -2,6 +2,11 @@ name: build-android
 
 on:
   workflow_dispatch:
+    inputs:
+      startup_trace:
+        description: 'Write Downloads/FixManager-startup.txt on launch (diagnostic builds only)'
+        type: boolean
+        default: false
 
 permissions:
   actions: write
@@ -178,7 +183,7 @@ jobs:
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: bash ./gradlew --no-daemon assembleRelease
+        run: bash ./gradlew --no-daemon assembleRelease -PstartupTrace=${{ inputs.startup_trace }}
 
       - name: Verify package version and signing certificate
         shell: bash
@@ -191,7 +196,7 @@ jobs:
           fi
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='167' versionName='1.0.159'" <<< "$badging"; then
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='168' versionName='1.0.160'" <<< "$badging"; then
             echo "::error::The APK package ID or version does not match the requested release."
             grep '^package:' <<< "$badging" || true
             exit 1
@@ -220,11 +225,11 @@ jobs:
             echo "::error::The APK signing certificate does not match the currently distributed app."
             exit 1
           fi
-          echo "Verified com.shop.maintenance versionCode 167 / 1.0.159 and the existing release signing certificate."
+          echo "Verified com.shop.maintenance versionCode 168 / 1.0.160 and the existing release signing certificate."
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Android-v167-1.0.159
+          name: FixManager-Android-v168-1.0.160
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7

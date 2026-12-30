@@ -92,19 +92,28 @@ const START_HINT: Record<string, string> = {
 };
 
 /** Work in progress is not a failure: say what it is doing, keep waiting, keep the door one tap away. */
+/** After this the counter stops: a number that keeps climbing would be a promise the app cannot keep. */
+const STARTUP_LONG_MS = 120_000;
+
 function StartupWaiting() {
-  const [seconds, setSeconds] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setSeconds((s) => s + 1), 1_000);
+    const started = Date.now();
+    const t = setInterval(() => setElapsed(Date.now() - started), 1_000);
     return () => clearInterval(t);
   }, []);
+  const long = elapsed >= STARTUP_LONG_MS;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
       <p role="status" className="inline-flex items-center gap-2">
         <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-primary/30 border-t-primary" aria-hidden="true" />
-        جارٍ فتح بياناتك… {seconds} ث
+        {long ? 'فتح البيانات بياخد وقت أطول من المفروض' : `جارٍ فتح بياناتك… ${Math.floor(elapsed / 1_000)} ث`}
       </p>
-      <p className="max-w-xs text-xs leading-6 text-muted">البيانات كبيرة والتطبيق بيفتحها. سيب التطبيق مفتوح — مفيش حاجة اتغيرت ومفيش حاجة بايظة.</p>
+      <p className="max-w-xs text-xs leading-6 text-muted">
+        {long
+          ? 'التطبيق لسه بيحاول، ومفيش حاجة اتغيرت. لو مش عايز تستنى، فيه نسخ أمان على الجهاز تقدر ترجع لواحدة منها بنفسك.'
+          : 'البيانات كبيرة والتطبيق بيفتحها. سيب التطبيق مفتوح — مفيش حاجة اتغيرت ومفيش حاجة بايظة.'}
+      </p>
       <SafetyCopyDoor />
     </div>
   );

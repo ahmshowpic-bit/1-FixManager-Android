@@ -4,6 +4,12 @@ def releaseKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
 def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 def releaseKeystoreAlias = System.getenv('ANDROID_KEYSTORE_ALIAS')
 def releaseKeystoreType = System.getenv('ANDROID_KEYSTORE_TYPE')
+/**
+ * The startup trace writes Downloads/FixManager-startup.txt on every launch. It is a diagnostic, not a feature: it is
+ * OFF unless a build asks for it with -PstartupTrace=true, so a customer build can never write into someone's Downloads
+ * by accident and there is no runtime switch to flip.
+ */
+def startupTrace = (project.findProperty('startupTrace') ?: 'false').toString() == 'true'
 
 android {
     namespace = "com.shop.maintenance"
@@ -12,8 +18,9 @@ android {
         applicationId "com.shop.maintenance"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 167
-        versionName "1.0.159"
+        versionCode 168
+        versionName "1.0.160"
+        buildConfigField "boolean", "STARTUP_TRACE", "${startupTrace}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -30,6 +37,9 @@ android {
             // The signing material has one saved password, used for both the keystore and its key.
             keyPassword releaseKeystorePassword
         }
+    }
+    buildFeatures {
+        buildConfig true
     }
     buildTypes {
         release {
