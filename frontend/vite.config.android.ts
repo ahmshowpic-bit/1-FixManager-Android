@@ -57,9 +57,11 @@ export default defineConfig({
   },
   define: { 'import.meta.env.VITE_ANDROID_PERSONAL': JSON.stringify('true') },
   base: './',
-  // es2019, not es2022: the bundle runs inside the phone's own System WebView, which is whatever the customer's device has
-  // — often years behind. An es2022 bundle throws «SyntaxError: Unexpected token '='» on an older WebView and the app shows a
-  // blank white screen with no message at all, which is the worst possible failure. Found on a real API 30 emulator: the app
-  // started, the WebView loaded the bundle, and the screen stayed white. es2019 is parsed by every WebView still in service.
-  build: { outDir: 'dist-android', sourcemap: false, target: 'es2019' },
+  // es2020, and the number matters more than it looks. es2019 was chosen to keep an old WebView from choking on modern
+  // syntax, and it did something worse: ES2019 has no dynamic import, so the bundler INLINES every lazily-imported chunk
+  // into one 2.79 MB entry that the WebView must parse and run before the first paint. The 1.0.150 build (no target set)
+  // emitted 19 chunks with modulepreloads and loaded the backend lazily; every build after the es2019 change emitted one
+  // file — and those are exactly the builds that hang on the owner's phone at the splash while 1.0.150 opens.
+  // es2020 is the level that has dynamic import AND is parsed by WebView 83 (Chrome 83), the oldest thing still in service.
+  build: { outDir: 'dist-android', sourcemap: false, target: 'es2020' },
 });
