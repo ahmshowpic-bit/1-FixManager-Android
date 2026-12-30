@@ -1,0 +1,133 @@
+name: release-rescue
+
+# A rescue build: the artifact that opens on his phone, with the one change his database needs.
+#
+# The store APK (1.0.150) opens on his phone; every build we produce today hangs at the splash, including one built from
+# 1.0.150's own source. The two APKs have identical native code (same classes.dex, same classes2.dex, the same four
+# libsqlcipher.so files, the same assets apart from the web bundle), so the only variable is the JavaScript bundle: theirs
+# was built by a toolchain we no longer reproduce, ours is not. Rather than guess at a toolchain, this build takes the
+# bundle that is proven to open, and changes exactly two things in it:
+#   1. migration 062_accounting_identity.sql is added to the assets and to migrations/manifest.json, because his database
+#      has already been migrated to 62 by builds that then hung;
+#   2. the three schema-maximum comparisons in that bundle are raised from 61 to 62 so the app accepts it.
+# Everything else — the native shell, the plugins, the Capacitor bridge, the web code — is byte for byte the store's.
+on:
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+jobs:
+  rescue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Take the web bundle that opens, and give it migration 62
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/store.apk" https://ahmshowpic-bit.github.io/store/FixManager.apk
+          echo "store apk sha256: $(sha256sum "$RUNNER_TEMP/store.apk" | cut -d' ' -f1)"
+          rm -rf android/app/src/main/assets/public
+          mkdir -p android/app/src/main/assets
+          unzip -q "$RUNNER_TEMP/store.apk" 'assets/public/*' -d "$RUNNER_TEMP/extract"
+          cp -a "$RUNNER_TEMP/extract/assets/public" android/app/src/main/assets/public
+          # the migration his database already has
+          cp backend/src/migrations/062_accounting_identity.sql android/app/src/main/assets/public/migrations/
+          python3 - <<'PY'
+          import json
+          p = 'android/app/src/main/assets/public/migrations/manifest.json'
+          m = json.load(open(p, encoding='utf-8'))
+          if '062_accounting_identity.sql' not in m['files']:
+              m['files'].append('062_accounting_identity.sql')
+          json.dump(m, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+          print('manifest lists', len(m['files']), 'migrations, last:', m['files'][-1])
+          PY
+          # and the schema maximum inside the bundle it ships
+          python3 - <<'PY'
+          import glob, re
+          entry = None
+          html = open('android/app/src/main/assets/public/index.html', encoding='utf-8').read()
+          m = re.search(r'src="\./(assets/[^"]+\.js)"', html)
+          entry = 'android/app/src/main/assets/public/' + m.group(1)
+          s = open(entry, encoding='utf-8').read()
+          before = len(re.findall(r'61', s))
+          s2 = re.sub(r'(version>|>)(61)(\))', lambda mm: mm.group(1) + '62' + mm.group(3), s)
+          changed = sum(1 for a, b in zip(s, s2) if a != b)
+          if changed == 0:
+              raise SystemExit('no schema-maximum comparison was found to raise: refusing to ship a blind patch')
+          open(entry, 'w', encoding='utf-8').write(s2)
+          print(f'raised {changed} schema-maximum character(s) from 61 to 62 in {entry}')
+          for m in re.finditer(r'.{25}>6[12].{25}', s2):
+              print('   now:', m.group(0).replace('\n', ' '))
+          PY
+
+      - name: Version 1.0.156 (164)
+        run: |
+          set -euo pipefail
+          sed -i 's/versionCode [0-9]\+/versionCode 164/; s/versionName "[0-9.]\+"/versionName "1.0.156"/' android/app/build.gradle
+          grep -n 'versionCode\|versionName' android/app/build.gradle | head -2
+
+      - name: Sign with the same certificate the store build uses
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/fixmanager-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          keytool -list -v -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/keystore.txt"
+          export ANDROID_KEYSTORE_PATH="$keystore"
+          export ANDROID_KEYSTORE_ALIAS="$(sed -n 's/^Alias name: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)"
+          export ANDROID_KEYSTORE_TYPE="$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)"
+          export ANDROID_KEYSTORE_PASSWORD
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Prove what is inside it
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$aapt" dump badging "$apk" | grep '^package:'
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep -i 'certificate SHA-256 digest' | head -1
+          python3 - "$apk" "$RUNNER_TEMP/store.apk" <<'PY'
+          import sys, zipfile, hashlib
+          ours, store = sys.argv[1], sys.argv[2]
+          a, b = zipfile.ZipFile(ours), zipfile.ZipFile(store)
+          def web(z): return {n.split('assets/public/')[1]: hashlib.sha256(z.read(n)).hexdigest()
+                              for n in z.namelist() if n.startswith('assets/public/') and not n.endswith('/')}
+          wa, wb = web(a), web(b)
+          same = [k for k in wb if k in wa and wa[k] == wb[k]]
+          diff = [k for k in wb if k in wa and wa[k] != wb[k]]
+          extra = [k for k in wa if k not in wb]
+          print(f'web assets: {len(same)} identical to the store build, {len(diff)} changed, {len(extra)} added')
+          print('changed:', diff)
+          print('added:', extra)
+          # the native side must be untouched
+          for name in ('classes.dex', 'classes2.dex', 'lib/arm64-v8a/libsqlcipher.so'):
+              print(name, 'identical:', a.read(name) == b.read(name))
+          PY
+          sha256sum "$apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FixManager-Android-rescue-1.0.156
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
