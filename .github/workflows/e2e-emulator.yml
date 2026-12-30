@@ -51,6 +51,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           cd android
+          chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
           ls -l app/build/outputs/apk/debug/
 
