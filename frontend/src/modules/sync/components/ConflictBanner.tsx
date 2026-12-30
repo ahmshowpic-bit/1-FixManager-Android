@@ -21,6 +21,11 @@ const show = (v: unknown): string => {
  * files here. Tapping opens the two versions with the differing fields marked, one row at a time, and the choice is final
  * for that row. «بعدين» hides the banner but the conflict stays counted in the sync card: nothing is dismissed silently.
  */
+/** Which device the other version came from. The declared conflict type does not carry it, and a shared type is not
+ *  widened to make a build pass; the payload does carry it, so it is read through a narrow local view and an absent value
+ *  simply says «الجهاز التاني» instead of printing «undefined». */
+const peerOf = (c: { peer?: unknown }): string => (typeof c.peer === 'string' && c.peer ? c.peer : 'الجهاز التاني');
+
 export function ConflictBanner() {
   const qc = useQueryClient();
   const syncLocked = useFeatureLocked('sync');
@@ -67,11 +72,11 @@ export function ConflictBanner() {
             </div>
             {shown.slice(0, 1).map((c) => (
               <div key={c.id} className="mt-3 space-y-3">
-                <p className="text-xs text-muted">آخر تعديل: {formatDateTime(c.at)} · جاء من {deviceName(c.peer)}</p>
+                <p className="text-xs text-muted">آخر تعديل: {formatDateTime(c.at)} · جاء من {deviceName(peerOf(c))}</p>
                 <div className="overflow-x-auto rounded-lg border border-border">
                   <table className="w-full text-sm">
                     <thead className="border-b border-border bg-background/70">
-                      <tr><th className="px-3 py-2 text-start text-xs font-bold text-muted">الحقل</th><th className="px-3 py-2 text-start text-xs font-bold text-muted">نسخة هذا الجهاز</th><th className="px-3 py-2 text-start text-xs font-bold text-muted">{deviceName(c.peer)}</th></tr>
+                      <tr><th className="px-3 py-2 text-start text-xs font-bold text-muted">الحقل</th><th className="px-3 py-2 text-start text-xs font-bold text-muted">نسخة هذا الجهاز</th><th className="px-3 py-2 text-start text-xs font-bold text-muted">{deviceName(peerOf(c))}</th></tr>
                     </thead>
                     <tbody className="divide-y divide-border">
                       {c.fields.map((f) => (
@@ -87,7 +92,7 @@ export function ConflictBanner() {
                 {c.fields.length === 0 ? <p className="text-xs text-muted">الاتنين متطابقين في القيم الظاهرة — الفرق في تفاصيل داخلية. اختار أي نسخة.</p> : null}
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" disabled={busy} onClick={() => void choose(c, 'local')}>خلّي نسخة هذا الجهاز</Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void choose(c, 'remote')}>خلّي نسخة {deviceName(c.peer)}</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void choose(c, 'remote')}>خلّي نسخة {deviceName(peerOf(c))}</Button>
                   <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>بعدين</Button>
                 </div>
               </div>
