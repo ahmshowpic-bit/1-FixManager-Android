@@ -25,16 +25,14 @@
       ],
       "@shared/*": [
         "../shared/*"
-      ],
-      "better-sqlite3-multiple-ciphers": [
-        "../node_modules/better-sqlite3-multiple-ciphers/index.d.ts"
       ]
     }
   },
   "include": [
     "src",
     "tests",
-    "vite.config.ts"
+    "vite.config.ts",
+    "types"
   ],
   "exclude": [
     "src/api/transport.bridge.ts",
