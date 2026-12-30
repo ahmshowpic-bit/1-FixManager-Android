@@ -13,6 +13,7 @@ const proofs = [
   'revision-duplicate-proof',
   'accounting-identity-proof',
   'rules-refusal-proof',
+  'no-wipe-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',

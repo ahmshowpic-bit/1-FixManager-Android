@@ -1507,7 +1507,7 @@ export async function downloadBootstrap(
   }
 
   if (applied.size === 0) {
-    if (!(await isSeedOnly(db)) && !opts.replaceConfirmed && !(await snapshotDerivedOnly(db))) {
+    if (!(await isSeedOnly(db)) && !(await snapshotDerivedOnly(db))) {   // `replaceConfirmed` no longer opens anything
       // The computer is the reference and this phone holds data of its own: replacing it silently would lose
       // work. Stay read-only and say so; the owner backs up or resets, then pairs again.
       // Snapshot-derived partial data is the exception: it came from the computer, the phone was
