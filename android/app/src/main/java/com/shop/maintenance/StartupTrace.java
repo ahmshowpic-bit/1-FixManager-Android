@@ -99,31 +99,49 @@ public final class StartupTrace {
         }
     }
 
-    /** Everything the web app says, and every error the WebView raises, lands in the same file. */
-    public static void attach(WebView webView) {
+    /**
+     * Everything the web app says, and every error the WebView raises, lands in the same file.
+     *
+     * It WRAPS Capacitor's own clients instead of replacing them, and that is the whole point. Capacitor serves this
+     * app out of the APK's assets through BridgeWebViewClient.shouldInterceptRequest: it answers https://localhost/...
+     * itself. A plain WebViewClient does not intercept anything, so the WebView opens a real socket to localhost,
+     * finds nothing listening, and the app never runs a line of its own JavaScript. That is exactly what build 1.0.157
+     * did: the trace file showed ERR_CONNECTION_REFUSED for the CSS and the JS. Subclassing keeps the interception.
+     */
+    public static void attach(com.getcapacitor.Bridge bridge) {
+        if (bridge == null) return;
+        final WebView webView = bridge.getWebView();
         if (webView == null) return;
         write("webview attached");
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onConsoleMessage(ConsoleMessage message) {
-                String level = message.messageLevel() == null ? "?" : message.messageLevel().toString();
-                write("console[" + level + "] " + message.message()
-                        + "  @" + message.sourceId() + ":" + message.lineNumber());
-                return false;
-            }
-        });
-        webView.setWebViewClient(new android.webkit.WebViewClient() {
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                write("page started " + url);
-            }
-            @Override public void onPageFinished(WebView view, String url) {
-                write("page finished " + url);
-            }
-            @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
-                write("page error " + request.getUrl() + " :: " + error.getDescription() + " (" + error.getErrorCode() + ")");
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
-                return false;
-            }
-        });
+        webView.setWebChromeClient(new TraceChromeClient(bridge));
+        webView.setWebViewClient(new TraceWebViewClient(bridge));
+    }
+
+    /** Capacitor's chrome client, with the console copied into the trace file. */
+    private static final class TraceChromeClient extends com.getcapacitor.BridgeWebChromeClient {
+        TraceChromeClient(com.getcapacitor.Bridge bridge) { super(bridge); }
+        @Override public boolean onConsoleMessage(ConsoleMessage message) {
+            String level = message.messageLevel() == null ? "?" : message.messageLevel().toString();
+            write("console[" + level + "] " + message.message()
+                    + "  @" + message.sourceId() + ":" + message.lineNumber());
+            return super.onConsoleMessage(message);
+        }
+    }
+
+    /** Capacitor's web view client, with the page milestones copied into the trace file. */
+    private static final class TraceWebViewClient extends com.getcapacitor.BridgeWebViewClient {
+        TraceWebViewClient(com.getcapacitor.Bridge bridge) { super(bridge); }
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            write("page started " + url);
+            super.onPageStarted(view, url, favicon);
+        }
+        @Override public void onPageFinished(WebView view, String url) {
+            write("page finished " + url);
+            super.onPageFinished(view, url);
+        }
+        @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+            write("page error " + request.getUrl() + " :: " + error.getDescription() + " (" + error.getErrorCode() + ")");
+            super.onReceivedError(view, request, error);
+        }
     }
 }

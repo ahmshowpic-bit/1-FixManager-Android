@@ -23,7 +23,7 @@ public class MainActivity extends BridgeActivity {
   DriveBackupPlugin.googleLauncher=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),DriveBackupPlugin::onGoogleSignInResult);
   super.onCreate(state);
   StartupTrace.write("bridge activity created");
-  try { StartupTrace.attach(getBridge() == null ? null : getBridge().getWebView()); } catch (Throwable t) { StartupTrace.write("could not attach to the webview: " + t); }
+  try { StartupTrace.attach(getBridge()); } catch (Throwable t) { StartupTrace.write("could not attach to the webview: " + t); }
   // Light first frame: the WebView is still empty right now and would otherwise paint black until the page's
   // first frame arrives. This is the «black flash» seen when opening the app.
   com.getcapacitor.Bridge bridge=getBridge();
