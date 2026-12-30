@@ -23,14 +23,16 @@ const entryBytes = entry ? fs.statSync(path.join(dist, entry)).size : 0;
 
 console.log(`bundle shape: ${js.length} js chunks, ${preloads} modulepreloads, entry ${entry ?? '?'} ${entryBytes} bytes`);
 
+// What this guard can and cannot say, learned the hard way: the 1.0.150 SOURCE, built with today's toolchain, also emits
+// 9 chunks / 0 preloads / a 2.73 MB entry. So the shape is a property of the build tooling, not of the app, and it cannot
+// be the reason 1.0.150 opens on his phone while later builds do not — those two bundles were made by different toolchains.
+// The guard therefore blocks only the extreme case (a single file), and reports the numbers so the next person can see them.
 const problems = [];
-if (js.length < 8) problems.push(`only ${js.length} js chunks: the bundle was inlined into one file`);
-if (preloads < 3) problems.push(`only ${preloads} modulepreloads: the lazy chunks are gone`);
-if (entryBytes > 2_700_000) problems.push(`the entry is ${entryBytes} bytes: 1.0.150's was 2,612,412 and 1.0.154's inlined one was 2,794,038`);
+if (js.length < 5) problems.push(`only ${js.length} js chunks: the whole app was inlined into one file`);
 
 if (problems.length) {
   console.error('The Android bundle lost its chunks — this is the build shape that hangs on the owner\'s phone:');
   for (const p of problems) console.error(`  ${p}`);
   process.exit(1);
 }
-console.log('the bundle keeps its chunks, like the 1.0.150 build that opens on his phone');
+console.log('the bundle is chunked (shape alone is not a proof: 1.0.150\'s source built today has the same shape)');
