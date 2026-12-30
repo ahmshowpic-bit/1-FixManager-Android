@@ -53,6 +53,10 @@ jobs:
       - name: Build the app (debug, for the emulator)
         run: |
           npm ci --no-audit --no-fund
+          # The web bundle must be built from source first: `cap sync` copies it into the Android project. Without this the
+          # APK packages whatever assets are committed, which is how the emulator ended up running a bundle nobody had just
+          # built — and how the es2019 fix appeared to do nothing.
+          npm run build
           cd android
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
