@@ -88,6 +88,14 @@ jobs:
       # The proofs are the release gate, but a failure here used to reach us as "exit code 1" and nothing else: the
       # runner's log cannot be downloaded with the automation token. So the runner tees the run to a file and prints
       # the failing proof names and their FAIL lines into an annotation (::error), the one channel that reaches us.
+      # THE GATE. Typecheck first: 1.0.150 shipped carrying a type annotation that the Windows
+      # typecheck rejected minutes later, because this workflow never ran tsc. See docs/RELEASE-GATE.md.
+      - name: Typecheck (blocks the build)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run typecheck
+
       - name: Sync and money proofs
         shell: bash
         run: |
