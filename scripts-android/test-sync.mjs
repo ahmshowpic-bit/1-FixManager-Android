@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const backend = root + 'backend';
 const proofs = [
   'revision-order-proof',
+  'revision-duplicate-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',
