@@ -14,7 +14,6 @@
  * from the same tick the apps already run.
  */
 import type { ADb } from '../database/adb';
-import { rulesRefusalLine } from './failureText';
 import { txFor } from '../database/adb';
 import { isSynced } from './transport';
 import { ensureInstance } from './instance';
@@ -356,19 +355,6 @@ export async function publishPending(
       }
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
-      // A rules refusal is silent from the outside: the write simply does not happen, the other device then sees no
-      // digest and reports the peer offline, and the shop sits still with nothing on screen to say why. So it is named
-      // here, once, with the three facts that identify it: the document path, the generation this device wrote under, and
-      // the generation the shop is actually on. `errors` reaches the diagnostics export; the card keeps its Arabic
-      // sentence and never shows this text.
-      if (/403|PERMISSION_DENIED|permission-denied/i.test(why)) {
-        let liveGeneration: number | null = null;
-        try { liveGeneration = (await readControl(ctx.client))?.generation ?? null; } catch { liveGeneration = null; }
-        const path = `${outer?.id ?? first.id}`;
-        const line = rulesRefusalLine(path, generation, liveGeneration);
-        failed.push({ tbl: first.tbl, rowId: first.rowId, why: line });
-        break;
-      }
       failed.push({ tbl: first.tbl, rowId: first.rowId, why });
       if (/already exists with different content/.test(why)) {
         // Bounded recovery for a frozen head whose document name is held by a
@@ -923,15 +909,13 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       const fresh = await contain('bootstrap-read-control', () => readControl(ctx.client), null);
       if (fresh) control = fresh;
       if (!reopened && reconciling && drained > 0 && !held) {
-        // Rows moved, so the pass is done. They travelled as ordinary changes under the generation this pairing already
-        // has; nothing about AUTHORISATION changed, and bumping it here is what published a whole new snapshot, sent the
-        // phone back to zero on its progress bar, and — because both digests are refused while a transfer is open — made
-        // the computer lose sight of the phone, which repaired again and bumped again. A repair is data, not a new epoch.
-        control = { ...control, phoneState: 'verified' };
-        await contain('reconcile-reopen-same-generation', async () => {
+        const generation = control.generation + 1;
+        control = { ...control, generation, phoneState: 'bootstrapping' };
+        await contain('reconcile-republish', async () => {
           await writeControl(ctx.client, control!);
-          await db.run("UPDATE sync_bootstrap SET state = 'verified', detail = NULL, generation = ? WHERE id = 1", control!.generation);
-          await setReconcileState(db, null);
+          await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', generation = ?, detail = 'owing-reconcile' WHERE id = 1", generation);
+          await setReconcileState(db, 'running');
+          await publishBootstrap(db, ctx.client, generation, control!.phoneInstance);
         }, undefined);
       } else if (!reopened && reconciling && held) {
         await setReconcileState(db, 'waiting');

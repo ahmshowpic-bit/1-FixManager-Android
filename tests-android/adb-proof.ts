@@ -9,11 +9,6 @@ import { AsyncTxManager, normalizeParams, assertInAsyncTransaction } from '../ba
 import { migrate } from '../backend/src/core/database/migrator';
 import { AppError } from '../backend/src/core/errors';
 
-// The migrations live beside this file, not beside the runner's working directory: the gate runs every proof with
-// cwd=backend, and resolving from cwd sent these proofs looking for backend/backend/src/migrations.
-const here = path.dirname(new URL(import.meta.url).pathname);
-const MIGRATIONS = path.join(here, '../backend/src/migrations');
-
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { if (cond) { pass++; console.log('OK  ', name, extra); } else { fail++; console.log('FAIL', name, extra); } };
 
@@ -32,8 +27,8 @@ async function main() {
   raw.pragma('journal_mode = WAL'); raw.pragma('foreign_keys = ON');
   const probe = { sqliteVersion: (raw.prepare('SELECT sqlite_version() v').get() as any).v, fts5: true, fts5Trigram: true };
   try { raw.exec("CREATE VIRTUAL TABLE temp.p USING fts5(x, tokenize='trigram'); DROP TABLE temp.p;"); } catch { probe.fts5 = false; probe.fts5Trigram = false; }
-  const mig = migrate({ db: raw, dir: MIGRATIONS, capabilities: probe } as any);
-  const fileCount = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{3,}_.*\.sql$/.test(f)).length;
+  const mig = migrate({ db: raw, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: probe } as any);
+  const fileCount = fs.readdirSync(path.join(process.cwd(), 'backend/src/migrations')).filter((f) => /^\d{3,}_.*\.sql$/.test(f)).length;
   check('migrations applied', mig.applied.length === fileCount && mig.currentVersion >= 17, `files=${fileCount} applied=${mig.applied.length} skipped=${mig.skipped.length} v=${mig.currentVersion}`);
 
   const db = new NodeADb(raw);

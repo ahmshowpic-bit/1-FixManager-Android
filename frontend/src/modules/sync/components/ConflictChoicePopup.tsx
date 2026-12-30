@@ -5,7 +5,7 @@ import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 // The same wording the sync card uses, so a field is named one way in both places.
 import { TABLE_LABEL, columnLabel } from '../../settings/components/SyncCard';
 
-const deviceName = (a: string | null | undefined): string => a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر';
+const deviceName = (a: string | null): string => a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر';
 const show = (v: string | null): string => {
   if (v === null || v === '') return '—';
   try { const p = JSON.parse(v) as unknown; return typeof p === 'object' ? 'قيمة سابقة' : String(p); } catch { return v; }

@@ -7,7 +7,7 @@ import { formatDateTime } from '@/lib/dates';
 import { useFeatureLocked } from '@/modules/license/components/FeatureLocked';
 import { columnLabel } from '@/modules/settings/components/SyncCard';
 
-const deviceName = (a: string | null | undefined): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر');
+const deviceName = (a: string | null): string => (a === 'pc' ? 'الكمبيوتر' : a === 'android' ? 'الهاتف' : 'الجهاز الآخر');
 const show = (v: unknown): string => {
   if (v === null || v === undefined || v === '') return '—';
   if (typeof v === 'object') return 'قيمة سابقة';
@@ -67,7 +67,7 @@ export function ConflictBanner() {
             </div>
             {shown.slice(0, 1).map((c) => (
               <div key={c.id} className="mt-3 space-y-3">
-                <p className="text-xs text-muted">آخر تعديل: {formatDateTime(c.at)}{c.peer ? ` · جاء من ${deviceName(c.peer)}` : ''}</p>
+                <p className="text-xs text-muted">آخر تعديل: {formatDateTime(c.at)} · جاء من {deviceName(c.peer)}</p>
                 <div className="overflow-x-auto rounded-lg border border-border">
                   <table className="w-full text-sm">
                     <thead className="border-b border-border bg-background/70">

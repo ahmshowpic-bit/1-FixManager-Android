@@ -9,12 +9,6 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const backend = root + 'backend';
 const proofs = [
-  'revision-order-proof',
-  'revision-duplicate-proof',
-  'accounting-identity-proof',
-  'rules-refusal-proof',
-  'no-wipe-proof',
-  'section-refetch-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',
@@ -44,8 +38,6 @@ const proofs = [
   'sync-transaction-proof',
   'sync-truth-proof',
   'sync-diagnostics-facts-proof',
-  'sync-log-line-proof',
-  'startup-sweep-cost-proof',
   'sync-update-journal-proof',
   'ledger-proof',
   'ledger-dedupe-proof',

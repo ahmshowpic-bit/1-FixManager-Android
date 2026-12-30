@@ -80,16 +80,6 @@ const format = (l: SyncDiagLine): string => {
   return bits.join(' | ');
 };
 
-/** What happens next, in plain words, on the line the file keeps. The settings screen keeps its own rendering. */
-const NEXT_STEP: Record<SyncDiagOutcome, string> = {
-  ok: 'لا شيء مطلوب.',
-  blocked: 'ستتم المحاولة تلقائيًا عند فتح هذه البوابة؛ لا حاجة لأي خطوة يدوية.',
-  failed: 'ستُعاد المحاولة تلقائيًا، وكل تعديل محفوظ على هذا الهاتف.',
-  slow: 'تستمر المحاولة في الخلفية؛ لا حاجة لأي خطوة يدوية.',
-  idle: 'لا شيء مطلوب.',
-};
-const fileLine = (l: SyncDiagLine): string => `${format(l)} | next=${NEXT_STEP[l.outcome]}`;
-
 /** One line. Cheap: an array push and, at most, an append to a capped file. */
 export const recordSyncDiag = (line: Omit<SyncDiagLine, 'at'> & { at?: string }): void => {
   if (!enabled) return;
@@ -105,8 +95,8 @@ export const recordSyncDiag = (line: Omit<SyncDiagLine, 'at'> & { at?: string })
     if (!filePath) return;
     try {
       const st = fs.existsSync(filePath) ? fs.statSync(filePath) : null;
-      if (st && st.size > MAX_FILE_BYTES) fs.writeFileSync(filePath, lines.slice(-KEEP_ON_TRIM).map(fileLine).join('\n') + '\n');
-      else fs.appendFileSync(filePath, fileLine(full) + '\n');
+      if (st && st.size > MAX_FILE_BYTES) fs.writeFileSync(filePath, lines.slice(-KEEP_ON_TRIM).map(format).join('\n') + '\n');
+      else fs.appendFileSync(filePath, format(full) + '\n');
     } catch { /* a diagnostic that cannot be written must never break a sync */ }
   } catch { /* ignore */ }
 };

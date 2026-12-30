@@ -62,14 +62,3 @@ tells the owner what he will notice. Anything not verified is named as not verif
 3. Download the artifact and read the version **out of it** — APK manifest, or the installer's
    `app.asar` — before publishing, and again from the public URL afterwards.
 4. Publish, then report with the numbers from step 3.
-## The trap the emulator found (30 Dec 2026)
-
-An APK built with Gradle alone packages whatever web assets are **committed** in
-`android/app/src/main/assets/public`, not the current source. `./gradlew assembleDebug` does not run Vite;
-`npm run build` (`vite build:android` + `cap sync`) is what puts the app's real bundle there.
-
-The emulator job proved it the hard way: the same `index-*.js` hash kept appearing after a bundle-target change,
-because the job never rebuilt the web assets. Anything that builds an APK without `npm run build` first is
-testing, and shipping, last week's bundle. The release workflow runs the full build, so published builds are not
-affected — but any new job, script or quick local APK must run `npm run build` first, and this line exists so
-nobody has to rediscover it.

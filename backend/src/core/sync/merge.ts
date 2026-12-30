@@ -30,11 +30,6 @@ import {
   columnsOf, foreignKeys, isContentColumn, sameValue,
   type MergeTable, type Row,
 } from './canonical';
-import { compareRevision } from './revision';
-
-/** The tables whose rows are money: a repeat of one of them is a second payment unless the identity proves otherwise. */
-const ACCOUNTING_TABLES = new Set(['repair_payments', 'supplier_payments', 'supplier_payment_allocations',
-  'stock_movements', 'capital_transactions', 'profit_transactions']);
 
 export { DERIVED, LEDGER_TABLES, MERGE_ORDER, POLYMORPHIC, foreignKeys };
 export type { MergeTable, Row };
@@ -747,16 +742,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                   continue;
                 }
                 if (known === undefined) {
-                  // STEP 3: an accounting row arrives only with its identity. A movement that reaches this device with
-                  // no uid has no way to be recognised on the next pass, so it would be inserted again and again and the
-                  // totals would drift — the «مدفوعة تتحسب مرتين» the owner lived through. It is refused and filed, never
-                  // invented here: the sender must say which movement this is.
-                  if (ACCOUNTING_TABLES.has(tbl) && !uid && meta.__changeId) {
-                    await holdRejected(db, { tbl: tbl as MergeTable, remoteId, peer: bundle.from ?? null, row: values,
-                      message: 'صف حسابي وصل بلا معرّف، فما ينفعش نعرف إنه نفس الحركة لو رجع تاني.' });
-                    (result.rejected ??= []).push({ tbl, remoteId, why: 'an accounting row arrived without an identity' });
-                    continue;
-                  }
                   // A new row. Ledger rows are identified by uid alone: an identical amount at the same minute is a
                   // second real movement and lands as its own row.
                   if (tbl === 'repairs') {
@@ -809,48 +794,6 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 if (current) await settleAgreedQuestion(db, tbl, remoteId, current, values);
                 if (!current) { result.skipped.push({ tbl, remoteId, why: 'mapped row is gone' }); continue; }
                 const localUid = uid ?? (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, known))?.uid ?? null;
-
-                // A change this device has already applied, arriving again: the duplicate is counted and dropped here,
-                // before any tombstone or ledger reasoning can touch the row. The verdict comes from revision.ts — the
-                // same decision the standalone proof exercises — read against the provenance this device recorded when
-                // it applied the change (sync_field_state, 053): a column carries the author, sequence and acceptance
-                // stamp of the change that last wrote it, so a re-send of that exact change is recognisable without a
-                // new table.
-                if (acceptedAt && typeof seq === 'number' && author && current) {
-                  // Narrowed once into plain locals: the closure below loses the narrowing, and a type error here would
-                  // only be found by the gate rather than by the proof.
-                  const revAt: string = String(acceptedAt);
-                  const revSeq: number = Number(seq);
-                  const revAuthor: string = String(author);
-                  const carried = Object.keys(values).filter((k) => k !== 'deleted_at');
-                  // Nothing about this arrival would change the row: it is either a duplicate or a no-op. Only then is
-                  // the provenance consulted, so a change that carries a real difference is never short-circuited.
-                  const noDifference = carried.every((k) => sameValue(current[k], values[k]));
-                  if (carried.length && noDifference) {
-                    const marks = await db.all<{ column_name: string; author: string; seq: number; accepted_at: string | null }>(
-                      `SELECT column_name, author, seq, accepted_at FROM sync_field_state
-                        WHERE tbl = ? AND local_id = ? AND column_name IN (${carried.map(() => '?').join(',')})`,
-                      tbl, known, ...carried);
-                    const seen = new Map(marks.map((m) => [m.column_name, m]));
-                    // Every column whose provenance this device recorded must point at THIS change, and at least one
-                    // must: a column still carrying no stamp was never written by a change and cannot prove anything.
-                    const stamped = carried.filter((k) => seen.has(k));
-                    const all = stamped.length > 0 && stamped.every((k) => {
-                      const m = seen.get(k)!;
-                      return m.accepted_at === revAt && m.author === revAuthor && Number(m.seq) === revSeq;
-                    });
-                    if (all) {
-                      const held = seen.get(String(stamped[0]))!;
-                      const verdict = compareRevision(
-                        { at: revAt, seq: revSeq, device: revAuthor },
-                        { at: held.accepted_at ?? '', seq: Number(held.seq), device: held.author });
-                      if (verdict === 'same') {
-                        result.deduped[tbl] = (result.deduped[tbl] ?? 0) + 1;
-                        continue;
-                      }
-                    }
-                  }
-                }
                 const baseline = await baselineOf(db, tbl, known);
                 const base: Record<string, unknown> = { ...(meta.__base?.fields ?? baseline ?? {}) };
                 // Base reference values travel as the uid of the row they point at (ids are per-device); translate
@@ -954,12 +897,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 // Field by field. Only the fields the author changed are candidates; a parent row travelling with a
                 // child carries no __changed, so its candidates are the fields that differ from the agreed base —
                 // an unchanged parent therefore changes nothing here.
-                // An EMPTY list is not a claim that nothing changed: the recovery publisher (firestore.ts) sends a
-                // re-sent row as the whole row with `__changed: []`, because a re-send means «this row, all of it».
-                // Read as «no fields», it made every recovery arrival apply nothing, which is the six-hour loop: the
-                // row came back, the merge reasoned over zero candidates, wrote nothing, and the next pass sent it again.
-                const declared = meta.__changed && meta.__changed.length ? meta.__changed : null;
-                const candidates = (declared ?? contentCols.filter((k) => !(k in base) || !sameValue(values[k], base[k])))
+                const candidates = (meta.__changed ?? contentCols.filter((k) => !(k in base) || !sameValue(values[k], base[k])))
                   .filter((k) => isContentColumn(tbl, k) && k in values);
                 const apply: Row = {};
                 const appliedCols: string[] = [];
@@ -1109,13 +1047,14 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
               } catch (e) {
                 if (!isRowRejection(e)) throw e;
                 if (tbl === 'stock_movements') {
-                  // A movement is a delta, and this device's own cached number must never swallow it: the balance is
-                  // deliberately NOT read here. The row it is missing — the purchase that brought the item in — is on
-                  // the other device, and the automatic pass brings it. So the movement is parked against its item and
-                  // retried by every later merge. (An earlier draft read the balance and a last-attempt time and used
-                  // neither; both are gone rather than left to look like they decide something.)
+                  const itemId = values.item_id === undefined ? null : Number(values.item_id);
+                  const balance = itemId === null ? null : (await db.get<{ quantity: number }>('SELECT quantity FROM items WHERE id = ?', itemId))?.quantity ?? null;
+                  // A movement is a delta, and this device's own cached number must never swallow it. The row it is
+                  // missing — the purchase that brought the item in — is on the other device, and the automatic pass
+                  // brings it. So the movement is parked against its item and retried by every later merge.
                   const parked = await db.get<{ tries: number; at: string | null }>(
                     'SELECT tries, at FROM sync_waiting WHERE tbl = ? AND remote_id = ?', tbl, remoteId);
+                  const lastAt = parked?.at ? Date.parse(parked.at) : 0;
                   // This row is never a report: it is a movement waiting for the row that brought the item in, and the
                   // card counts it while it waits. Whatever an older build said about it not applying is no longer true.
                   await db.run("DELETE FROM sync_report WHERE tbl = 'stock_movements' AND remote_id = ?", remoteId);
