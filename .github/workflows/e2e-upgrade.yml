@@ -1,0 +1,121 @@
+name: e2e-upgrade
+
+# THE UPGRADE PROOF. Every other job in this repo installs the app on a device with no past: a fresh database, no shop,
+# no history. The owner's phone is never in that state — 1.0.151 was installed over 1.0.150 with his real data on it,
+# and that is the only run that has ever failed to open. So this job does exactly that: it installs the APK the store is
+# serving right now, launches it, then installs the new build OVER it with `adb install -r` (same package, same signing
+# key, data kept) and looks at what the screen actually shows.
+#
+# Both APKs must be signed with the same certificate or Android refuses the upgrade with INSTALL_FAILED_UPDATE_INCOMPATIBLE,
+# so the new build here is the real release APK (release keystore), not a debug one. The screenshots are kept either way:
+# a red job whose evidence nobody can look at is worth less than a green one nobody trusts.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/e2e-upgrade.yml'
+
+permissions: { contents: read }
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || echo 'no /dev/kvm — the emulator will fall back to software and may be too slow'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build the new release APK (the same shape the store would get)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npm run install:all
+          npm run build
+          keystore="$RUNNER_TEMP/fixmanager-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          keytool -list -v -keystore "$keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/keystore.txt"
+          alias=$(sed -n 's/^Alias name: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)
+          # build.gradle reads the signing material from the environment, the same four variables the release gate sets.
+          {
+            echo "ANDROID_KEYSTORE_PATH=$keystore"
+            echo "ANDROID_KEYSTORE_ALIAS=$alias"
+            echo "ANDROID_KEYSTORE_TYPE=$(sed -n 's/^Keystore type: //p' "$RUNNER_TEMP/keystore.txt" | head -n 1)"
+          } >> "$GITHUB_ENV"
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          ls -l app/build/outputs/apk/release/
+
+      - name: Download the APK the store is serving today
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/store.apk" https://ahmshowpic-bit.github.io/store/FixManager.apk
+          curl -fsSL -o "$RUNNER_TEMP/store-version.json" https://ahmshowpic-bit.github.io/store/version.json || true
+          ls -l "$RUNNER_TEMP/store.apk"
+          cat "$RUNNER_TEMP/store-version.json" || true
+          aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort | tail -n 1)
+          "$aapt" dump badging "$RUNNER_TEMP/store.apk" | grep '^package:' || true
+
+      - name: Install the store build, then upgrade it, and look at both screens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 30
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            set -x
+            adb wait-for-device
+            adb shell input keyevent 82 || true
+            # 1. what the shop has now
+            adb install -r "$RUNNER_TEMP/store.apk"
+            adb shell monkey -p com.shop.maintenance -c android.intent.category.LAUNCHER 1
+            sleep 40
+            adb exec-out screencap -p > "$RUNNER_TEMP/01-before-store-build.png"
+            adb shell pidof com.shop.maintenance
+            # 2. the upgrade, exactly as a phone does it: same package, same key, data kept
+            adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb shell am force-stop com.shop.maintenance
+            adb shell monkey -p com.shop.maintenance -c android.intent.category.LAUNCHER 1
+            sleep 60
+            adb exec-out screencap -p > "$RUNNER_TEMP/02-after-upgrade.png"
+            adb shell dumpsys window | grep -i mCurrentFocus || true
+            adb shell pidof com.shop.maintenance
+            sleep 30
+            adb exec-out screencap -p > "$RUNNER_TEMP/03-after-upgrade-late.png"
+            adb logcat -d -t 800 > "$RUNNER_TEMP/upgrade-logcat.txt" || true
+            grep -iE 'FATAL|AndroidRuntime|SyntaxError|WebView' "$RUNNER_TEMP/upgrade-logcat.txt" | tail -40 || true
+
+      - name: Keep what the screens showed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-evidence
+          path: |
+            ${{ runner.temp }}/01-before-store-build.png
+            ${{ runner.temp }}/02-after-upgrade.png
+            ${{ runner.temp }}/03-after-upgrade-late.png
+            ${{ runner.temp }}/upgrade-logcat.txt
+          if-no-files-found: warn
