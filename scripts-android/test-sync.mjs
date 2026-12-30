@@ -44,6 +44,7 @@ const proofs = [
   'sync-transaction-proof',
   'sync-truth-proof',
   'sync-diagnostics-facts-proof',
+  'sync-log-line-proof',
   'sync-update-journal-proof',
   'ledger-proof',
   'ledger-dedupe-proof',
