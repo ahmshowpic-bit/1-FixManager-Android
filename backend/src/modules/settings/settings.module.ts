@@ -29,12 +29,12 @@ const S = {
   create: { body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200, 'كلمة المرور طويلة جداً') }) },
   restore: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200), confirm: z.literal(true, { error: 'يجب تأكيد الاسترجاع' }) }) },
   pinVerify: { body: z.strictObject({ pin: pin }) },
-  pinSet: { body: z.strictObject({ pin: pin, currentPin: await pin.optional() }) },
+  pinSet: { body: z.strictObject({ pin: pin, currentPin: pin.optional() }) },
   pinRecover: { body: z.strictObject({ recoveryKey: z.string({ error: 'مفتاح الاسترجاع مطلوب' }).trim().min(1, 'مفتاح الاسترجاع مطلوب').max(64) }) },
   byName: { params: z.strictObject({ name }) },
   login: { body: z.strictObject({ who: z.union([z.literal('manager'), z.number().int().positive()], { error: 'اختر الشخص أولاً' }), pin: pin }) },
   staffCreate: { body: z.strictObject({ name: techName, pin: pin }) },
-  staffUpdate: { params: z.strictObject({ id: z.coerce.number().int().positive() }), body: z.strictObject({ name: techName.optional(), pin: await pin.optional(), active: z.boolean().optional() })
+  staffUpdate: { params: z.strictObject({ id: z.coerce.number().int().positive() }), body: z.strictObject({ name: techName.optional(), pin: pin.optional(), active: z.boolean().optional() })
     .refine((b) => Object.values(b).some((v) => v !== undefined), 'لا توجد حقول للتعديل') },
   activity: { query: z.object({ actor: z.string().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }) },
   verify: { params: z.strictObject({ name }), body: z.strictObject({ password: z.string({ error: 'كلمة المرور مطلوبة' }).min(1, 'كلمة المرور مطلوبة').max(200) }) },

@@ -94,6 +94,7 @@ jobs:
             adb install -r "$RUNNER_TEMP/store.apk"
             adb shell monkey -p com.shop.maintenance -c android.intent.category.LAUNCHER 1
             sleep 40
+            adb exec-out screencap > "$RUNNER_TEMP/01-before-store-build.raw"
             adb exec-out screencap -p > "$RUNNER_TEMP/01-before-store-build.png"
             adb shell pidof com.shop.maintenance
             # 2. the upgrade, exactly as a phone does it: same package, same key, data kept
@@ -101,13 +102,49 @@ jobs:
             adb shell am force-stop com.shop.maintenance
             adb shell monkey -p com.shop.maintenance -c android.intent.category.LAUNCHER 1
             sleep 60
+            adb exec-out screencap > "$RUNNER_TEMP/02-after-upgrade.raw"
             adb exec-out screencap -p > "$RUNNER_TEMP/02-after-upgrade.png"
             adb shell dumpsys window | grep -i mCurrentFocus || true
             adb shell pidof com.shop.maintenance
             sleep 30
+            adb exec-out screencap > "$RUNNER_TEMP/03-after-upgrade-late.raw"
             adb exec-out screencap -p > "$RUNNER_TEMP/03-after-upgrade-late.png"
             adb logcat -d -t 800 > "$RUNNER_TEMP/upgrade-logcat.txt" || true
             grep -iE 'FATAL|AndroidRuntime|SyntaxError|WebView' "$RUNNER_TEMP/upgrade-logcat.txt" | tail -40 || true
+
+
+      - name: The screen must not be blank (a white screen is a failure, not a screenshot)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1.0.151 white-screened because a stray `await` in a zod schema object became top-level await in the bundle and
+          # every WebView refused the whole file with «Uncaught SyntaxError: Unexpected reserved word». The job still went
+          # green: it only proved that adb worked. This step reads the pixels.
+          python3 - "$RUNNER_TEMP" <<'PYSHOT'
+          import sys, os, struct
+          tmp = sys.argv[1]
+          # 01 is the build the store serves today, kept as evidence only: it is expected to be blank on a WebView this
+          # old (its bundle carries top-level await). 02 and 03 are the build under test, and those must render.
+          shots = [f for f in sorted(os.listdir(tmp)) if f.endswith('.raw') and not f.startswith('01')]
+          if not shots:
+              print('::error::no screenshot was taken'); raise SystemExit(1)
+          for name in shots:
+              data = open(os.path.join(tmp, name), 'rb').read()
+              w, h, fmt = struct.unpack('<III', data[:12])
+              px = data[12:]
+              n = w * h
+              # RGBA (1) or RGBX (2): look at the first three channels of every pixel
+              step = 4 if fmt in (1, 2) else 3
+              busy = 0
+              for i in range(0, min(len(px), n * step), step):
+                  r, g, b = px[i], px[i + 1], px[i + 2]
+                  if not (r > 235 and g > 235 and b > 235):
+                      busy += 1
+              pct = 100.0 * busy / max(1, n)
+              print(f'{name}: {w}x{h} fmt={fmt} {pct:.2f}% of the screen is not white')
+              if pct < 1.0:
+                  print(f'::error::{name} is a blank white screen — the app did not render'); raise SystemExit(1)
+          PYSHOT
 
       - name: Keep what the screens showed
         if: always()
