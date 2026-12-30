@@ -14,13 +14,18 @@ import { NodeADb } from '../backend/src/core/database/adb-node';
 import { downloadBootstrap, isSeedOnly } from '../backend/src/core/sync/protocol';
 import type { FirestoreClient } from '../backend/src/core/sync/firestoreClient';
 
+// The migrations live beside this file, not beside the runner's working directory: the gate runs every proof with
+// cwd=backend, and resolving from cwd sent these proofs looking for backend/backend/src/migrations.
+const here = path.dirname(new URL(import.meta.url).pathname);
+const MIGRATIONS = path.join(here, '../backend/src/migrations');
+
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nowipe-'));
 const caps = { sqliteVersion: '3.50', fts5: true, fts5Trigram: true };
 const opened = openDatabase({ path: path.join(tmp, 'phone.db'), key: crypto.randomBytes(32) });
-migrate({ db: opened.db, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: caps });
+migrate({ db: opened.db, dir: MIGRATIONS, capabilities: caps });
 const db = new NodeADb(opened.db);
 const raw = opened.db;
 

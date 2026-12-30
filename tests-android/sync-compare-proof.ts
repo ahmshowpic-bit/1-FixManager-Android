@@ -11,11 +11,16 @@ import { buildContainer } from '../backend/src/container';
 import { MiniRouter, dispatch } from '../backend/src/bridge/miniexpress';
 import { createErrorHandler } from '../backend/src/core/errors/errorHandler';
 
+// The migrations live beside this file, not beside the runner's working directory: the gate runs every proof with
+// cwd=backend, and resolving from cwd sent these proofs looking for backend/backend/src/migrations.
+const here = path.dirname(new URL(import.meta.url).pathname);
+const MIGRATIONS = path.join(here, '../backend/src/migrations');
+
 let pass = 0, fail = 0;
 const check = (n: string, c: boolean, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'} ${n}${x ? ' — ' + x : ''}`); c ? pass++ : fail++; };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
 const opened = openDatabase({ path: path.join(tmp, 'shop.db'), key: crypto.randomBytes(32) });
-migrate({ db: opened.db, dir: path.join(process.cwd(), 'backend/src/migrations'), capabilities: { sqliteVersion: '3.50', fts5: true, fts5Trigram: true } });
+migrate({ db: opened.db, dir: MIGRATIONS, capabilities: { sqliteVersion: '3.50', fts5: true, fts5Trigram: true } });
 const db = new NodeADb(opened.db);
 const c = buildContainer({ db, capabilities: (opened as unknown as { capabilities: unknown }).capabilities } as never);
 if (!(c.routers['/settings'] instanceof MiniRouter)) {
