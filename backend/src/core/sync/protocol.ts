@@ -1164,6 +1164,24 @@ async function replacePhoneDataLocked(db: ADb): Promise<{ state: BootstrapState 
 }
 
 /**
+ * Re-fetch one section of a snapshot instead of restarting the transfer. Drops the staged rows for that table and the chunk
+ * records that carry it; nothing else. Bounded to two attempts so a genuinely broken section still ends in the retry path
+ * with its name, rather than looping.
+ */
+export async function refetchSection(db: ADb, generation: number, manifest: BootstrapManifest, tbl: string): Promise<boolean> {
+  const key = `sync_bootstrap_refetch_${generation}_${tbl}`;
+  const tries = Number(await setting(db, key) ?? 0) || 0;
+  if (tries >= 2) return false;
+  await putSetting(db, key, String(tries + 1));
+  const carriers = manifest.chunks.filter((c) => !c.sections || !c.sections.length || c.sections.includes(tbl));
+  await txFor(db).run(async () => {
+    await db.run('DELETE FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ?', generation, tbl);
+    for (const c of carriers) await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation = ? AND chunk_id = ?', generation, c.id);
+  });
+  return true;
+}
+
+/**
  * Verification failed on snapshot-derived data (count may match while values/references do
  * not — e.g. chunks mixed across generations): never present it as done and never ask the
  * owner to fix it. Wipe the partial snapshot and restart THIS generation cleanly, bounded
@@ -1584,6 +1602,13 @@ export async function downloadBootstrap(
       'SELECT COUNT(*) AS n FROM sync_bootstrap_stage WHERE generation = ? AND tbl = ?', generation, tbl))?.n ?? 0;
     if (stagedCount !== (manifest.tables[tbl]?.count ?? 0)) {
       const detail = `staged-count:${tbl}`;
+      // CONDITION: a section that does not match is re-fetched by name. Only the staged rows for this table and the chunk
+      // records that carry it are dropped, so the next pass downloads exactly those chunks again. The rest of the batch
+      // stays staged, live data is untouched, and the whole transfer is not restarted. A section that keeps disagreeing
+      // after two attempts falls through to the retry request below, with the section named.
+      if (await refetchSection(db, generation, manifest, tbl)) {
+        return { state: 'bootstrapping', detail: `refetch:${tbl}`, chunksDone: applied.size, chunksTotal: manifest.chunks.length };
+      }
       const restarted = await autoRestartSnapshot(db, generation, detail);
       if (restarted) return { state: 'bootstrapping', detail: 'auto-restart', chunksDone: 0, chunksTotal: manifest.chunks.length };
       // Bounded same-generation restarts exhausted: the old code parked in

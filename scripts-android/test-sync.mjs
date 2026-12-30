@@ -14,6 +14,7 @@ const proofs = [
   'accounting-identity-proof',
   'rules-refusal-proof',
   'no-wipe-proof',
+  'section-refetch-proof',
   'compare-resend-proof',
   'compare-route-error-proof',
   'headline-figures-proof',
