@@ -57,5 +57,9 @@ export default defineConfig({
   },
   define: { 'import.meta.env.VITE_ANDROID_PERSONAL': JSON.stringify('true') },
   base: './',
-  build: { outDir: 'dist-android', sourcemap: false, target: 'es2022' },
+  // es2019, not es2022: the bundle runs inside the phone's own System WebView, which is whatever the customer's device has
+  // — often years behind. An es2022 bundle throws «SyntaxError: Unexpected token '='» on an older WebView and the app shows a
+  // blank white screen with no message at all, which is the worst possible failure. Found on a real API 30 emulator: the app
+  // started, the WebView loaded the bundle, and the screen stayed white. es2019 is parsed by every WebView still in service.
+  build: { outDir: 'dist-android', sourcemap: false, target: 'es2019' },
 });
