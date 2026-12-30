@@ -58,11 +58,11 @@ jobs:
       - name: Boot the emulator, install the real app, and look at it
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ inputs.api_level }}
+          api-level: ${{ inputs.api_level || '34' }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-boot-timeout: ${{ inputs.boot_timeout_minutes }}
+          emulator-boot-timeout: ${{ inputs.boot_timeout_minutes || '20' }}
           script: |
             set -x
             adb wait-for-device
