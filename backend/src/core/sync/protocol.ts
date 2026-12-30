@@ -998,6 +998,10 @@ export async function noteAuthorisationCleared(db: ADb): Promise<void> {
 }
 
 const SECTIONS_KEY = 'sync_bootstrap_sections';
+/** How many chunks the transfer has finished — the same key the bootstrap status reads. Defined here because 1.0.150 used
+ *  it without defining it: the typecheck that would have caught it did not exist when that build was cut, and adopting a
+ *  verified snapshot threw at its last step. It is the one type error standing between the known-good app and a gate pass. */
+const CHUNKS_DONE_KEY = 'sync_bootstrap_chunks_done';
 const APPLIED_ROWS_KEY = 'sync_bootstrap_applied_rows';
 
 async function storedSectionProgress(db: ADb): Promise<BootstrapSectionProgress[]> {
