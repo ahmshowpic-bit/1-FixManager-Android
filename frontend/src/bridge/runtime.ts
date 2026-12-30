@@ -119,8 +119,10 @@ async function init(): Promise<{ app: MiniRouter; container: Container }> {
 
 async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   if (!platform) throw new Error('bridge not configured');
-  const db = await timed('DB_OPEN', () => withDeadline('DB_OPEN', platform.openDb(), 30_000));
-  await timed('MIGRATIONS', () => withDeadline('MIGRATIONS', platform.migrate(db), 120_000));
+  // captured once: the closures below run inside promises, where a module-level `let` is not narrowed to non-null
+  const plat = platform;
+  const db = await timed('DB_OPEN', () => withDeadline('DB_OPEN', plat.openDb(), 30_000));
+  await timed('MIGRATIONS', () => withDeadline('MIGRATIONS', plat.migrate(db), 120_000));
   // A restore replaced the database: its journal is a new one, so the old id (and any ack written for it) must not be
   // able to mark this journal's work as delivered.
   if (consumeSyncInstanceReset()) {
@@ -134,7 +136,7 @@ async function initOnce(): Promise<{ app: MiniRouter; container: Container }> {
   const openWindow = await timed('JOURNAL_WINDOW', async () => journalWindow(db).catch(() => ({ applying: false, since: null as string | null })));
   await resetJournalWindow(db);
   if (openWindow.applying) console.warn('[bridge] the journal was left paused by an earlier run; cleared and swept', openWindow);
-  const fts5Trigram = await timed('FTS_PROBE', () => withDeadline('FTS_PROBE', platform.probeFts5Trigram(db), 20_000));
+  const fts5Trigram = await timed('FTS_PROBE', () => withDeadline('FTS_PROBE', plat.probeFts5Trigram(db), 20_000));
   const container = buildContainer({ db, androidShopName: true, strictDrawer: true, codePrefix: PREFIX_ANDROID, capabilities: { fts5Trigram } });
   // Pin this device's row-id block so a merge with the computer can never allocate the same id twice. A device id
   // that cannot be read is already a licence-level failure; ids then stay as they are and the next start pins them.
