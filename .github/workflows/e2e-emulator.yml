@@ -58,11 +58,14 @@ jobs:
       - name: Boot the emulator, install the real app, and look at it
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ inputs.api_level || '34' }}
-          target: google_apis
+          api-level: ${{ inputs.api_level || '30' }}
+          target: default
           arch: x86_64
           disable-animations: true
-          emulator-boot-timeout: ${{ inputs.boot_timeout_minutes || '20' }}
+          emulator-boot-timeout: ${{ inputs.boot_timeout_minutes || '30' }}
+          # A hosted runner has no GPU and sometimes no KVM: a lighter image and no snapshot/audio/boot animation is the
+          # difference between booting and timing out. API 30 default is the lightest image that still runs a modern app.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
             set -x
             adb wait-for-device
