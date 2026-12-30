@@ -4,6 +4,11 @@ name: e2e-emulator
 # system: the owner asked for tests with the actual apps running, and a green tick that meant less than it looked is worse
 # than an honest gap. Manual only — it never runs on a push, so it can never delay or block a release.
 on:
+  # A workflow_dispatch trigger only appears in the API once the workflow exists on the default branch, and main is kept
+  # stable on purpose. So the job also runs when this file itself changes: that is enough to run it from a branch without
+  # touching main.
+  push:
+    paths: ['.github/workflows/e2e-emulator.yml']
   workflow_dispatch:
     inputs:
       api_level:
