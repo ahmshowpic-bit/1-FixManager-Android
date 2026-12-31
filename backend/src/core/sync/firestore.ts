@@ -421,6 +421,10 @@ function mergeInto(total: MergeResult, one: MergeResult): void {
  * that either landed or were parked waiting for a parent. A gap stops it — that is what keeps a rejected row from
  * being acked as if it had applied.
  */
+/** When the snapshot was last published and how many times in a row it failed to stand: the growing wait between tries. */
+export const BOOTSTRAP_PUBLISH_AT_KEY = 'sync_bootstrap_publish_at';
+export const BOOTSTRAP_PUBLISH_TRIES_KEY = 'sync_bootstrap_publish_tries';
+
 export const advanceThrough = (from: number, landed: ReadonlySet<number>, parked: ReadonlySet<number> = new Set()): number => {
   let t = from;
   while (landed.has(t + 1) || parked.has(t + 1)) t += 1;
@@ -923,7 +927,16 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       }
       const manifest = await contain('bootstrap-manifest', () => readManifest(ctx.client, control!.generation), null);
       if (!manifest) {
-        await contain('bootstrap-publish', () => publishBootstrap(db, ctx.client, control!.generation, control!.phoneInstance), null);
+        // A publish that does not stand used to be retried on every tick, and each retry rewrites the whole snapshot —
+        // the one thing here that can spend a day's write allowance in an hour. One a minute, then doubling.
+        const due = Number(await setting(db, BOOTSTRAP_PUBLISH_AT_KEY).catch(() => null) ?? 0);
+        const tries = Number(await setting(db, BOOTSTRAP_PUBLISH_TRIES_KEY).catch(() => null) ?? 0);
+        const wait = Math.min(10 * 60_000, 60_000 * 2 ** Math.min(4, Math.max(0, tries)));
+        if (!due || Date.now() - due >= wait) {
+          await putSetting(db, BOOTSTRAP_PUBLISH_AT_KEY, String(Date.now())).catch(() => undefined);
+          await putSetting(db, BOOTSTRAP_PUBLISH_TRIES_KEY, String(tries + 1)).catch(() => undefined);
+          await contain('bootstrap-publish', () => publishBootstrap(db, ctx.client, control!.generation, control!.phoneInstance), null);
+        }
       } else {
         await contain('bootstrap-ack-check', () => checkBootstrapAck(db, ctx.client), undefined);
       }
