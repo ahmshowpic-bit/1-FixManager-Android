@@ -14,8 +14,9 @@ const OFFLINE = /fetch failed|failed to fetch|networkerror|network request faile
 // token refreshes itself and the shop session only names the shop, so demanding a Google
 // re-link for it sent the owner in circles. Only a real auth failure (401 / auth/*) is a session.
 const NOT_AUTHORISED = /permission-denied|permission_denied|unauthenticated|unauthorized|\b40[13]\b/i;
-// Google's own refusal when the allowance is spent: 429 RESOURCE_EXHAUSTED. It used to fall into «other» and reach the
-// card as a generic sentence that hid the one fact that mattered — nothing is wrong with his data or his account.
+// Google's own refusal — 429 RESOURCE_EXHAUSTED — when too much is asked for at once, or when a day's allowance is spent.
+// It used to fall into «other» and reach the card as a generic sentence that hid the one fact that mattered: nothing is
+// wrong with his data or his account, and the program is waiting, not failing.
 const QUOTA = /429|resource[_ ]exhausted|quota exceeded|quota_exceeded|too many requests/i;
 const SESSION = /invalid_grant|auth\/(?:user-token-expired|invalid-user-token|user-disabled|user-not-found|requires-recent-login|invalid-credential)/i;
 const ARABIC = /[\u0600-\u06FF]/;
@@ -50,7 +51,7 @@ export const failureText = (e: unknown): string => {
     case 'not-authorised':
       return 'لم يوافق الكمبيوتر على هذا الهاتف بعد. اترك الكمبيوتر مفتوحًا، وأدخل كود الربط الظاهر على شاشته في بطاقة المزامنة.';
     case 'quota':
-      return 'خلصت حصة المزامنة مع جوجل دلوقتي. عملك محفوظ على الجهاز زي ما هو، والبرنامج هيحاول تاني لوحده بعد شوية — مش محتاج تعمل حاجة.';
+      return 'خدمة المزامنة مشغولة دلوقتي، فالبرنامج بيهدي شوية ويرجع لوحده. شغلك محفوظ على الجهاز زي ما هو — مش محتاج تعمل حاجة.';
     default: {
       const raw = String((e as Error)?.message ?? e ?? '').trim();
       return raw && ARABIC.test(raw) && !TECHNICAL.test(raw) ? raw : 'لم تكتمل المزامنة. عملك محفوظ، وستتم المحاولة تلقائيًا مرة أخرى.';
