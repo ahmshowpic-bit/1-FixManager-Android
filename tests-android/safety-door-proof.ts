@@ -139,11 +139,16 @@ const names = [
   'pre-migration-v61-to-v62-2026-12-30T20-14-00.db',
   'backup-2026-12-30.msbak', 'notes.txt',
 ];
+// five copies, keep three: the two oldest go, and the stray file is not counted as a copy
 const prune = safetyCopiesToPrune(names);
 check(`pruning keeps the newest ${SAFETY_COPY_KEEP} copies and only those`,
-  prune.join(',') === names.slice(0, 3).join(','), prune.join(','));
+  prune.join(',') === names.slice(0, 2).join(','), prune.join(','));
+// the oldest is protected (it is the one on screen): only the second oldest may go
 const protectedPrune = safetyCopiesToPrune(names, SAFETY_COPY_KEEP, [names[0]]);
-check('pruning never returns the copy it was told to protect', !protectedPrune.includes(names[0]) && protectedPrune.length === 2, protectedPrune.join(','));
+check('pruning never returns the copy it was told to protect',
+  !protectedPrune.includes(names[0]) && protectedPrune.join(',') === names[1], protectedPrune.join(','));
+check('pruning leaves a directory alone when it holds no more than the keep count',
+  safetyCopiesToPrune(names.slice(2, 5)).length === 0, safetyCopiesToPrune(names.slice(2, 5)).join(','));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
