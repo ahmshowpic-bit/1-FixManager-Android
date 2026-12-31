@@ -60,6 +60,8 @@ const proofs = [
   'safety-door-proof',
   // The queue's head of line: a row the peer is holding is not this device's outstanding work.
   'held-queue-proof',
+  // The nudge that keeps the phone syncing with the screen off.
+  'reconcile-nudge-proof',
 ];
 let failed = 0;
 for (const name of proofs) {

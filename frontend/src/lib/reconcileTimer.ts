@@ -42,6 +42,32 @@ const tickFromEnv = (): number => {
   return Number.isFinite(raw) && raw >= 20 ? raw : RECONCILE_TICK_MS;
 };
 
+/** The window event the native foreground service dispatches (SyncNudge.java). One name, used on both sides. */
+export const RECONCILE_NUDGE_EVENT = 'syncNudge';
+
+/**
+ * Binds the native nudge to the timer's own tick.
+ *
+ * With the screen off Android suspends the page's timers, so the pass stops — the process is alive and nothing happens.
+ * The service wakes the page with a window event instead, and this answers it by running the same tick the timer runs,
+ * gate and all: the pass still decides for itself whether it is due, so a nudge can never make it run twice.
+ * Idempotent: a second call binds nothing, so a screen that mounts twice cannot double the tick.
+ */
+export function bindReconcileNudge(
+  timer: Pick<ReconcileTimer, 'tick'>,
+  win: { addEventListener(name: string, fn: () => void): void } | null = typeof window === 'undefined' ? null : window,
+): boolean {
+  if (!win) return false;
+  if (boundNudge) return false;
+  boundNudge = true;
+  win.addEventListener(RECONCILE_NUDGE_EVENT, () => { void timer.tick(); });
+  return true;
+}
+let boundNudge = false;
+
+/** Proofs bind more than once; the app never does. */
+export const resetNudgeBindingForProof = (): void => { boundNudge = false; };
+
 export function startReconcileTimer(o: ReconcileTimerOptions): ReconcileTimer {
   const interval = o.intervalMs ?? tickFromEnv();
   const schedule = o.schedule ?? ((fn, ms) => setTimeout(fn, ms));

@@ -28,7 +28,7 @@ import { clearSyncDiagBuffer, maskDiag, recordSyncDiag, setSyncDiagEnabled, sync
 import { lastSyncAttemptAt, lastSyncError, lastSyncErrorAt, syncInFlight } from '../lib/syncAutoRun';
 import { failureText } from '../../../backend/src/core/sync/failureText';
 import { startRestFeed, type RestFeed } from '../lib/restFeed';
-import { startReconcileTimer, type ReconcileTimer } from '../lib/reconcileTimer';
+import { bindReconcileNudge, startReconcileTimer, type ReconcileTimer } from '../lib/reconcileTimer';
 import { requestBatteryExemption, syncBackgroundPersistent } from '../lib/syncBackground';
 import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
@@ -260,6 +260,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
   const ensureReconcileTimer = (): void => {
     if (!syncActive()) return;
     reconcileTimer ??= startReconcileTimer({ pass: reconcilePass, due: reconcileDue });
+    // the native foreground service wakes this page when the screen is off; the same tick, its own gate
+    if (reconcileTimer) bindReconcileNudge(reconcileTimer);
   };
   const stopReconcileTimer = (): void => { reconcileTimer?.stop(); reconcileTimer = null; };
   // In-app supervisor: runs from launch on every page/background, heals a dead

@@ -24,6 +24,8 @@ public class MainActivity extends BridgeActivity {
   super.onCreate(state);
   StartupTrace.write("bridge activity created");
   try { StartupTrace.attach(getBridge()); } catch (Throwable t) { StartupTrace.write("could not attach to the webview: " + t); }
+  // the background service wakes the page through this, so a suspended timer is not a stopped shop
+  try { SyncNudge.attach(getBridge()); } catch (Throwable t) { StartupTrace.write("could not attach the sync nudge: " + t); }
   // Light first frame: the WebView is still empty right now and would otherwise paint black until the page's
   // first frame arrives. This is the «black flash» seen when opening the app.
   com.getcapacitor.Bridge bridge=getBridge();

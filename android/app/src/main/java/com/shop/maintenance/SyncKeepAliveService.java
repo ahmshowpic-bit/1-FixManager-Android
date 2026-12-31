@@ -7,7 +7,10 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
 import androidx.core.app.NotificationCompat;
 
 /**
@@ -35,6 +38,19 @@ public class SyncKeepAliveService extends Service {
  public static final String DEFAULT_TEXT = "بيانات المحل بتتطابق مع الكمبيوتر وانت مش فاتح البرنامج.";
  private boolean persistent = false;
  private long lastUpdateAt = 0L;
+ /**
+  * The screen going off must not stop the shop syncing. A foreground service keeps the PROCESS alive; it does not keep
+  * the page's timers running, and it does not keep the CPU awake. So the service holds a partial wake lock while its
+  * banner is up, and wakes the page itself once a minute (SyncNudge) — a call from the app is not a timer and runs even
+  * when the page's timers are suspended.
+  */
+ public static final long NUDGE_MS = 60000L;
+ private PowerManager.WakeLock lock = null;
+ private final Handler nudgeHandler = new Handler(Looper.getMainLooper());
+ private final Runnable nudge = new Runnable(){ @Override public void run(){
+  try { SyncNudge.nudge(); } catch (Throwable ignored) { }
+  nudgeHandler.postDelayed(this, NUDGE_MS);
+ }};
  private final android.os.Handler watchdog = new android.os.Handler(android.os.Looper.getMainLooper());
  private final Runnable stale = new Runnable(){ @Override public void run(){
   if(persistent) return;   // the background sync is meant to stay; nothing to expire
@@ -46,6 +62,11 @@ public class SyncKeepAliveService extends Service {
   if(intent != null && intent.getBooleanExtra("persistent", false)) persistent = true;
   if(intent != null && intent.getBooleanExtra("persistent", false) == false && intent.hasExtra("persistent")) persistent = false;
   watchdog.removeCallbacks(stale); watchdog.postDelayed(stale, STALE_MS);
+  try{
+   if(lock==null){PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"fixmanager:sync");lock.setReferenceCounted(false);}
+   if(!lock.isHeld())lock.acquire();
+  }catch(Throwable ignored){}
+  nudgeHandler.removeCallbacks(nudge); nudgeHandler.postDelayed(nudge, NUDGE_MS);
   try{
    if(Build.VERSION.SDK_INT>=26){NotificationManager m=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);if(m.getNotificationChannel(CH)==null)m.createNotificationChannel(new NotificationChannel(CH,"المزامنة مع الكمبيوتر",NotificationManager.IMPORTANCE_LOW));}
    int pct = intent != null ? intent.getIntExtra("progress", -1) : -1;
@@ -63,6 +84,13 @@ public class SyncKeepAliveService extends Service {
   // A persistent banner is the app's own promise that the shop keeps syncing: let Android restart it if it is killed.
   return persistent ? START_STICKY : START_NOT_STICKY;
  }
- @Override public void onDestroy(){watchdog.removeCallbacksAndMessages(null);try{stopForeground(Service.STOP_FOREGROUND_REMOVE);}catch(Exception ignored){}super.onDestroy();}
+ @Override public void onDestroy(){
+  watchdog.removeCallbacksAndMessages(null);
+  nudgeHandler.removeCallbacksAndMessages(null);
+  try{ if(lock!=null && lock.isHeld())lock.release(); }catch(Throwable ignored){}
+  lock=null;
+  try{stopForeground(Service.STOP_FOREGROUND_REMOVE);}catch(Exception ignored){}
+  super.onDestroy();
+ }
  @Override public IBinder onBind(Intent intent){return null;}
 }
