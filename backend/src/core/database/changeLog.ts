@@ -42,11 +42,15 @@ export async function journalWindow(db: ADb): Promise<{ applying: boolean; since
  */
 export const PEER_HELD_KEY = 'sync_peer_held';
 
-/** SQL condition on an alias `c` of change_log: true when the peer is holding this row, so it is not this device's work. */
+/**
+ * SQL condition on an alias of change_log: true when the peer is holding this row, so it is not this device's work.
+ * The held keys arrive as a JSON parameter (peerHeldKeys), so this condition never reads settings itself: a query that
+ * touches two tables by name is a query a reader cannot reason about at a glance, and one the suite's fakes mis-read.
+ * COALESCE keeps a change whose row has no uid yet: it must never be dropped by a NULL comparison.
+ */
 export const heldByPeerSql = (alias = 'c'): string =>
-  `EXISTS (SELECT 1 FROM sync_uid s WHERE s.tbl = ${alias}.tbl AND s.local_id = ${alias}.row_id
-             AND (${alias}.tbl || ':' || s.uid) IN
-                 (SELECT value FROM json_each(COALESCE((SELECT value FROM settings WHERE key = '${PEER_HELD_KEY}'), '[]'))))`;
+  `COALESCE((SELECT s.uid FROM sync_uid s WHERE s.tbl = ${alias}.tbl AND s.local_id = ${alias}.row_id), '')
+     NOT IN (SELECT value FROM json_each(?))`;
 
 /** The held keys as written by the peer's acknowledgement. */
 export async function peerHeldKeys(db: ADb): Promise<string[]> {
@@ -61,8 +65,8 @@ export async function pendingChanges(db: ADb, limit = 500): Promise<ChangeEntry[
   const rows = await db.all<{ seq: number; at: string; tbl: string; row_id: number; op: ChangeEntry['op']; actor: string | null; doc_id: string | null; row_json: string | null; base_json: string | null; wire_json: string | null; frozen_at: string | null }>(
     `SELECT c.seq, c.at, c.tbl, c.row_id, c.op, c.actor, c.doc_id, c.row_json, c.base_json, c.wire_json, c.frozen_at
        FROM change_log c
-      WHERE c.sent_at IS NULL AND c.superseded_at IS NULL AND NOT ${heldByPeerSql('c')}
-      ORDER BY c.seq LIMIT ?`, limit);
+      WHERE c.sent_at IS NULL AND c.superseded_at IS NULL AND ${heldByPeerSql('c')}
+      ORDER BY c.seq LIMIT ?`, JSON.stringify(await peerHeldKeys(db)), limit);
   return rows.map((r) => ({ seq: r.seq, at: r.at, tbl: r.tbl, rowId: r.row_id, op: r.op, actor: r.actor, docId: r.doc_id, rowJson: r.row_json, baseJson: r.base_json, wireJson: r.wire_json, frozenAt: r.frozen_at }));
 }
 

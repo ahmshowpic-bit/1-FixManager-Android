@@ -10,7 +10,7 @@
  * two apps, are what makes a difference visible.
  */
 import type { ADb } from '../database/adb';
-import { heldByPeerSql } from '../database/changeLog';
+import { heldByPeerSql, peerHeldKeys } from '../database/changeLog';
 import { LEDGER_IDENTITY, MERGE_ORDER } from './merge';
 import { sha256Hex } from './sha256';
 
@@ -231,7 +231,8 @@ export const PEER_OWING_KEYS = {
  * goes out the moment it is no longer held.
  */
 export async function ownPendingCount(db: ADb): Promise<number> {
+  const held = JSON.stringify(await peerHeldKeys(db));
   return ((await db.get<{ n: number }>(
     `SELECT COUNT(*) AS n FROM change_log c
-      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL AND NOT ${heldByPeerSql('c')}`).catch(() => null))?.n ?? 0);
+      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL AND ${heldByPeerSql('c')}`, held).catch(() => null))?.n ?? 0);
 }
