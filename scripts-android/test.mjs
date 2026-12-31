@@ -58,6 +58,7 @@ const NODE_UNITS = [
   ['../tests-android/safety-door-proof.ts', 'backend'],
   ['../tests-android/held-queue-proof.ts', 'backend'],
   ['../tests-android/reconcile-nudge-proof.ts', 'backend'],
+  ['../tests-android/quota-backoff-proof.ts', 'backend'],
   ['../tests-android/updated-by-proof.ts', 'backend'],
   ['../tests-android/change-log-proof.ts', 'backend'],
   ['../tests-android/merge-proof.ts', 'backend'],

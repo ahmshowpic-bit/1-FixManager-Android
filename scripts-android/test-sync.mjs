@@ -62,6 +62,8 @@ const proofs = [
   'held-queue-proof',
   // The nudge that keeps the phone syncing with the screen off.
   'reconcile-nudge-proof',
+  // A 429 is named, and the wait that follows is seconds, not hours.
+  'quota-backoff-proof',
 ];
 let failed = 0;
 for (const name of proofs) {
