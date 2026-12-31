@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 
 interface SafetyCopyInfo { name: string; size: number; createdAt: string }
+/** What the bridge answers: the copies that proved themselves, how many bad ones were removed, whether it could check. */
+interface SafetyDoorState { copies: SafetyCopyInfo[]; hidden: number; checked: boolean }
 /** Handed over by the bridge on the window; absent in a browser build, which never shows this screen. */
-interface SafetyDoor { list(): Promise<SafetyCopyInfo[]>; restore(name: string): Promise<{ bytes: number }> }
+interface SafetyDoor { state(): Promise<SafetyDoorState>; restore(name: string): Promise<{ bytes: number }> }
 const door = (): SafetyDoor | null => (window as unknown as { shopSafetyDoor?: SafetyDoor }).shopSafetyDoor ?? null;
 
 /**
@@ -22,22 +24,23 @@ const door = (): SafetyDoor | null => (window as unknown as { shopSafetyDoor?: S
  * It talks to the device directly and not through the local API: the API is exactly what is stuck.
  */
 export function SafetyCopyDoor(): React.ReactElement {
-  const [copies, setCopies] = useState<SafetyCopyInfo[] | null>(null);
+  const [doorState, setDoorState] = useState<SafetyDoorState | null>(null);
+  const copies = doorState?.copies ?? null;
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<SafetyCopyInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || copies !== null) return;
+    if (!open || doorState !== null) return;
     let alive = true;
     const d = door();
-    if (!d) { setCopies([]); return; }
-    void d.list()
-      .then((r) => { if (alive) setCopies(r); })
-      .catch(() => { if (alive) setCopies([]); });
+    if (!d) { setDoorState({ copies: [], hidden: 0, checked: true }); return; }
+    void d.state()
+      .then((r) => { if (alive) setDoorState(r); })
+      .catch(() => { if (alive) setDoorState({ copies: [], hidden: 0, checked: false }); });
     return () => { alive = false; };
-  }, [open, copies]);
+  }, [open, doorState]);
 
   const when = (iso: string): string => {
     const d = new Date(iso);
@@ -78,10 +81,30 @@ export function SafetyCopyDoor(): React.ReactElement {
 
       {copies === null && <p className="mt-2 text-[11px] text-muted">جارٍ القراءة…</p>}
 
-      {copies !== null && copies.length === 0 && (
+      {doorState !== null && !doorState.checked && (
         <p className="mt-2 text-[11px] leading-5 text-warning">
-          مفيش نسخة أمان على الجهاز ده. يعني مفيش نسخة محفوظة قبل التحديث نرجع لها من هنا — البيانات الحالية زي ما هي،
-          ومحصلش أي تغيير.
+          مش قادرين نفتح قاعدة البيانات دلوقتي عشان نتأكد من النسخ. محصلش أي تغيير، ومحاولناش نرجّع حاجة من غير ما
+          نتأكد منها.
+        </p>
+      )}
+
+      {copies !== null && doorState?.checked && copies.length === 0 && (
+        <p className="mt-2 text-[11px] leading-5 text-warning">
+          مفيش نسخة أمان سليمة على الجهاز ده. يعني مفيش نسخة محفوظة قبل التحديث نرجع لها من هنا — البيانات الحالية زي
+          ما هي، ومحصلش أي تغيير.
+        </p>
+      )}
+
+      {copies !== null && copies.length > 0 && (
+        <p className="mt-2 text-[11px] leading-5 text-muted">
+          النسخ دي اتفتحت بالشفرة بتاعة الجهاز واتفحصت، وسليمة — تقدر ترجع لأي واحدة منها.
+        </p>
+      )}
+
+      {(doorState?.hidden ?? 0) > 0 && (
+        <p className="mt-2 text-[11px] leading-5 text-muted">
+          وفي {doorState?.hidden} نسخة قديمة اتفحصت وطلع فيها خلل (ناقصة أو مش مكتملة)، فاتشالت ومش معروضة هنا — مكنش
+          ينفع نرجع منها أصلاً.
         </p>
       )}
 

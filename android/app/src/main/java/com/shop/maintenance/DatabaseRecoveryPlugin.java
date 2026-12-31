@@ -77,4 +77,39 @@ public class DatabaseRecoveryPlugin extends Plugin {
       call.reject("تعذّر استرجاع النسخة الاحتياطية. لم تتغير بياناتك.", "FAILED");
     }
   }
+
+  /**
+   * Undo a swap that came back damaged: the file the restore put in place is moved aside (kept as
+   * <db>.restore-failed, never deleted) and <db>.before-restore becomes the live database again.
+   * Used only after the JavaScript side opened the restored file and quick_check refused it.
+   */
+  @PluginMethod public void rollback(PluginCall call) {
+    final String dbPath = call.getString("dbPath", "");
+    if (dbPath.isEmpty() || !dbPath.startsWith("/")) { call.reject("مسار غير صالح.", "BAD_PATH"); return; }
+    try {
+      File db = new File(dbPath);
+      File appDatabases = getContext().getDatabasePath("x").getParentFile();
+      if (db.getParentFile() == null || appDatabases == null || !inside(db, appDatabases)) { call.reject("ملف قاعدة البيانات غير متوقع.", "BAD_PATH"); return; }
+      File keep = new File(dbPath + ".before-restore");
+      if (!keep.isFile() || keep.length() <= 0) { call.reject("النسخة اللي كانت قبل الاسترجاع مش موجودة.", "NOT_FOUND"); return; }
+      File failed = new File(dbPath + ".restore-failed");
+      if (failed.exists() && !failed.delete()) { call.reject("تعذّر تجهيز الرجوع.", "FAILED"); return; }
+      boolean moved = !db.exists() || db.renameTo(failed);
+      if (!moved) { call.reject("تعذّر إيقاف الملف الحالي.", "FAILED"); return; }
+      if (!keep.renameTo(db)) {
+        if (failed.exists()) failed.renameTo(db);      // put back exactly what was there before this call
+        call.reject("تعذّر رجوع البيانات القديمة.", "FAILED");
+        return;
+      }
+      new File(dbPath + "-wal").delete();
+      new File(dbPath + "-shm").delete();
+      JSObject r = new JSObject();
+      r.put("rolledBack", true);
+      r.put("bytes", db.length());
+      r.put("failedKeptAt", failed.getAbsolutePath());
+      call.resolve(r);
+    } catch (Exception e) {
+      call.reject("تعذّر رجوع البيانات القديمة.", "FAILED");
+    }
+  }
 }

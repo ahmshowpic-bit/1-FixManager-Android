@@ -55,6 +55,9 @@ const proofs = [
   'journal-repair-proof',
   'restore-proof',
   'migrations-frozen-proof',
+  // The recovery door: a safety copy is offered and restored only after SQLite says it is intact.
+  'safety-restore-proof',
+  'safety-door-proof',
 ];
 let failed = 0;
 for (const name of proofs) {
