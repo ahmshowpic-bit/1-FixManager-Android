@@ -34,7 +34,7 @@ import { pruneQueue } from '../../../backend/src/core/sync/prune';
 import { loadFirestoreConfig } from '../../../backend/src/core/sync/firestoreConfig';
 import { withDeviceClient } from '../../../backend/src/core/sync/deviceAuth';
 import { autoReconcile, lastPassAt, unresolvedFromStore, PASS_INTERVAL_MS } from '../../../backend/src/core/sync/autoReconcile';
-import { isQuotaRefusal, noteQuotaRefusal, quotaQuiet } from '../../../backend/src/core/sync/quotaGuard';
+import { quotaQuiet } from '../../../backend/src/core/sync/quotaGuard';
 import { createCompareSession, publishCompareResponse, readCompareSession, reJournalOwnedRows } from '../../../backend/src/core/sync/compareResend';
 import { displayDeviceCode } from '../../../shared/deviceCode';
 
@@ -249,9 +249,8 @@ export function createSyncRouter(db: ADb, mine: SyncPlatform, payments?: Payment
       await syncBackgroundPersistent(true).catch(() => undefined);
       void requestBatteryExemption().catch(() => undefined);
     }
-    const pass = await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation));
-    // the allowance is spent: arm the quiet window so the timer stops asking until it comes back
-    if (pass && pass.gate === 'error' && isQuotaRefusal(pass.error)) await noteQuotaRefusal(db).catch(() => 0);
+    // A refusal arms the quiet window inside autoReconcile itself, where the error is in hand and every caller benefits.
+    await withDeviceClient(db, cfg, shopId, (client) => autoReconcile(db, client, 'android', local.generation)).catch(() => null);
   };
   /** The pass's own five-minute gate, read before waking it: a pass that already ran is left alone, so the timer never
    *  re-enters it and the record keeps the reason of the last real attempt instead of saying «throttled» every minute. */
