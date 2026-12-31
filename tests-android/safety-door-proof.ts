@@ -16,11 +16,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { openDatabase } from '../backend/src/core/database/connection';
 import { NodeADb } from '../backend/src/core/database/adb-node';
 import { SAFETY_COPY_KEEP, inspectLiveDatabase, inspectSafetyCopy, safetyCopiesToPrune, takeSafetyCopy } from '../backend/src/core/database/safetyCopy';
 import { swapInSafetyCopy, SafetySwapError } from '../frontend/src/bridge/safetyRestore';
+import { swapInSafetyCopy as shippedSwapInSafetyCopy } from './fixtures/shipped-door-5030945';
 
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); cond ? pass++ : fail++; };
@@ -57,14 +57,10 @@ check('the truncated copy has the right name and a plausible size', /^pre-migrat
 const shippedGateAccepts = /^pre-migration-v\d+-to-v\d+-[0-9T-]+\.db$/.test(cutName) && fs.existsSync(cutPath) && fs.statSync(cutPath).size > 0;
 check('BEFORE: the shipped gate accepts the truncated copy', shippedGateAccepts === true);
 
-// 2) the swap that shipped, read out of git: it puts that file in place and reports success
-const shippedSwapSrc = execFileSync('git', ['show', '5030945:frontend/src/bridge/safetyRestore.ts'], { encoding: 'utf8' });
-const shippedSwapPath = path.join(tmp, 'shippedSafetyRestore.ts');
-fs.writeFileSync(shippedSwapPath, shippedSwapSrc);
-const shipped = await import(`file://${shippedSwapPath}`) as { swapInSafetyCopy: (d: unknown, p: string) => Promise<{ bytes: number }> };
+// 2) the swap that shipped (verbatim, fixtures/shipped-door-5030945.ts): it puts that file in place and reports success
 let shippedSwapped = false;
 try {
-  await shipped.swapInSafetyCopy({
+  await shippedSwapInSafetyCopy({
     liveDbPath: async () => '/data/user/0/com.shop.maintenance/databases/fixmanager',
     copyExists: async () => true,
     closeDatabase: async () => undefined,

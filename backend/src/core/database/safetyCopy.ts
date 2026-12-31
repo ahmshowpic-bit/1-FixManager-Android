@@ -80,7 +80,7 @@ export async function inspectSafetyCopy(db: ADb, path: string): Promise<SafetyCo
   try {
     const rows = await db.all<Record<string, unknown>>(`PRAGMA ${alias}.quick_check(20)`);
     const verdicts = rows.map((r) => String(Object.values(r ?? {})[0] ?? ''));
-    const intact = verdicts.length === 1 && verdicts[0].toLowerCase() === 'ok';
+    const intact = verdicts.length === 1 && String(verdicts[0] ?? '').toLowerCase() === 'ok';
     let tables = 0;
     try { tables = (await userTables(db, alias)).length; } catch (e) { return { ok: false, tables: 0, reason: 'bad', detail: `tables: ${short(e)}` }; }
     if (!intact) return { ok: false, tables, reason: 'bad', detail: `quick_check: ${verdicts.slice(0, 3).join(' | ') || 'no answer'}` };
@@ -96,7 +96,7 @@ export async function inspectLiveDatabase(db: ADb): Promise<SafetyCopyVerdict> {
   try {
     const rows = await db.all<Record<string, unknown>>('PRAGMA quick_check(20)');
     const verdicts = rows.map((r) => String(Object.values(r ?? {})[0] ?? ''));
-    const intact = verdicts.length === 1 && verdicts[0].toLowerCase() === 'ok';
+    const intact = verdicts.length === 1 && String(verdicts[0] ?? '').toLowerCase() === 'ok';
     const tables = (await userTables(db, 'main')).length;
     if (!intact) return { ok: false, tables, reason: 'bad', detail: `quick_check: ${verdicts.slice(0, 3).join(' | ') || 'no answer'}` };
     if (tables === 0) return { ok: false, tables, reason: 'bad', detail: 'no user tables' };
