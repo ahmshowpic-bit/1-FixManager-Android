@@ -25,7 +25,12 @@ const open = (name: string) => {
 const adb = (db: ReturnType<typeof open>): ADb => ({
   all: async (sql: string, ...args: unknown[]) => db.prepare(sql).all(...args) as never,
   get: async (sql: string, ...args: unknown[]) => db.prepare(sql).get(...args) as never,
-  run: async (sql: string, ...args: unknown[]) => db.prepare(sql).run(...args) as never,
+  // ADb.run answers {lastId, changes}; better-sqlite3 answers {lastInsertRowid, changes}. Without this mapping the merge
+  // read lastId as undefined and id_map.local_id went in NULL — the NOT NULL rejection that cost a night of guessing.
+  run: async (sql: string, ...args: unknown[]) => {
+    const r = db.prepare(sql).run(...args);
+    return { lastId: Number(r.lastInsertRowid), changes: r.changes } as never;
+  },
   exec: async (sql: string) => { db.exec(sql); },
   pragma: async () => undefined,
 } as unknown as ADb);
