@@ -196,7 +196,12 @@ jobs:
           fi
           aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
           badging=$("$aapt" dump badging "$apk")
-          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='175' versionName='1.0.167'" <<< "$badging"; then
+          # The expected version comes from build.gradle, so a version bump cannot leave this check asserting an old build.
+          want_code=$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*\([0-9][0-9]*\).*/\1/p' android/app/build.gradle | head -n 1)
+          want_name=$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p' android/app/build.gradle | head -n 1)
+          echo "APK_VERSION_CODE=${want_code}" >> "$GITHUB_ENV"
+          echo "APK_VERSION_NAME=${want_name}" >> "$GITHUB_ENV"
+          if ! grep -Fq "package: name='com.shop.maintenance' versionCode='${want_code}' versionName='${want_name}'" <<< "$badging"; then
             echo "::error::The APK package ID or version does not match the requested release."
             grep '^package:' <<< "$badging" || true
             exit 1
@@ -225,11 +230,11 @@ jobs:
             echo "::error::The APK signing certificate does not match the currently distributed app."
             exit 1
           fi
-          echo "Verified com.shop.maintenance versionCode 175 / 1.0.167 and the existing release signing certificate."
+          echo "Verified com.shop.maintenance versionCode ${want_code} / ${want_name} and the existing release signing certificate."
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FixManager-Android-v175-1.0.167
+          name: FixManager-Android-v${{ env.APK_VERSION_CODE }}-${{ env.APK_VERSION_NAME }}
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
