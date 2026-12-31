@@ -58,6 +58,8 @@ const proofs = [
   // The recovery door: a safety copy is offered and restored only after SQLite says it is intact.
   'safety-restore-proof',
   'safety-door-proof',
+  // The queue's head of line: a row the peer is holding is not this device's outstanding work.
+  'held-queue-proof',
 ];
 let failed = 0;
 for (const name of proofs) {

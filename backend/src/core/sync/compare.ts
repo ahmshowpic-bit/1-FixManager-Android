@@ -10,6 +10,7 @@
  * two apps, are what makes a difference visible.
  */
 import type { ADb } from '../database/adb';
+import { heldByPeerSql } from '../database/changeLog';
 import { LEDGER_IDENTITY, MERGE_ORDER } from './merge';
 import { sha256Hex } from './sha256';
 
@@ -221,8 +222,16 @@ export const PEER_OWING_KEYS = {
   total: 'sync_peer_owing_total', pending: 'sync_peer_pending',
 } as const;
 
-/** Local changes not yet acknowledged as applied by the peer: a reconcile snapshot must never overtake them. */
+/**
+ * Local changes not yet acknowledged as applied by the peer: a reconcile snapshot must never overtake them.
+ *
+ * A row the peer is HOLDING is not one of them. The peer received it and parked it waiting for a parent it does not
+ * have; nothing this device sends again will apply it, and counting it left the gate at queue-busy for as long as the
+ * parent stayed missing — which is exactly when the reconcile pass is needed most. The row stays in the journal and
+ * goes out the moment it is no longer held.
+ */
 export async function ownPendingCount(db: ADb): Promise<number> {
   return ((await db.get<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM change_log WHERE acked_at IS NULL AND superseded_at IS NULL').catch(() => null))?.n ?? 0);
+    `SELECT COUNT(*) AS n FROM change_log c
+      WHERE c.acked_at IS NULL AND c.superseded_at IS NULL AND NOT ${heldByPeerSql('c')}`).catch(() => null))?.n ?? 0);
 }
