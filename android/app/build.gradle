@@ -18,8 +18,8 @@ android {
         applicationId "com.shop.maintenance"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 176
-        versionName "1.0.168"
+        versionCode 177
+        versionName "1.0.169"
         buildConfigField "boolean", "STARTUP_TRACE", "${startupTrace}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

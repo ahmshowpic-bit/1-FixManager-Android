@@ -699,19 +699,7 @@ export async function applyMergeBundle(db: ADb, bundle: MergeBundle): Promise<Me
                 if (known !== undefined) await rememberPeerUid(tbl, uid, known);
                 if (known === undefined && SINGLETON[tbl] !== undefined) {
                   const single = await db.get<{ id: number }>(`SELECT id FROM ${quote(tbl)} WHERE id = ?`, SINGLETON[tbl] as number);
-                  if (single) {
-                    await remember(tbl, remoteId, single.id);
-                    known = single.id;
-                    // The seeded copy adopts the arriving uid, as the natural-key branch below does: both devices name
-                    // the row the same from now on. Without it the phone keeps its own name for the one row every device
-                    // creates for itself, and the digest it computes over that name can never match the computer's.
-                    const ownOld = (await db.get<{ uid: string }>('SELECT uid FROM sync_uid WHERE tbl = ? AND local_id = ?', tbl, single.id))?.uid;
-                    if (uid) {
-                      await db.run('INSERT INTO sync_uid (tbl, local_id, uid) VALUES (?, ?, ?) ON CONFLICT(tbl, local_id) DO UPDATE SET uid = excluded.uid',
-                        tbl, single.id, uid);
-                      if (ownOld && ownOld !== uid) await rememberPeerUid(tbl, ownOld, single.id);
-                    }
-                  }
+                  if (single) { await remember(tbl, remoteId, single.id); known = single.id; }
                 }
                 if (known === undefined) {
                   const natural = NATURAL_KEY[tbl];

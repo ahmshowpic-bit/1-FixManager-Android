@@ -768,20 +768,8 @@ async function firestoreExchangeLocked(db: ADb, ctx: ExchangeContext): Promise<F
       if (requested) return summary({ state: 'bootstrapping', detail: 'retry-requested' });
       // retry request itself failed: fall through to download/steady below
     }
-    // The computer republishes by moving the control to a new generation, and the transfer below reads the manifest of
-    // THIS device's generation - so a phone that has not adopted the new one publishes under the old one (every document
-    // refused on the generation) and cannot see the snapshot it asked for. Adopt forwards, and only for the phone the
-    // control names. Re-read after the write: the publish below reads the local row, not this variable.
-    let adopted = afterPairing;
-    const ctlNow = await contain('bootstrap-generation', () => readControl(ctx.client), null);
-    if (ctlNow && ctlNow.phoneUid === ctx.deviceUid && ctlNow.generation > afterPairing.generation) {
-      await db.run("UPDATE sync_bootstrap SET state = 'bootstrapping', detail = NULL, generation = ? WHERE id = 1", ctlNow.generation);
-      await db.run('DELETE FROM sync_bootstrap_chunk WHERE generation <> ?', ctlNow.generation).catch(() => undefined);
-      await putSetting(db, 'sync_bootstrap_chunks_done', '0').catch(() => undefined);
-      adopted = await localBootstrap(db).catch(() => afterPairing);
-    }
     if (afterPairing.state === 'bootstrapping' && /^waiting-(phone|local)-changes$/.test(afterPairing.detail ?? '')) {
-      const sent = await contain('publish', () => publishPending(db, ctx, adopted.generation, 8000, failed), 0);
+      const sent = await contain('publish', () => publishPending(db, ctx, afterPairing.generation, 8000, failed), 0);
       steadyPublishDone = true; preSent = sent;
       if (sent > 0) await recordHeartbeat(db, ctx.client, ctx.role, Date.now(), ctx.headlineFigures).catch(() => undefined);
       // Previously-verified phone: still drain/ack steady changes this tick.
